@@ -8,7 +8,7 @@ IHateFinder is a file manager for macOS. Enter a path, find a file, and move it 
 - Filter the current folder or search its subfolders.
 - Go back to the same selection, scroll position, and filter.
 - Browse image and PDF thumbnails, or open Quick Look.
-- Undo file operations and retry items blocked by a path conflict.
+- Undo file operations, and undo again items blocked by a path conflict once it is cleared.
 
 ## Download
 
@@ -186,7 +186,7 @@ Press Command-Delete or fn-Delete to move the selection to the Trash. Backspace 
 
 Command-Z or Control-Z undoes the last file operation in the current window. Supported operations are Trash, rename, move, copy, create, and compress. Each window keeps up to 50 operations. Closing that window discards its history.
 
-Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, the app can retain it for retry. Resolve the problem, then choose **Edit > 막힌 실행 취소 다시 시도** (Retry blocked undo). This retries the blocked operation without undoing a rename or move used to clear the obstruction. Items already restored are not repeated.
+Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the undo history. Resolve the problem, then press Command-Z again. Items already restored are not repeated.
 
 Undoing a move across disks restores the current file contents, including edits made after the move. The older source copy can remain in the Trash. If the app cannot verify an item, or the path now contains a different item, it skips that item and explains why.
 
@@ -273,23 +273,8 @@ Remove only matching IHateFinder entries. If there is more than one, remove them
 
 ## Developer checks
 
-`make test` covers file operations, navigation, search, completion, window routing, thumbnails, and clipboard behavior. Tests use temporary files, preferences, and pasteboards.
+`make test` covers file operations, undo, navigation, search, completion, the sidebar, keys, and clipboard behavior. Tests use temporary files, preferences, and pasteboards, and never the real Trash.
 
-To check which list receives file commands, run:
-
-```bash
-swift build && .build/debug/IHateFinder --repro-focus
-```
-
-The output must include:
-
-```text
-copied=right-only.txt
-pasteDest=right
-backspace=goBack
-forwardDelete=trash
-```
-
-This check gives focus to the right list and examines the command targets. It uses temporary files and a separate clipboard. It does not perform the file transfers or save the workspace.
+`make lint` runs SwiftLint in strict mode with the rules in `.swiftlint.yml`: capped complexity and length, no force unwrapping, and no inline rule exceptions. The build treats compiler warnings as errors.
 
 See [the behavior reference](docs/behavior.md) for the detailed interaction rules.
