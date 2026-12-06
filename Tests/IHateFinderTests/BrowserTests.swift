@@ -1,0 +1,162 @@
+import AppKit
+import XCTest
+import IHateFinderCore
+@testable import IHateFinder
+
+@MainActor
+final class BrowserTests: BrowserTestCase {
+    func testCopyThenPasteDuplicatesAndCutThenPasteMoves() async throws {
+        try file("left/a.txt")
+        try file("left/b.txt")
+        await reload()
+        select("a.txt")
+        browser.copy(nil)
+        browser.focus(browser.right)
+        await settle { [self] in browser.paste(nil) }
+        XCTAssertEqual(names(left), ["a.txt", "b.txt"])
+        XCTAssertEqual(names(right), ["a.txt"])
+        browser.focus(browser.left)
+        select("b.txt")
+        browser.cut(nil)
+        XCTAssertTrue(browser.clipboard.isCut(left.appendingPathComponent("b.txt")))
+        browser.focus(browser.right)
+        await settle { [self] in browser.paste(nil) }
+        XCTAssertEqual(names(left), ["a.txt"])
+        XCTAssertEqual(names(right), ["a.txt", "b.txt"])
+        XCTAssertNil(browser.clipboard.read(), "a finished move empties the cut")
+    }
+
+    func testConflictChoicesAndCancellingTheBatch() async throws {
+        try file("left/a.txt", "new")
+        try file("left/b.txt", "new")
+        try file("right/a.txt", "old")
+        try file("right/b.txt", "old")
+        await reload()
+        var asked: [String] = []
+        browser.decideConflict = { _, existing in
+            asked.append(existing.lastPathComponent)
+            return nil
+        }
+        select("a.txt", "b.txt")
+        await settle { [self] in browser.transfer(browser.focused.selectedURLs, to: right, move: false) }
+        XCTAssertEqual(asked, ["a.txt"], "cancelling stops the rest of the batch")
+        XCTAssertEqual(browser.lastOutcomes.map(\.label), ["취소", "미처리"])
+        XCTAssertEqual(names(right), ["a.txt", "b.txt"])
+        browser.decideConflict = { _, _ in .keepBoth }
+        await settle { [self] in browser.transfer(browser.focused.selectedURLs, to: right, move: false) }
+        XCTAssertEqual(names(right), ["a (1).txt", "a.txt", "b (1).txt", "b.txt"])
+    }
+
+    func testTrashThenUndoRestoresAndSelectsTheItem() async throws {
+        try file("left/a.txt")
+        await reload()
+        select("a.txt")
+        await settle { [self] in browser.trash() }
+        XCTAssertEqual(names(left), [])
+        XCTAssertEqual(browser.undoTitle, "휴지통으로 보내기")
+        let menuItem = NSMenuItem(title: "", action: #selector(FileTableView.undo(_:)), keyEquivalent: "")
+        XCTAssertTrue(browser.left.table.validateMenuItem(menuItem))
+        XCTAssertEqual(menuItem.title, "실행 취소 휴지통으로 보내기")
+        await settle { [self] in browser.left.table.undo(nil) }
+        XCTAssertEqual(names(left), ["a.txt"])
+        XCTAssertEqual(browser.left.selectedURLs, [left.appendingPathComponent("a.txt")])
+        XCTAssertNil(browser.undoTitle)
+        XCTAssertFalse(browser.left.table.validateMenuItem(menuItem))
+    }
+
+    func testABlockedUndoStaysOnTheStack() async throws {
+        try file("left/a.txt", "A")
+        await reload()
+        select("a.txt")
+        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.moveToOther)), "F6 is off while only one pane shows")
+        browser.setDual(true)
+        await settle { [self] in browser.moveToOther() }
+        XCTAssertEqual(names(right), ["a.txt"])
+        try file("left/a.txt", "obstacle")
+        await settle { [self] in browser.undoFileOperation() }
+        XCTAssertEqual(browser.undoTitle, "옮기기")
+        try fm.removeItem(at: left.appendingPathComponent("a.txt"))
+        await settle { [self] in browser.undoFileOperation() }
+        XCTAssertEqual(names(left), ["a.txt"])
+        XCTAssertNil(browser.undoTitle)
+    }
+
+    func testNewFolderIsSelectedAndRenamed() async throws {
+        browser.showWindow(nil)
+        browser.window?.makeFirstResponder(browser.left.table)
+        await settle { [self] in browser.newFolder() }
+        XCTAssertEqual(browser.left.selection.map(\.name), ["새 폴더"])
+        await drainMainQueue()
+        XCTAssertTrue(browser.left.isRenaming)
+        XCTAssertEqual(browser.undoTitle, "새로 만들기")
+    }
+
+    func testCommandsAreEnabledByTheSelectionAndState() async throws {
+        try file("left/a.txt")
+        try file("left/b.txt")
+        await reload()
+        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.copy(_:))))
+        select("a.txt", "b.txt")
+        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.trash)))
+        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.beginRename)))
+        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.copyToOther)))
+        browser.setDual(true)
+        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.copyToOther)))
+        browser.busy = true
+        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.trash)))
+        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.preview)))
+        browser.busy = false
+        let item = NSMenuItem(title: "", action: #selector(BrowserWindowController.copyToOther), keyEquivalent: "")
+        _ = browser.validateMenuItem(item)
+        XCTAssertEqual(item.title, "반대쪽 right으로 복사 (F5)")
+    }
+
+    func testOpenEntersAFolderAndLaunchesFiles() async throws {
+        try file("left/folder/inner.txt")
+        try file("left/a.txt")
+        await reload()
+        var launched: [BrowserWindowController.Launch] = []
+        browser.launch = { launched.append($0) }
+        select("a.txt", "folder")
+        browser.openSelection()
+        XCTAssertEqual(launched, [.files([left.appendingPathComponent("a.txt")])])
+        select("folder")
+        await loaded(browser.left, until: { [left] in self.browser.left.session.url == left?.appendingPathComponent("folder") }, after: { [self] in
+            browser.openSelection()
+        })
+        browser.openInTerminal()
+        XCTAssertEqual(launched.last, .terminal(left.appendingPathComponent("folder")))
+    }
+
+    func testFavoritesCanBeAddedReorderedAndRemoved() async throws {
+        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.addFavorite)))
+        browser.addFavorite()
+        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.addFavorite)))
+        browser.setFavorites(browser.favorites + [right])
+        let item = NSMenuItem(title: "", action: #selector(BrowserWindowController.moveFavoriteUp(_:)), keyEquivalent: "")
+        item.representedObject = right
+        browser.moveFavoriteUp(item)
+        XCTAssertEqual(browser.favorites, [right, left])
+        browser.removeFavorite(item)
+        XCTAssertEqual(browser.favorites, [left])
+        XCTAssertEqual(browser.tree.sections.first?.shown.map(\.url), [left])
+    }
+
+    func testAnOpenRequestRevealsAFileInItsFolder() async throws {
+        let target = try file("other/pick.txt")
+        let request = try XCTUnwrap(OpenRequest([root.appendingPathComponent("missing"), target]))
+        XCTAssertEqual(request, .reveal(target))
+        await loaded(browser.left, until: { self.browser.left.selectedURLs == [target] }, after: { [self] in browser.handle(request) })
+        guard case .failure = OpenRequest([root.appendingPathComponent("missing")]) else { return XCTFail("expected a failure") }
+        XCTAssertEqual(OpenRequest([left]), .folder(left))
+    }
+
+    func testDropMovesWithinAVolumeAndCopiesAcross() {
+        typealias Pane = FilePaneController
+        XCTAssertEqual(Pane.dropOperation([.copy, .move, .generic], local: true), .move)
+        XCTAssertEqual(Pane.dropOperation([.copy, .move, .generic], local: false), .copy)
+        XCTAssertEqual(Pane.dropOperation(.copy, local: true), .copy)
+        XCTAssertEqual(Pane.dropOperation(.generic, local: false), .move)
+        XCTAssertEqual(Pane.dropOperation([], local: true), [])
+    }
+}

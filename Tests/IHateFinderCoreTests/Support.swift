@@ -1,0 +1,77 @@
+import Foundation
+import XCTest
+@testable import IHateFinderCore
+
+/// A temporary folder with a stand-in Trash. Tests never touch the real Trash or home folder.
+class TempTestCase: XCTestCase {
+    let fm = FileManager.default
+    var root: URL!
+    var bin: URL!
+
+    override func setUpWithError() throws {
+        root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("ihf-\(UUID())", isDirectory: true)
+        bin = root.appendingPathComponent(".bin", isDirectory: true)
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try fm.removeItem(at: root)
+    }
+
+    /// Ops whose Trash is `bin`; `sameVolume` can pretend a move crosses volumes.
+    func ops(sameVolume: Bool = true, failTrash: Set<String> = []) -> FileOps {
+        FileOps(trash: binTrash(bin, failing: failTrash), sameVolume: { _, _ in sameVolume })
+    }
+
+    @discardableResult
+    func file(_ path: String, _ text: String = "x") throws -> URL {
+        let url = root.appendingPathComponent(path)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    @discardableResult
+    func folder(_ path: String) throws -> URL {
+        let url = root.appendingPathComponent(path, isDirectory: true)
+        try fm.createDirectory(at: url, withIntermediateDirectories: true)
+        return url.standardizedFileURL
+    }
+
+    func text(_ url: URL) -> String? {
+        (try? Data(contentsOf: url)).flatMap { String(bytes: $0, encoding: .utf8) }
+    }
+
+    func names(_ url: URL) -> [String] {
+        ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).filter { $0 != ".bin" }.sorted()
+    }
+}
+
+/// Moves trashed items into their own folder under `bin`; names in `failing` refuse.
+func binTrash(_ bin: URL, failing: Set<String> = []) -> @Sendable (URL) throws -> URL {
+    { url in
+        guard !failing.contains(url.lastPathComponent) else { throw CocoaError(.featureUnsupported) }
+        let holder = bin.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: holder, withIntermediateDirectories: true)
+        let trashed = holder.appendingPathComponent(url.lastPathComponent)
+        try FileManager.default.moveItem(at: url, to: trashed)
+        return trashed
+    }
+}
+
+/// Answers every conflict the same way and records the names asked about.
+final class Answer: @unchecked Sendable {
+    let choice: Conflict
+    private(set) var asked: [String] = []
+
+    init(_ choice: Conflict) {
+        self.choice = choice
+    }
+
+    var resolve: Resolve {
+        { [self] _, existing in
+            asked.append(existing.lastPathComponent)
+            return choice
+        }
+    }
+}

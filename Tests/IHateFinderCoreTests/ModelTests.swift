@@ -1,0 +1,94 @@
+import XCTest
+@testable import IHateFinderCore
+
+final class ModelTests: XCTestCase {
+    private func entry(_ name: String, folder: Bool = false, size: Int64 = 0, kind: String = "파일", modified: Double = 0) -> FileEntry {
+        FileEntry(url: URL(fileURLWithPath: "/x/\(name)"), name: name, isDirectory: folder, size: size,
+                  modified: Date(timeIntervalSince1970: modified), kind: kind)
+    }
+
+    func testNameSortPutsFoldersFirstInBothDirectionsWithNaturalOrder() {
+        let entries = [entry("b10"), entry("Zeta", folder: true), entry("b2"), entry("alpha", folder: true)]
+        XCTAssertEqual(entries.sorted(by: Sort()).map(\.name), ["alpha", "Zeta", "b2", "b10"])
+        XCTAssertEqual(entries.sorted(by: Sort(.name, ascending: false)).map(\.name), ["Zeta", "alpha", "b10", "b2"])
+    }
+
+    func testOtherColumnsBreakTiesByName() {
+        let entries = [entry("b", size: 5, kind: "B", modified: 1), entry("a", size: 5, kind: "B", modified: 1), entry("c", size: 1, kind: "A", modified: 2)]
+        XCTAssertEqual(entries.sorted(by: Sort(.size)).map(\.name), ["c", "a", "b"])
+        XCTAssertEqual(entries.sorted(by: Sort(.size, ascending: false)).map(\.name), ["b", "a", "c"])
+        XCTAssertEqual(entries.sorted(by: Sort(.kind)).map(\.name), ["c", "a", "b"])
+        XCTAssertEqual(entries.sorted(by: Sort(.modified, ascending: false)).map(\.name), ["c", "b", "a"])
+    }
+
+    func testFilterIgnoresCaseAccentsAndSurroundingSpace() {
+        let entries = [entry("Résumé.txt"), entry("notes.md"), entry("RESUME-old")]
+        XCTAssertEqual(entries.filtered("  resume ").map(\.name), ["Résumé.txt", "RESUME-old"])
+        XCTAssertEqual(entries.filtered("   ").count, 3)
+    }
+
+    func testRenameSelectsTheStemOfFilesOnly() {
+        let cases: [(String, Bool, Int)] = [("report.final.pdf", false, 12), ("a.txt", false, 1), (".bashrc", false, 7),
+                                            (".config.json", false, 7), ("Makefile", false, 8), ("photos.2024", true, 11),
+                                            ("trailing.", false, 9), ("한글 문서.hwp", false, 5)]
+        for (name, folder, length) in cases {
+            XCTAssertEqual(entry(name, folder: folder).renameRange, NSRange(location: 0, length: length), name)
+        }
+    }
+
+    func testOpenPlanOpensFilesEntersOneFolderAndRefusesSeveralFolders() {
+        XCTAssertNil(OpenPlan([]))
+        XCTAssertEqual(OpenPlan([entry("d", folder: true)]), .enter(URL(fileURLWithPath: "/x/d")))
+        XCTAssertEqual(OpenPlan([entry("d", folder: true), entry("f")]), .open([URL(fileURLWithPath: "/x/f")], confirm: false))
+        guard case .refuse = OpenPlan([entry("a", folder: true), entry("b", folder: true)]) else { return XCTFail("expected refusal") }
+        guard case .open(_, true) = OpenPlan((0...20).map { entry("f\($0)") }) else { return XCTFail("21 files need confirming") }
+        guard case .open(_, false) = OpenPlan((1...20).map { entry("f\($0)") }) else { return XCTFail("20 files open directly") }
+    }
+
+    func testPermissionText() {
+        XCTAssertEqual(permissionText(0o755), "rwxr-xr-x (755)")
+        XCTAssertEqual(permissionText(0o100_640), "rw-r----- (640)")
+    }
+
+    func testReportListsOnlyItemsWorthShowing() {
+        let url = URL(fileURLWithPath: "/a")
+        XCTAssertNil(report([.done(url, to: url, undo: [])]))
+        let problem = Problem("broken", keep: [URL(fileURLWithPath: "/kept")])
+        let result = report([.done(url, to: url, undo: []), .failed(url, problem), .unprocessed(url), .unprocessed(url)])
+        XCTAssertEqual(result?.summary, "완료 1 · 실패 1 · 미처리 2")
+        XCTAssertEqual(result?.details.components(separatedBy: "\n\n").first, "[실패] /a\nbroken\n/kept")
+    }
+
+    func testInfoRowsDescribeAFolderAndAFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("info-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("a.txt")
+        try Data("hello".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)
+        let folderRows = Dictionary(uniqueKeysWithValues: infoRows(folder))
+        XCTAssertEqual(folderRows["항목 수"], "1개")
+        XCTAssertNil(folderRows["크기"])
+        let fileRows = Dictionary(uniqueKeysWithValues: infoRows(file))
+        XCTAssertEqual(fileRows["권한"], "rw-r----- (640)")
+        XCTAssertTrue(fileRows["크기"]?.hasSuffix("(5바이트)") == true)
+        XCTAssertEqual(infoRows(folder.appendingPathComponent("missing")).last?.1, "정보를 읽지 못했습니다.")
+    }
+
+    func testJobThrottlesByteSamplesButKeepsMilestones() {
+        let samples = Samples()
+        let job = FileJob(interval: .infinity) { samples.append($0) }
+        let file = URL(fileURLWithPath: "/f")
+        job.start(file, item: 0, of: 2)
+        for bytes in stride(from: Int64(0), through: 100, by: 10) { job.phase(.copying(bytes, of: 100)) }
+        job.phase(.committing)
+        XCTAssertEqual(samples.values.map(\.phase), [.preparing, .copying(0, of: 100), .copying(100, of: 100), .committing])
+        job.cancel()
+        XCTAssertThrowsError(try job.check())
+    }
+}
+
+final class Samples: @unchecked Sendable {
+    private(set) var values: [FileJob.Progress] = []
+    func append(_ value: FileJob.Progress) { values.append(value) }
+}

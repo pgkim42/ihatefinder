@@ -1,0 +1,127 @@
+import AppKit
+import IHateFinderCore
+
+@main
+@MainActor
+enum IHateFinderApp {
+    static func main() {
+        let delegate = AppDelegate()
+        NSApplication.shared.delegate = delegate
+        NSApp.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { NSApp.run() }
+    }
+}
+
+/// What another app asked to show, with links resolved. A folder opens; a file or package is selected in its folder.
+enum OpenRequest: Equatable {
+    case folder(URL)
+    case reveal(URL)
+    case failure(String)
+
+    /// The first item that exists decides; when none does, the first one is reported missing.
+    init?(_ urls: [URL]) {
+        guard let first = urls.first else { return nil }
+        guard let url = urls.lazy.map({ $0.resolvingSymlinksInPath() }).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            self = .failure("‘\(first.lastPathComponent)’을(를) 찾을 수 없습니다.\n\(first.path)")
+            return
+        }
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        self = values?.isDirectory == true && values?.isPackage != true ? .folder(url) : .reveal(url)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let clipboard = FileClipboard()
+    private(set) var browsers: [BrowserWindowController] = []
+    private var waiting: [OpenRequest] = []
+
+    var active: BrowserWindowController? {
+        browsers.first { $0.window == NSApp.keyWindow } ?? browsers.first { $0.window == NSApp.mainWindow } ?? browsers.last
+    }
+
+    /// Registered early so a cold launch by "Show in Finder" is not lost.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleReveal(_:reply:)),
+                                                     forEventClass: AEEventClass(kAEMiscStandards), andEventID: AEEventID(kAEMakeObjectsVisible))
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = Self.mainMenu(target: self)
+        newWindow(nil)
+        waiting.forEach { active?.handle($0) }
+        waiting = []
+        NSApp.activate()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        receive(urls)
+    }
+
+    @objc func handleReveal(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let list = event.paramDescriptor(forKeyword: keyDirectObject) else { return }
+        let items = list.descriptorType == typeAEList ? (1...max(1, list.numberOfItems)).compactMap(list.atIndex) : [list]
+        receive(items.compactMap { $0.fileURLValue ?? $0.coerce(toDescriptorType: typeFileURL)?.fileURLValue })
+    }
+
+    private func receive(_ urls: [URL]) {
+        guard let request = OpenRequest(urls) else { return }
+        if let active { active.handle(request) } else { waiting.append(request) }
+    }
+
+    @objc func newWindow(_ sender: Any?) {
+        let browser = BrowserWindowController(clipboard: clipboard)
+        browser.onClose = { [weak self, weak browser] in self?.browsers.removeAll { $0 === browser } }
+        browsers.append(browser)
+        browser.showWindow(nil)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let busy = browsers.first(where: \.busy) else { return .terminateNow }
+        busy.window?.makeKeyAndOrderFront(nil)
+        busy.alert("파일 작업이 진행 중입니다. 작업을 완료하거나 취소한 뒤 다시 종료하십시오.")
+        return .terminateCancel
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        active?.saveWorkspace()
+    }
+
+    static func mainMenu(target: AppDelegate) -> NSMenu {
+        typealias Browser = BrowserWindowController
+        let up = "\u{F700}"
+        let menus: [(String, [(String, Selector?, String, NSEvent.ModifierFlags)])] = [
+            ("IHateFinder", [("IHateFinder 종료", #selector(NSApplication.terminate(_:)), "q", .command)]),
+            ("파일", [("새 창", #selector(newWindow(_:)), "n", .command), ("새 폴더", #selector(Browser.newFolder), "n", [.command, .shift]),
+                     ("새 텍스트 파일", #selector(Browser.newTextFile), "n", [.command, .option]),
+                     ("현재 폴더를 즐겨찾기에 추가", #selector(Browser.addFavorite), "", [])]),
+            ("편집", [("실행 취소", Selector(("undo:")), "z", .command), ("다시 실행", Selector(("redo:")), "z", [.command, .shift]), ("", nil, "", []),
+                     ("잘라두기", #selector(Browser.cut(_:)), "x", .command), ("복사", #selector(Browser.copy(_:)), "c", .command),
+                     ("붙여넣기", #selector(Browser.paste(_:)), "v", .command), ("", nil, "", []),
+                     ("반대쪽으로 복사 (F5)", #selector(Browser.copyToOther), "", []), ("반대쪽으로 이동 (F6)", #selector(Browser.moveToOther), "", []),
+                     ("", nil, "", []), ("모두 선택", #selector(NSText.selectAll(_:)), "a", .command), ("이름 바꾸기", #selector(Browser.beginRename), "", []),
+                     ("이 폴더에서 이름 거르기", #selector(Browser.find), "f", .command),
+                     ("하위 폴더에서 이름 검색", #selector(Browser.search), "f", [.command, .shift])]),
+            ("이동", [("뒤로", #selector(Browser.goBack), "[", .command), ("앞으로", #selector(Browser.goForward), "]", .command),
+                     ("위", #selector(Browser.goUp), up, .command)]),
+            ("보기", [("미리보기 (Space)", #selector(Browser.preview), "y", .command), ("새로 고침", #selector(Browser.refresh), "r", .command),
+                     ("숨김 파일", #selector(Browser.toggleHidden), ".", [.command, .shift]), ("양쪽 창", #selector(Browser.toggleDual), "", []),
+                     ("축소판 보기", #selector(Browser.toggleThumbnails), "", [])]),
+            ("창", [("닫기", #selector(NSWindow.performClose(_:)), "w", .command)]),
+        ]
+        let bar = NSMenu()
+        for (title, items) in menus {
+            let menu = NSMenu(title: title)
+            for (name, action, key, modifiers) in items {
+                let item = action == nil ? NSMenuItem.separator() : NSMenuItem(title: name, action: action, keyEquivalent: key)
+                item.keyEquivalentModifierMask = modifiers
+                if action == #selector(newWindow(_:)) { item.target = target }
+                menu.addItem(item)
+            }
+            bar.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
+        }
+        return bar
+    }
+}

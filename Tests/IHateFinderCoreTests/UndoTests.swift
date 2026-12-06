@@ -1,0 +1,84 @@
+import XCTest
+@testable import IHateFinderCore
+
+final class UndoTests: TempTestCase {
+    private func undo(_ outcomes: [Outcome], with ops: FileOps? = nil) -> [Outcome] {
+        (ops ?? self.ops()).undo(outcomes.flatMap(\.undo))
+    }
+
+    func testUndoingCopyMoveRenameTrashCreateAndCompress() throws {
+        let dest = try folder("dest")
+        let (copied, moved, renamed, trashed) = (try file("c.txt"), try file("m.txt"), try file("r.txt"), try file("t.txt"))
+        let operations: [[Outcome]] = [
+            ops().transfer([copied], to: dest, move: false, job: FileJob(), resolve: Answer(.skip).resolve),
+            ops().transfer([moved], to: dest, move: true, job: FileJob(), resolve: Answer(.skip).resolve),
+            [ops().rename(renamed, to: "renamed.txt", resolve: Answer(.skip).resolve)].compactMap { $0 },
+            ops().trash([trashed]),
+            [ops().create(folder: true, in: dest)],
+            [ops().compress(copied, job: FileJob())],
+        ]
+        for outcomes in operations.reversed() {
+            XCTAssertEqual(undo(outcomes).map(\.label), ["완료"])
+        }
+        XCTAssertEqual(names(root), ["c.txt", "dest", "m.txt", "r.txt", "t.txt"])
+        XCTAssertEqual(names(dest), [])
+    }
+
+    func testUndoingAReplaceBringsTheOldItemBack() throws {
+        let source = try file("src/a.txt", "new")
+        let dest = try folder("dest")
+        let existing = try file("dest/a.txt", "old")
+        for move in [false, true] {
+            let outcomes = ops().transfer([source], to: dest, move: move, job: FileJob(), resolve: Answer(.replace).resolve)
+            XCTAssertEqual(undo(outcomes).map(\.label), ["완료", "완료"])
+            XCTAssertEqual(text(existing), "old")
+            XCTAssertEqual(text(source), "new")
+        }
+    }
+
+    func testAnItemReplacedByAnotherIsSkippedNotOverwritten() throws {
+        let item = try file("a.txt", "A")
+        let outcomes = ops().transfer([item], to: try folder("dest"), move: true, job: FileJob(), resolve: Answer(.skip).resolve)
+        let moved = root.appendingPathComponent("dest/a.txt")
+        try fm.removeItem(at: moved)
+        let undone = undo(outcomes)
+        XCTAssertEqual(undone, [.skipped(moved, reason: "‘a.txt’: 항목이 없어 건너뛰었습니다.")])
+        try file("dest/a.txt", "impostor")
+        guard case .skipped(_, let reason?) = undo(outcomes).first else { return XCTFail("expected a skip") }
+        XCTAssertTrue(reason.contains("다른 항목으로 바뀌어"))
+        XCTAssertEqual(text(moved), "impostor")
+    }
+
+    func testABlockedUndoChangesNothingAndCanBeRetried() throws {
+        let item = try file("a.txt", "A")
+        let outcomes = ops().transfer([item], to: try folder("dest"), move: true, job: FileJob(), resolve: Answer(.skip).resolve)
+        try file("a.txt", "obstacle")
+        let blocked = undo(outcomes)
+        XCTAssertEqual(blocked.map(\.label), ["건너뜀"])
+        XCTAssertEqual(text(root.appendingPathComponent("dest/a.txt")), "A")
+        guard let retry = blocked.first?.retry else { return XCTFail("expected a retry step") }
+        try fm.removeItem(at: item)
+        XCTAssertEqual(ops().undo([retry]).map(\.label), ["완료"])
+        XCTAssertEqual(text(item), "A")
+    }
+
+    func testUndoingACrossVolumeMoveKeepsEditsMadeAfterTheMove() throws {
+        let item = try file("src/a.txt", "before")
+        let crossing = ops(sameVolume: false)
+        let outcomes = crossing.transfer([item], to: try folder("dest"), move: true, job: FileJob(), resolve: Answer(.skip).resolve)
+        let moved = root.appendingPathComponent("dest/a.txt")
+        let handle = try FileHandle(forWritingTo: moved)
+        try handle.write(contentsOf: Data("edited".utf8))
+        try handle.close()
+        XCTAssertEqual(undo(outcomes, with: crossing).map(\.label), ["완료"])
+        XCTAssertEqual(text(item), "edited")
+        XCTAssertFalse(fm.fileExists(atPath: moved.path))
+    }
+
+    func testUndoingACaseOnlyRename() throws {
+        let item = try file("name.txt")
+        let outcome = try XCTUnwrap(ops().rename(item, to: "NAME.txt", resolve: Answer(.skip).resolve))
+        XCTAssertEqual(undo([outcome]).map(\.label), ["완료"])
+        XCTAssertEqual(names(root), ["name.txt"])
+    }
+}

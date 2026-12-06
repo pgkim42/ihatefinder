@@ -1,0 +1,99 @@
+import AppKit
+import XCTest
+import IHateFinderCore
+@testable import IHateFinder
+
+/// A browser whose panes, pasteboard and Trash all live in a temporary folder.
+@MainActor
+class BrowserTestCase: XCTestCase {
+    let fm = FileManager.default
+    var root: URL!
+    var left: URL!
+    var right: URL!
+    var bin: URL!
+    var browser: BrowserWindowController!
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("ihf-app-\(UUID())", isDirectory: true)
+        (left, right, bin) = (root.appendingPathComponent("left"), root.appendingPathComponent("right"), root.appendingPathComponent("bin"))
+        for folder in [left, right, bin].compactMap({ $0 }) { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        (left, right) = (left.standardizedFileURL, right.standardizedFileURL)
+        let clipboard = FileClipboard(NSPasteboard(name: .init("ihf-test-\(UUID())")))
+        let ops = FileOps(trash: binTrash(bin), sameVolume: FileOps.volumesMatch)
+        browser = BrowserWindowController(clipboard: clipboard, store: nil, ops: ops, folders: (left, right))
+        browser.decideConflict = { _, _ in .keepBoth }
+        _ = (browser.left.view, browser.right.view)
+        await loaded(browser.left)
+        await loaded(browser.right)
+    }
+
+    override func tearDown() async throws {
+        browser.window?.close()
+        try fm.removeItem(at: root)
+    }
+
+    @discardableResult
+    func file(_ path: String, _ text: String = "x") throws -> URL {
+        let url = root.appendingPathComponent(path)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+        return url.standardizedFileURL
+    }
+
+    func names(_ url: URL) -> [String] {
+        ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).sorted()
+    }
+
+    /// Waits until the pane has redrawn a listing of its folder that satisfies `done`, triggering `action` after subscribing.
+    func loaded(_ pane: FilePaneController, until done: @escaping () -> Bool = { true }, after action: @escaping () -> Void = {}) async {
+        let shown = expectation(description: "listing")
+        shown.assertForOverFulfill = false
+        let ready = { !pane.session.isLoading && pane.session.state != nil && done() }
+        pane.onShow = { if ready() { shown.fulfill() } }
+        defer { pane.onShow = nil }
+        action()
+        if ready() { shown.fulfill() }
+        await fulfillment(of: [shown], timeout: 5)
+    }
+
+    /// Waits for work already queued on the main queue, such as a rename started after a reveal.
+    func drainMainQueue() async {
+        let drained = expectation(description: "main queue")
+        DispatchQueue.main.async { drained.fulfill() }
+        await fulfillment(of: [drained], timeout: 5)
+    }
+
+    /// Runs a command that starts a file operation and waits for it to finish and both lists to settle.
+    func settle(_ action: @escaping () -> Void) async {
+        let finished = expectation(description: "operation")
+        browser.onSettled = { finished.fulfill() }
+        action()
+        await fulfillment(of: [finished], timeout: 5)
+        browser.onSettled = nil
+        await loaded(browser.left)
+        await loaded(browser.right)
+    }
+
+    /// Selects rows by name in the focused pane.
+    func select(_ names: String..., in pane: FilePaneController? = nil) {
+        let pane = pane ?? browser.focused
+        pane.table.selectRowIndexes(IndexSet(pane.rows.indices.filter { names.contains(pane.rows[$0].name) }), byExtendingSelection: false)
+    }
+
+    func reload(_ pane: FilePaneController? = nil) async {
+        let pane = pane ?? browser.focused
+        let revision = pane.session.revision
+        await loaded(pane, until: { pane.session.revision > revision }, after: { pane.session.reload() })
+    }
+}
+
+func binTrash(_ bin: URL) -> @Sendable (URL) throws -> URL {
+    { url in
+        let holder = bin.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: holder, withIntermediateDirectories: true)
+        let trashed = holder.appendingPathComponent(url.lastPathComponent)
+        try FileManager.default.moveItem(at: url, to: trashed)
+        return trashed
+    }
+}

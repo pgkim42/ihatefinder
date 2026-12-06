@@ -1,6 +1,8 @@
 // swift-tools-version:6.0
 import PackageDescription
 
+let strict: [SwiftSetting] = [.unsafeFlags(["-warnings-as-errors"])]
+
 let package = Package(
     name: "IHateFinder",
     platforms: [.macOS(.v14)],
@@ -8,25 +10,14 @@ let package = Package(
         .executable(name: "IHateFinder", targets: ["IHateFinder"])
     ],
     targets: [
-        .target(
-            name: "IHateFinderCore",
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
+        .target(name: "IHateFinderCore", swiftSettings: strict),
         .executableTarget(
             name: "IHateFinder",
             dependencies: ["IHateFinderCore"],
-            swiftSettings: [.swiftLanguageMode(.v5)],
+            swiftSettings: strict,
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("Quartz")]
         ),
-        .testTarget(
-            name: "IHateFinderCoreTests",
-            dependencies: ["IHateFinderCore"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
-        .testTarget(
-            name: "IHateFinderTests",
-            dependencies: ["IHateFinder", "IHateFinderCore"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
-        ),
+        .testTarget(name: "IHateFinderCoreTests", dependencies: ["IHateFinderCore"], swiftSettings: strict),
+        .testTarget(name: "IHateFinderTests", dependencies: ["IHateFinder", "IHateFinderCore"], swiftSettings: strict),
     ]
 )

@@ -1,0 +1,327 @@
+import AppKit
+import IHateFinderCore
+
+/// One session's list, address bar, filter and subfolder search.
+@MainActor
+final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchFieldDelegate {
+    enum Search: Equatable {
+        case running
+        case found([FileEntry], issues: [String])
+        case failed(String)
+    }
+
+    /// What the list shows: the folder, its items whose names match, or a subfolder search.
+    enum Lens: Equatable {
+        case all
+        case filter(String)
+        case search(String, Search)
+
+        var saved: BrowserSession.Lens {
+            switch self {
+            case .all: .all
+            case .filter(let query): .filter(query)
+            case .search(let query, _): .search(query)
+            }
+        }
+    }
+
+    enum Scroll { case keep, top, offset(Double) }
+
+    let session: BrowserSession
+    weak var browser: BrowserWindowController?
+    let pathField = NSTextField()
+    let pathControl = NSPathControl()
+    let filterField = NSSearchField()
+    let searchField = NSSearchField()
+    let table = FileTableView()
+    let completions = NSTableView()
+    let status = Studio.label("")
+    let scroll = NSScrollView()
+    let thumbnailCache = NSCache<NSURL, NSImage>()
+    private(set) var rows: [FileEntry] = []
+    var lens = Lens.all
+    var candidates: [URL] = []
+    private(set) var thumbnails = false
+    private(set) var pendingReveal: (url: URL, rename: Bool)?
+    /// Called after the list is redrawn.
+    var onShow: (() -> Void)?
+    var dropCache: (sequence: Int, folder: URL, local: Bool)?
+    let completionScroll = NSScrollView()
+    private let card = StudioCanvas(Studio.hairline, radius: 18)
+    private var shown: (url: URL, revision: Int, entries: [FileEntry])
+    var searchJob: FileJob?
+    var completionTicket = 0
+    var waitingView: BrowserSession.View?
+    lazy var completionHeight = completionScroll.heightAnchor.constraint(equalToConstant: 0)
+
+    init(session: BrowserSession) {
+        self.session = session
+        shown = (session.url, -1, [])
+        super.init(nibName: nil, bundle: nil)
+        session.onChange = { [weak self] in self?.sessionChanged() }
+        session.captureView = { [weak self] in self?.leaving() ?? BrowserSession.View() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    var isRenaming: Bool { table.isEditingName }
+    var isSearching: Bool { lens.saved.isSearch }
+    var selection: [FileEntry] { table.selectedRowIndexes.filter(rows.indices.contains).map { rows[$0] } }
+    var selectedURLs: [URL] { selection.map(\.url) }
+
+    override func loadView() {
+        let root = StudioCanvas()
+        table.configure(pane: self)
+        completions.addTableColumn(NSTableColumn(identifier: .init("completion")))
+        completions.headerView = nil
+        completions.rowHeight = 24
+        completions.dataSource = self
+        completions.delegate = self
+        completions.target = self
+        completions.doubleAction = #selector(commitCompletion)
+        completionScroll.documentView = completions
+        completionScroll.isHidden = true
+        configure(field: pathField, placeholder: "경로를 입력하거나 Command-L을 누르세요")
+        configure(search: filterField, placeholder: "이 폴더에서 이름 거르기")
+        configure(search: searchField, placeholder: "이 폴더와 하위 폴더에서 이름 검색")
+        pathControl.isEditable = false
+        pathControl.focusRingType = .none
+        pathControl.setAccessibilityLabel("현재 폴더 경로")
+        pathControl.target = self
+        pathControl.action = #selector(openPathComponent)
+        pathControl.setDraggingSourceOperationMask([], forLocal: true)
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.backgroundColor = Studio.card
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 16
+        card.pin(scroll, inset: 2)
+        status.lineBreakMode = .byTruncatingMiddle
+        // Long paths truncate rather than widen the pane.
+        for view in [status, pathControl, pathField] as [NSView] { view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        let stack = Studio.column([pathField.size(height: 32), completionScroll, pathControl.size(height: 24), filterField.size(height: 32),
+                                  searchField.size(height: 32), card, status], spacing: 6, inset: 12)
+        root.pin(stack)
+        view = root
+        sessionChanged()
+        session.reload()
+    }
+
+    private func configure(field: NSTextField, placeholder: String) {
+        let cell = StudioFieldCell(textCell: "")
+        cell.isEditable = true
+        cell.usesSingleLineMode = true
+        cell.lineBreakMode = .byTruncatingMiddle
+        cell.placeholderString = placeholder
+        field.cell = cell
+        field.font = Studio.pathFont
+        field.textColor = Studio.ink
+        field.focusRingType = .none
+        field.delegate = self
+        field.target = self
+        field.action = #selector(commitPath)
+    }
+
+    private func configure(search field: NSSearchField, placeholder: String) {
+        field.placeholderString = placeholder
+        field.font = Studio.metaFont
+        field.focusRingType = .none
+        field.sendsSearchStringImmediately = true
+        field.delegate = self
+        field.isHidden = true
+    }
+
+    // MARK: Showing the session
+
+    func sessionChanged() {
+        guard isViewLoaded else { return }
+        if !isRenaming, shown.revision != session.revision {
+            adoptListing()
+        } else if !isRenaming, !isSearching, shown.entries != session.entries {
+            showRows(selecting: Set(selectedURLs), scroll: .keep)
+        }
+        if pathField.currentEditor() == nil { pathField.stringValue = shown.url.path }
+        pathControl.url = shown.url
+        pathControl.toolTip = shown.url.path
+        updateStatus()
+    }
+
+    /// A new listing: a back/forward/visit restores its view, a new folder starts fresh, a refresh keeps the view.
+    private func adoptListing() {
+        let newFolder = session.url != shown.url
+        let current = BrowserSession.View(selection: Set(selectedURLs), scroll: offset, lens: lens.saved)
+        let view = session.arrived ?? (newFolder ? BrowserSession.View() : current)
+        if newFolder, pendingReveal?.url.deletingLastPathComponent().standardizedFileURL != session.url { pendingReveal = nil }
+        thumbnailCache.removeAllObjects()
+        table.cancelPendingRename()
+        shown = (session.url, session.revision, session.entries)
+        if newFolder { dismissCompletions() }
+        switch view.lens {
+        case .all: setLens(.all)
+        case .filter(let query): setLens(.filter(query))
+        case .search(let query): return runSearch(query, restoring: view)
+        }
+        showRows(selecting: view.selection, scroll: view.scroll.map(Scroll.offset) ?? .top)
+    }
+
+    /// What this visit looks like now; a search still running keeps the view it is about to restore.
+    private func leaving() -> BrowserSession.View {
+        table.cancelPendingRename()
+        dismissCompletions()
+        return waitingView ?? BrowserSession.View(selection: Set(selectedURLs), scroll: offset, lens: lens.saved)
+    }
+
+    private var offset: Double { Double(scroll.contentView.bounds.origin.y) }
+
+    func showRows(selecting selection: Set<URL>, scroll position: Scroll) {
+        guard !isRenaming else { return }
+        let previous = offset
+        shown.entries = session.entries
+        rows = switch lens {
+        case .all: session.entries
+        case .filter(let query): session.entries.filtered(query)
+        case .search(_, .found(let entries, _)): entries
+        case .search: []
+        }
+        table.reloadData()
+        table.selectRowIndexes(IndexSet(rows.indices.filter { selection.contains(rows[$0].url) }), byExtendingSelection: false)
+        view.layoutSubtreeIfNeeded()
+        switch position {
+        case .keep: scrollTo(previous)
+        case .top: table.scrollRowToVisible(0)
+        case .offset(let y): scrollTo(y)
+        }
+        applyPendingReveal()
+        updateStatus()
+        onShow?()
+    }
+
+    private func scrollTo(_ y: Double) {
+        let clip = scroll.contentView
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: y), size: clip.bounds.size)).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    func updateStatus() {
+        let (text, color) = summary()
+        status.stringValue = text
+        status.textColor = color
+        status.toolTip = text
+        browser?.paneChanged(self)
+    }
+
+    func summary() -> (String, NSColor) {
+        switch (session.load, lens) {
+        case (.loading(let url), _): ("불러오는 중… \(url.path)", Studio.muted)
+        case let (.failed(url, message), _): ("\(url.path): \(message)", .systemRed)
+        case _ where session.notice != nil: (session.notice ?? "", Studio.muted)
+        case (_, .search(_, .running)): ("하위 폴더 검색 중… \(session.url.path)", Studio.muted)
+        case (_, .search(_, .failed(let message))): ("검색하지 못했습니다: \(message)", .systemRed)
+        case let (_, .search(_, .found(entries, issues))) where !issues.isEmpty:
+            ("부분 검색 · 확인된 결과 \(entries.count)개 · 선택 \(selection.count)개 · 검색하지 못한 경로 \(issues.count)개\n"
+                + issues.joined(separator: "\n"), .systemOrange)
+        case (_, .search(_, .found(let entries, _))): ("하위 폴더 검색 \(entries.count)개 · 선택 \(selection.count)개 · \(session.url.path)", Studio.muted)
+        default: (folderSummary(), Studio.muted)
+        }
+    }
+
+    private func folderSummary() -> String {
+        let count = rows.count < session.entries.count ? "\(session.entries.count)개 중 \(rows.count)개 표시" : "\(rows.count)개 항목"
+        let selected = selection
+        guard !selected.isEmpty else { return count }
+        let bytes = selected.filter { !$0.isDirectory }.reduce(Int64(0)) { $0 + $1.size }
+        return "\(count) · 선택 \(selected.count)개, \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+    }
+
+    func setFocusedLook(_ focused: Bool) {
+        card.fill = focused ? Studio.accent : Studio.hairline
+    }
+
+    // MARK: Navigation
+
+    func navigate(to url: URL) {
+        table.cancelPendingRename()
+        session.navigate(to: url)
+    }
+
+    func goUp() {
+        let origin = session.url
+        table.cancelPendingRename()
+        if session.goUp() { pendingReveal = (origin, false) }
+    }
+
+    /// Selects `url` once the list shows it; with `rename` it also starts renaming.
+    func reveal(_ url: URL, rename: Bool) {
+        pendingReveal = (url, rename)
+        applyPendingReveal()
+    }
+
+    private func applyPendingReveal() {
+        guard let pending = pendingReveal, !isRenaming else { return }
+        let target = pending.url.standardizedFileURL.path
+        if case .filter = lens, !rows.contains(where: { $0.url.path == target }), session.entries.contains(where: { $0.url.path == target }) {
+            setLens(.all)
+            rows = session.entries
+            table.reloadData()
+        }
+        guard let row = rows.firstIndex(where: { $0.url.path == target }) else { return }
+        pendingReveal = nil
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        if pending.rename { DispatchQueue.main.async { [weak self] in self?.beginRename() } }
+    }
+
+    @objc private func openPathComponent() {
+        if let url = pathControl.clickedPathItem?.url { navigatePathComponent(to: url) }
+    }
+
+    /// Going up selects the child that leads back to where the pane was.
+    func navigatePathComponent(to url: URL) {
+        browser?.focus(self)
+        view.window?.makeFirstResponder(table)
+        let target = url.standardizedFileURL
+        var child = session.url
+        guard target != child else { return }
+        while child.deletingLastPathComponent() != child, child.deletingLastPathComponent() != target {
+            child = child.deletingLastPathComponent()
+        }
+        navigate(to: target)
+        if child.deletingLastPathComponent() == target { pendingReveal = (child, false) }
+    }
+
+    @objc func commitPath() {
+        let typed = (pathField.stringValue as NSString).expandingTildeInPath
+        dismissCompletions()
+        navigate(to: typed.hasPrefix("/") ? URL(fileURLWithPath: typed) : session.url.appendingPathComponent(typed))
+        view.window?.makeFirstResponder(table)
+    }
+
+    func focusPath() {
+        view.window?.makeFirstResponder(pathField)
+        pathField.currentEditor()?.selectAll(nil)
+    }
+
+    /// Shows a search result's folder with the result selected.
+    func revealOriginal() {
+        guard let url = selectedURLs.first else { return }
+        navigate(to: url.deletingLastPathComponent())
+        pendingReveal = (url, false)
+    }
+
+    func toggleThumbnails() {
+        thumbnails.toggle()
+        thumbnailCache.removeAllObjects()
+        table.rowHeight = thumbnails ? 88 : 32
+        table.tableColumns.first?.minWidth = thumbnails ? 220 : 180
+        table.reloadData()
+    }
+}
+
+extension FilePaneController.Lens {
+    var filterQuery: String? {
+        if case .filter(let query) = self { query } else { nil }
+    }
+}
