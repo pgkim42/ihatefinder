@@ -36,6 +36,11 @@ jobs:
       - name: Run tests
         run: swift test
 
+      - name: Lint
+        run: |
+          command -v swiftlint || brew install swiftlint
+          make lint
+
       - name: Choose version
         id: version
         run: |

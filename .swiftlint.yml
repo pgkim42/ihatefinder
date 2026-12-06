@@ -1,0 +1,101 @@
+# Strict lint for agent- and human-written code. Run with `make lint` (which passes --strict, so warnings fail).
+# Rules follow "lint beats instructions": hard caps on complexity and size, no escape hatches,
+# and custom-rule messages that say what to do instead.
+included:
+  - Sources
+  - Tests
+excluded:
+  - .build
+
+opt_in_rules:
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - discouraged_optional_boolean
+  - discouraged_optional_collection
+  - closure_body_length
+  - fatal_error_message
+  - first_where
+  - last_where
+  - contains_over_filter_count
+  - contains_over_first_not_nil
+  - empty_count
+  - empty_string
+  - redundant_nil_coalescing
+  - sorted_first_last
+  - toggle_bool
+  - unneeded_parentheses_in_closure_argument
+  - yoda_condition
+  - pattern_matching_keywords
+  - unavailable_function
+
+disabled_rules:
+  - todo
+  - identifier_name
+  - trailing_comma
+  - opening_brace
+
+# Inline `swiftlint:disable` is banned outright (custom rule below); these keep stray ones from rotting.
+blanket_disable_command: error
+superfluous_disable_command: error
+
+force_cast: error
+force_try: error
+force_unwrapping: error
+implicitly_unwrapped_optional: error
+
+cyclomatic_complexity:
+  warning: 8
+  error: 12
+  ignores_case_statements: true
+function_body_length:
+  warning: 40
+  error: 60
+closure_body_length:
+  warning: 25
+  error: 40
+type_body_length:
+  warning: 300
+  error: 400
+file_length:
+  warning: 400
+  error: 500
+  ignore_comment_only_lines: true
+line_length:
+  warning: 160
+  error: 200
+  ignores_comments: true
+function_parameter_count:
+  warning: 5
+  error: 6
+nesting:
+  type_level: 2
+  function_level: 2
+large_tuple:
+  warning: 4
+  error: 5
+
+custom_rules:
+  no_lint_escape:
+    name: "No inline lint escapes"
+    regex: "swiftlint:(disable|enable)"
+    message: "Do not silence lint. Fix the code, or stop and explain why the rule is wrong."
+    severity: error
+  no_sleep_in_tests:
+    name: "No timing-based waits"
+    included: "Tests/.*\\.swift"
+    regex: "(Thread\\.sleep|Task\\.sleep|usleep\\(|asyncAfter)"
+    message: "Tests must wait on the exact event (expectation, onSettled, onChange), never on time."
+    severity: error
+  no_print:
+    name: "No print debugging"
+    included: "Sources/.*\\.swift"
+    regex: "\\bprint\\("
+    message: "Report through the UI or a returned Outcome; do not print."
+    severity: error
+  no_raw_trash:
+    name: "Trash only through FileOps"
+    included: "Sources/.*\\.swift"
+    excluded: "Sources/IHateFinderCore/FileOps\\.swift"
+    regex: "trashItem\\(|removeItem\\(at: (?!stage)"
+    message: "Deleting goes through FileOps.trash; only staging folders may be removed directly."
+    severity: error

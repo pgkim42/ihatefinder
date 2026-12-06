@@ -1,0 +1,9 @@
+# XCTest fixtures are set up in setUp, so tests may use implicitly unwrapped properties and longer cases.
+disabled_rules:
+  - implicitly_unwrapped_optional
+function_body_length:
+  warning: 50
+  error: 70
+type_body_length:
+  warning: 400
+  error: 500

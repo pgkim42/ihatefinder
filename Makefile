@@ -8,10 +8,14 @@ VERSION ?= $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString
 BUILD ?= 1
 DMG = $(DIST)/IHateFinder-$(VERSION).dmg
 
-.PHONY: test build run release-app dmg
+.PHONY: test lint build run release-app dmg
 
 test:
 	swift test
+
+# Strict: warnings fail, and inline `swiftlint:disable` is itself an error.
+lint:
+	swiftlint lint --strict --quiet
 
 build:
 	swift build
