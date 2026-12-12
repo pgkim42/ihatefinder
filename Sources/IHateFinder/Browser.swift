@@ -43,12 +43,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     var remembered: Conflict?
     var job: FileJob?
     let footer = Studio.label("")
+    let shortcutHint = Studio.label("미리보기  Space")
+    lazy var copyAcross = button("F5 복사", nil, #selector(copyToOther))
+    lazy var moveAcross = button("F6 이동", nil, #selector(moveToOther))
     let progress = NSProgressIndicator()
     let cancelButton = StudioButton("취소", action: #selector(cancelOperation(_:)))
     private let store: Store?
     private var buttons: [NSButton] = []
     private let panes = NSSplitViewController()
     private let outer = NSSplitViewController()
+    private let workspace = NSViewController()
+    lazy var inspector = FileInspector { [weak self] in self?.toggleInspector() }
+    var wantsInspector = true
+    lazy var inspectorButton = button("미리보기 패널", "sidebar.right", #selector(toggleInspector))
+    lazy var dualButton = button("양쪽 창", "rectangle.split.2x1", #selector(toggleDual))
     private var keyMonitor: Any?
     private var savedWorkspace: Workspace?
 
@@ -91,55 +99,32 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     // MARK: Layout
 
-    private func header() -> NSView {
-        let nav = StudioCanvas(Studio.chip, radius: 12)
-        nav.pin(Studio.row([button("뒤로", "chevron.left", #selector(goBack)), button("앞으로", "chevron.right", #selector(goForward)),
-                              button("위", "chevron.up", #selector(goUp)),
-                              button("새로 고침", "arrow.clockwise", #selector(refresh), hint: "Command-R / Control-R")], spacing: 2), inset: 3)
-        let dualWell = StudioCanvas(Studio.chip, radius: 12)
-        dualWell.pin(button("양쪽 창", "rectangle.split.2x1", #selector(toggleDual)), inset: 3)
-        let brand = Studio.row([StudioCanvas(Studio.accent, radius: 2).size(width: 4, height: 16),
-                                  Studio.label("IHateFinder", font: .systemFont(ofSize: 13, weight: .semibold), color: Studio.ink)])
-        return Studio.row([nav, dualWell, NSView(), brand], inset: 16)
-    }
-
-    private func statusBar() -> NSView {
-        progress.style = .bar
-        progress.controlSize = .small
-        progress.maxValue = 1
-        progress.isHidden = true
-        cancelButton.target = self
-        cancelButton.isHidden = true
-        footer.lineBreakMode = .byTruncatingTail
-        footer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return Studio.row([StudioCanvas(Studio.accent, radius: 3.5).size(width: 7, height: 7), footer,
-                             progress.size(width: 140), cancelButton], inset: 16)
+    private func header() -> NSStackView {
+        buttons.append(left.create)
+        let paths = Studio.row([left.pathControl, right.pathControl], spacing: 0)
+        paths.setHuggingPriority(.defaultLow, for: .horizontal)
+        return Studio.row([
+            button("뒤로", "chevron.left", #selector(goBack)), button("앞으로", "chevron.right", #selector(goForward)),
+            button("위", "chevron.up", #selector(goUp)), StudioCanvas(Studio.hairline).size(width: 1, height: 16), paths,
+            button("경로 편집", "pencil", #selector(focusPath), hint: "Command-L"),
+            button("이 폴더에서 이름 거르기", "magnifyingglass", #selector(find), hint: "Command-F"),
+            button("축소판 보기", "square.grid.2x2", #selector(toggleThumbnails)),
+            button("추가 작업", "ellipsis.circle", #selector(showActions(_:))),
+            StudioCanvas(Studio.hairline).size(width: 1, height: 16), dualButton, inspectorButton,
+        ], spacing: 5, inset: 16)
     }
 
     private func layout() {
-        let commands = Studio.row([
-            button("새 폴더", nil, #selector(newFolder), hint: "Command-Shift-N / Control-Shift-N"),
-            button("잘라두기", nil, #selector(cut(_:)), hint: "Command-X / Control-X"),
-            button("복사", nil, #selector(copy(_:)), hint: "Command-C / Control-C"),
-            button("붙여넣기", nil, #selector(paste(_:)), hint: "Command-V / Control-V"),
-            button("이름 바꾸기", nil, #selector(beginRename), hint: "F2"),
-            button("휴지통", nil, #selector(trash), hint: "Command-Delete / fn-Delete"),
-            button("미리보기", nil, #selector(preview), hint: "Space"),
-            button("하위 폴더 검색", nil, #selector(search), hint: "Command-Shift-F / Control-Shift-F"), NSView(),
-        ], spacing: 6, inset: 16)
-        let status = statusBar()
         layoutSplits()
-        let rule = { StudioCanvas(Studio.hairline).size(height: 1) }
         let content = StudioCanvas()
-        content.pin(Studio.column([header().size(height: 56), rule(), commands.size(height: 44), rule(), outer.view, rule(),
-                                  status.size(height: 32)], spacing: 0))
+        content.pin(Studio.column([outer.view, StudioCanvas(Studio.hairline).size(height: 1), statusBar().size(height: 36)], spacing: 0))
         window?.contentView = content
         refreshPlaces()
         paneChanged(focused)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.makeFirstResponder(self.left.table)
-            self.outer.splitView.setPosition(220, ofDividerAt: 0)
+            self.outer.splitView.setPosition(202, ofDividerAt: 0)
             self.setDual(self.dual)
         }
     }
@@ -158,12 +143,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         sidebar.maximumThickness = 240
         sidebar.holdingPriority = .defaultHigh
         outer.addSplitViewItem(sidebar)
-        outer.addSplitViewItem(NSSplitViewItem(viewController: panes))
+        workspace.addChild(panes)
+        workspace.view = workspaceView(header: header(), panes: panes.view)
+        outer.addSplitViewItem(NSSplitViewItem(viewController: workspace))
         for split in [outer.splitView, panes.splitView] {
             split.isVertical = true
             split.dividerStyle = .thin
         }
-        tree.onNavigate = { [weak self] url in self?.open(url) }
+        tree.onNavigate = { [weak self] url in
+            self?.open(url)
+            // NSOutlineView finishes tracking a click after sending its action.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window?.firstResponder === self.tree.outline else { return }
+                self.window?.makeFirstResponder(self.focused.table)
+            }
+        }
         tree.outline.menu = Self.menu(["즐겨찾기 열기": #selector(openFavorite), "즐겨찾기에서 제거": #selector(removeFavorite),
                                        "즐겨찾기 위로 이동": #selector(moveFavoriteUp), "즐겨찾기 아래로 이동": #selector(moveFavoriteDown)],
                                       order: ["즐겨찾기 열기", "즐겨찾기에서 제거", "즐겨찾기 위로 이동", "즐겨찾기 아래로 이동"])
@@ -171,6 +165,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     private func button(_ title: String, _ symbol: String?, _ action: Selector, hint: String? = nil) -> NSButton {
         let button = StudioButton(title, symbol: symbol, action: action, hint: hint)
+        button.showsState = [#selector(toggleDual), #selector(toggleInspector), #selector(toggleThumbnails)].contains(action)
         button.target = self
         buttons.append(button)
         return button
@@ -238,19 +233,48 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     func paneChanged(_ pane: FilePaneController) {
         left.setFocusedLook(dual && focused === left)
         right.setFocusedLook(dual && focused === right)
+        left.pathControl.isHidden = focused !== left
+        right.pathControl.isHidden = focused !== right
         updateButtons()
+        if dual {
+            let destination = other.session.url.lastPathComponent
+            shortcutHint.stringValue = focused === left ? "Tab 전환    대상: \(destination) →" : "Tab 전환    ← 대상: \(destination)"
+            shortcutHint.toolTip = other.session.url.path
+            copyAcross.toolTip = "복사 대상: " + other.session.url.path
+            moveAcross.toolTip = "이동 대상: " + other.session.url.path
+        }
         guard pane === focused else { return }
         tree.includeHidden = pane.session.includeHidden
         tree.highlight(pane.session.url)
         window?.title = pane.session.url.lastPathComponent
-        if !busy { footer.stringValue = pane.summary().0 }
+        if !busy {
+            let (text, color) = pane.summary()
+            footer.stringValue = text
+            footer.textColor = color
+            footer.toolTip = text
+        }
+        if !inspector.isHidden { inspector.update(pane.selection) }
         if window?.isKeyWindow == true { saveWorkspace() }
     }
 
     func setDual(_ on: Bool) {
         dual = on
+        copyAcross.isHidden = !on
+        moveAcross.isHidden = !on
+        if !on {
+            shortcutHint.stringValue = "미리보기  Space"
+            shortcutHint.toolTip = nil
+        }
+        dualButton.state = on ? .on : .off
+        updateInspector()
         panes.splitViewItems[1].isCollapsed = !on
-        if on { panes.splitView.setPosition(panes.splitView.bounds.width / 2, ofDividerAt: 0) }
+        workspace.view.layoutSubtreeIfNeeded()
+        if on {
+            panes.splitView.setPosition(panes.splitView.bounds.width / 2, ofDividerAt: 0)
+            panes.splitView.layoutSubtreeIfNeeded()
+            right.table.sizeToFit()
+            left.table.sizeToFit()
+        }
         if !on, focused === right {
             focus(left)
             window?.makeFirstResponder(left.table)
@@ -270,27 +294,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     @objc func redrawLists() {
-        for pane in [left, right] where pane.isViewLoaded && !pane.isRenaming { pane.table.reloadData() }
+        for pane in [left, right] where pane.isViewLoaded && !pane.isRenaming {
+            pane.table.refreshCutAppearance()
+        }
         updateButtons()
     }
 
     @objc func refreshPlaces() {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let places = [("홈", home, "house.fill"), ("데스크탑", home.appendingPathComponent("Desktop"), "desktopcomputer"),
-                      ("문서", home.appendingPathComponent("Documents"), "doc.text.fill"),
-                      ("다운로드", home.appendingPathComponent("Downloads"), "arrow.down.circle.fill"),
-                      ("응용 프로그램", URL(fileURLWithPath: "/Applications"), "square.grid.2x2.fill")]
+        let places = [("홈", home, "house"), ("데스크탑", home.appendingPathComponent("Desktop"), "desktopcomputer"),
+                      ("문서", home.appendingPathComponent("Documents"), "doc.text"),
+                      ("다운로드", home.appendingPathComponent("Downloads"), "arrow.down.circle"),
+                      ("응용 프로그램", URL(fileURLWithPath: "/Applications"), "square.grid.2x2")]
         let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsBrowsableKey, .volumeIsEjectableKey]
         let disks = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: .skipHiddenVolumes) ?? [])
             .filter { $0.path == "/" || $0.path.hasPrefix("/Volumes/") }
             .compactMap { volume -> (String, URL, String, Bool)? in
                 let values = try? volume.resourceValues(forKeys: Set(keys))
                 guard values?.volumeIsBrowsable != false else { return nil }
-                let symbol = values?.volumeIsEjectable == true ? "externaldrive.fill" : "internaldrive.fill"
+                let symbol = values?.volumeIsEjectable == true ? "externaldrive" : "internaldrive"
                 return (values?.volumeName ?? volume.lastPathComponent, volume, symbol, false)
             }
-        tree.setSections([("즐겨찾기", favorites.map { ($0.lastPathComponent.isEmpty ? $0.path : $0.lastPathComponent, $0, "star.fill", true) }),
+        tree.setSections([("즐겨찾기", favorites.map { ($0.lastPathComponent.isEmpty ? $0.path : $0.lastPathComponent, $0, "star", true) }),
                           ("위치", places.map { ($0.0, $0.1, $0.2, false) })] + (disks.isEmpty ? [] : [("디스크", disks)]))
+        tree.updateStorage()
         tree.highlight(focused.session.url)
     }
 
@@ -348,10 +375,19 @@ extension BrowserWindowController {
 
     /// The one place that decides whether a command can run now: toolbar, menus and keys all ask it.
     func canPerform(_ action: Selector) -> Bool {
-        facts.isSuperset(of: Self.needs[action] ?? [])
+        canPerform(action, state: facts)
+    }
+
+    private func canPerform(_ action: Selector, state: Need) -> Bool {
+        if action == #selector(toggleInspector) { return canShowInspector }
+        if action == #selector(copyToOther) || action == #selector(moveToOther) {
+            guard other.session.state != nil, !other.session.isLoading, !other.isRenaming else { return false }
+        }
+        return state.isSuperset(of: Self.needs[action] ?? [])
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleInspector) { item.state = inspectorButton.state }
         if item.action == #selector(copyToOther) || item.action == #selector(moveToOther) {
             let copying = item.action == #selector(copyToOther)
             item.title = "반대쪽 \(other.session.url.lastPathComponent)으로 \(copying ? "복사 (F5)" : "이동 (F6)")"
@@ -368,8 +404,10 @@ extension BrowserWindowController {
     }
 
     private func updateButtons() {
+        let state = facts
         for button in buttons {
-            button.isEnabled = button.action.map(canPerform) ?? true
+            button.isEnabled = button.action.map { canPerform($0, state: state) } ?? true
+            if button.action == #selector(toggleThumbnails) { button.state = focused.thumbnails ? .on : .off }
         }
     }
 
@@ -382,6 +420,7 @@ extension BrowserWindowController {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        tree.updateStorage()
         redrawLists()
         saveWorkspace()
     }

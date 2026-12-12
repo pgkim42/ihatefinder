@@ -105,10 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                      ("이 폴더에서 이름 거르기", #selector(Browser.find), "f", .command),
                      ("하위 폴더에서 이름 검색", #selector(Browser.search), "f", [.command, .shift])]),
             ("이동", [("뒤로", #selector(Browser.goBack), "[", .command), ("앞으로", #selector(Browser.goForward), "]", .command),
-                     ("위", #selector(Browser.goUp), up, .command)]),
+                     ("위", #selector(Browser.goUp), up, .command), ("경로 편집", #selector(Browser.focusPath), "l", .command)]),
             ("보기", [("미리보기 (Space)", #selector(Browser.preview), "y", .command), ("새로 고침", #selector(Browser.refresh), "r", .command),
                      ("숨김 파일", #selector(Browser.toggleHidden), ".", [.command, .shift]), ("양쪽 창", #selector(Browser.toggleDual), "", []),
-                     ("축소판 보기", #selector(Browser.toggleThumbnails), "", [])]),
+                     ("미리보기 패널", #selector(Browser.toggleInspector), "", []), ("축소판 보기", #selector(Browser.toggleThumbnails), "", [])]),
             ("창", [("닫기", #selector(NSWindow.performClose(_:)), "w", .command)]),
         ]
         let bar = NSMenu()

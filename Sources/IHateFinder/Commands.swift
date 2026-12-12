@@ -260,7 +260,6 @@ extension BrowserWindowController {
     }
 
     @objc func refresh() {
-        focused.table.cancelPendingRename()
         focused.session.reload()
         tree.refresh()
     }

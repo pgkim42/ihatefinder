@@ -33,6 +33,17 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     let pathControl = NSPathControl()
     let filterField = NSSearchField()
     let searchField = NSSearchField()
+    lazy var scope = NSSegmentedControl(labels: ["현재", "하위 포함"], trackingMode: .selectOne, target: self, action: #selector(switchScope))
+    lazy var searchBar: NSStackView = {
+        scope.controlSize = .small
+        scope.setAccessibilityLabel("검색 범위")
+        let close = StudioButton("검색 닫기", symbol: "xmark", action: #selector(endSearch), hint: "Esc")
+        close.target = self
+        let bar = Studio.row([filterField, searchField, scope, close], spacing: 4)
+        bar.distribution = .fill
+        bar.isHidden = true
+        return bar
+    }()
     let table = FileTableView()
     let completions = NSTableView()
     let status = Studio.label("")
@@ -47,7 +58,10 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var onShow: (() -> Void)?
     var dropCache: (sequence: Int, folder: URL, local: Bool)?
     let completionScroll = NSScrollView()
-    private let card = StudioCanvas(Studio.hairline, radius: 18)
+    let heading = Studio.label("", font: .systemFont(ofSize: 22, weight: .bold), color: Studio.ink)
+    private let count = Studio.label("")
+    let emptyMessage = Studio.label("", font: Studio.nameFont)
+    let create = StudioButton("새 폴더", action: #selector(BrowserWindowController.newFolder))
     private var shown: (url: URL, revision: Int, entries: [FileEntry])
     var searchJob: FileJob?
     var completionTicket = 0
@@ -73,7 +87,10 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     override func loadView() {
         let root = StudioCanvas()
         table.configure(pane: self)
-        completions.addTableColumn(NSTableColumn(identifier: .init("completion")))
+        let completion = NSTableColumn(identifier: .init("completion"))
+        completion.resizingMask = .autoresizingMask
+        completions.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        completions.addTableColumn(completion)
         completions.headerView = nil
         completions.rowHeight = 24
         completions.dataSource = self
@@ -96,18 +113,39 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.backgroundColor = Studio.card
-        scroll.wantsLayer = true
-        scroll.layer?.cornerRadius = 16
-        card.pin(scroll, inset: 2)
-        status.lineBreakMode = .byTruncatingMiddle
-        // Long paths truncate rather than widen the pane.
-        for view in [status, pathControl, pathField] as [NSView] { view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        let stack = Studio.column([pathField.size(height: 32), completionScroll, pathControl.size(height: 24), filterField.size(height: 32),
-                                  searchField.size(height: 32), card, status], spacing: 6, inset: 12)
-        root.pin(stack)
+        root.pin(listLayout())
+        emptyMessage.translatesAutoresizingMaskIntoConstraints = false
+        emptyMessage.lineBreakMode = .byTruncatingTail
+        root.addSubview(emptyMessage)
+        NSLayoutConstraint.activate([
+            emptyMessage.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            emptyMessage.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            emptyMessage.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor, constant: -12),
+        ])
         view = root
         sessionChanged()
         session.reload()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        table.fitColumns(to: scroll.contentSize.width)
+    }
+
+    private func listLayout() -> NSView {
+        pathField.isHidden = true
+        heading.lineBreakMode = .byTruncatingMiddle
+        status.lineBreakMode = .byTruncatingMiddle
+        status.maximumNumberOfLines = 1
+        for field in [heading, status, pathControl, pathField, filterField, searchField] as [NSView] {
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        pathControl.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        create.target = browser
+        create.toolTip = "새 폴더 (Command-Shift-N)"
+        let title = WindowTitleArea(Studio.row([heading, count, NSView(), create], spacing: 10, inset: 8))
+        return Studio.column([title.size(height: 44), pathField.size(height: 32), completionScroll,
+                              searchBar.size(height: 30), scroll, status], spacing: 6, inset: 12)
     }
 
     private func configure(field: NSTextField, placeholder: String) {
@@ -144,6 +182,8 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
             showRows(selecting: Set(selectedURLs), scroll: .keep)
         }
         if pathField.currentEditor() == nil { pathField.stringValue = shown.url.path }
+        heading.stringValue = shown.url.lastPathComponent
+        heading.toolTip = shown.url.path
         pathControl.url = shown.url
         pathControl.toolTip = shown.url.path
         updateStatus()
@@ -156,7 +196,6 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         let view = session.arrived ?? (newFolder ? BrowserSession.View() : current)
         if newFolder, pendingReveal?.urls.first?.deletingLastPathComponent().standardizedFileURL != session.url { pendingReveal = nil }
         thumbnailCache.removeAllObjects()
-        table.cancelPendingRename()
         shown = (session.url, session.revision, session.entries)
         if newFolder { dismissCompletions() }
         switch view.lens {
@@ -169,7 +208,6 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     /// What this visit looks like now; a search still running keeps the view it is about to restore.
     private func leaving() -> BrowserSession.View {
-        table.cancelPendingRename()
         dismissCompletions()
         return waitingView ?? BrowserSession.View(selection: Set(selectedURLs), scroll: offset, lens: lens.saved)
     }
@@ -207,10 +245,26 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     func updateStatus() {
         let (text, color) = summary()
+        count.stringValue = "\(rows.count)개 항목"
+        emptyMessage.isHidden = !rows.isEmpty
+        if rows.isEmpty { emptyMessage.stringValue = emptyDescription }
         status.stringValue = text
         status.textColor = color
         status.toolTip = text
         browser?.paneChanged(self)
+    }
+
+    private var emptyDescription: String {
+        switch (session.load, lens) {
+        case (.loading, _): "폴더를 읽는 중…"
+        case (.failed, _): "폴더를 열 수 없습니다"
+        case (_, .search(_, .running)): "하위 폴더 검색 중…"
+        case (_, .search(_, .failed)): "검색하지 못했습니다"
+        case (_, .search(let query, _)) where query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty: "검색할 이름을 입력하세요"
+        case (_, .search(_, .found(_, let issues))) where !issues.isEmpty: "일부 폴더를 검색하지 못했습니다"
+        case (_, .filter("")), (_, .all): "이 폴더는 비어 있습니다"
+        default: "일치하는 항목이 없습니다"
+        }
     }
 
     func summary() -> (String, NSColor) {
@@ -232,18 +286,25 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         let count = rows.count < session.entries.count ? "\(session.entries.count)개 중 \(rows.count)개 표시" : "\(rows.count)개 항목"
         let selected = selection
         guard !selected.isEmpty else { return count }
-        let bytes = selected.filter { !$0.isDirectory }.reduce(Int64(0)) { $0 + $1.size }
+        let files = selected.filter { !$0.isDirectory }
+        guard !files.isEmpty else { return "\(count), 폴더 \(selected.count)개 선택" }
+        let bytes = files.reduce(Int64(0)) { $0 + $1.size }
         return "\(count) · 선택 \(selected.count)개, \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
     }
 
     func setFocusedLook(_ focused: Bool) {
-        card.fill = focused ? Studio.accent : Studio.hairline
+        heading.textColor = focused ? Studio.accent : Studio.ink
+        status.isHidden = browser?.dual != true
+        create.isHidden = browser?.dual == true
     }
 
-    // MARK: Navigation
+}
+
+// MARK: Navigation and selection
+
+extension FilePaneController {
 
     func navigate(to url: URL) {
-        table.cancelPendingRename()
         session.navigate(to: url)
     }
 
@@ -304,6 +365,9 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     }
 
     func focusPath() {
+        if pathField.currentEditor() == nil { pathField.stringValue = session.url.path }
+        pathField.isHidden = false
+        view.layoutSubtreeIfNeeded()
         view.window?.makeFirstResponder(pathField)
         pathField.currentEditor()?.selectAll(nil)
     }
@@ -316,11 +380,14 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     }
 
     func toggleThumbnails() {
+        let selected = Set(selectedURLs)
         thumbnails.toggle()
         thumbnailCache.removeAllObjects()
         table.rowHeight = thumbnails ? 88 : 32
-        table.tableColumns.first?.minWidth = thumbnails ? 220 : 180
-        table.reloadData()
+        table.tableColumns.first?.minWidth = thumbnails ? 220 : 148
+        table.fitColumns(to: scroll.contentSize.width)
+        showRows(selecting: selected, scroll: .keep)
+        if let row = table.selectedRowIndexes.first { table.scrollRowToVisible(row) }
     }
 }
 

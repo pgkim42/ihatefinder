@@ -14,23 +14,37 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        guard tableView === table else { return Studio.label(candidates[row].path + "/", color: Studio.ink) }
+        guard tableView === table else {
+            let url = candidates[row]
+            let label = Studio.label(url.lastPathComponent + "/", color: Studio.ink)
+            label.lineBreakMode = .byTruncatingMiddle
+            label.toolTip = url.path
+            return label
+        }
         guard let column else { return nil }
         let entry = rows[row]
         let cell = tableView.makeView(withIdentifier: column.identifier, owner: self) as? NameCell ?? NameCell(column.identifier, delegate: self)
         let sortColumn = SortColumn(rawValue: column.identifier.rawValue)
         cell.textField?.stringValue = switch sortColumn {
         case .name: entry.name
-        case .modified: entry.modified.formatted(date: .abbreviated, time: .shortened)
+        case .modified: Studio.modifiedDate(entry.modified)
         case .kind: entry.kind
         case .size: entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
-        case nil: entry.url.deletingLastPathComponent().path
+        case nil: location(of: entry.url)
         }
         cell.textField?.alignment = sortColumn == .size ? .right : .left
-        cell.toolTip = sortColumn == nil ? entry.url.path : nil
+        cell.toolTip = sortColumn == nil ? entry.url.path : cell.textField?.stringValue
         cell.alphaValue = browser?.clipboard.isCut(entry.url) == true ? 0.45 : 1
         if sortColumn == .name { showIcon(entry, in: cell) }
         return cell
+    }
+
+    private func location(of url: URL) -> String {
+        let parent = url.deletingLastPathComponent().path
+        let base = session.url.path
+        if parent == base { return "현재 폴더" }
+        let prefix = base == "/" ? base : base + "/"
+        return parent.hasPrefix(prefix) ? String(parent.dropFirst(prefix.count)) : parent
     }
 
     /// Thumbnails load asynchronously and are dropped when the cell has moved on to another item.
@@ -72,10 +86,6 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         tableView === table ? rows[row].url as NSURL : nil
-    }
-
-    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt point: NSPoint, forRowIndexes rows: IndexSet) {
-        table.cancelPendingRename()
     }
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
@@ -183,16 +193,16 @@ final class NameCell: NSTableCellView {
         let text = NSTextField(labelWithString: "")
         text.font = isName ? Studio.nameFont : Studio.metaFont
         text.textColor = isName ? Studio.ink : Studio.muted
-        text.lineBreakMode = isName ? .byTruncatingTail : .byTruncatingMiddle
-        text.isEditable = isName
-        text.isSelectable = isName
+        text.lineBreakMode = .byTruncatingMiddle
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         text.delegate = delegate
         textField = text
         let views: [NSView] = isName ? [NSImageView(), text] : [text]
         imageView = views.first as? NSImageView
         imageSize = imageView.map { [$0.widthAnchor.constraint(equalToConstant: 18), $0.heightAnchor.constraint(equalToConstant: 18)] } ?? []
         NSLayoutConstraint.activate(imageSize)
-        let stack = Studio.row(views, inset: isName ? 10 : 6)
+        let stack = Studio.row(views, inset: isName ? 14 : 7)
+        stack.distribution = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -200,16 +210,21 @@ final class NameCell: NSTableCellView {
     }
 }
 
-/// The file list: Ctrl-click toggles, a slow second click renames, and 실행 취소 undoes file operations.
+/// Ctrl-click toggles selection without opening the context menu.
 final class FileTableView: NSTableView, NSMenuItemValidation {
     private weak var pane: FilePaneController?
-    private var renameTicket = 0
+    private var rangeAnchor = -1
+    private var startedDrag = false
+
+    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
+        startedDrag = true
+        return super.beginDraggingSession(with: items, event: event, source: source)
+    }
 
     func configure(pane: FilePaneController) {
         self.pane = pane
         dataSource = pane
         delegate = pane
-        doubleAction = #selector(BrowserWindowController.openSelection)
         headerView = NSTableHeaderView()
         selectionHighlightStyle = .none
         focusRingType = .none
@@ -222,25 +237,54 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
         setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         setDraggingSourceOperationMask(.copy, forLocal: false)
         menu = BrowserWindowController.contextMenu(delegate: pane)
-        for (column, title, width) in [(SortColumn.name, "이름", 220.0), (.modified, "수정한 날짜", 148), (.kind, "종류", 100), (.size, "크기", 88)] {
+        for (column, title, width) in [(SortColumn.name, "이름", 220.0), (.modified, "수정한 날짜", 114), (.kind, "종류", 140), (.size, "크기", 88)] {
             let tableColumn = NSTableColumn(identifier: .init(column.rawValue))
             tableColumn.headerCell = StudioHeaderCell(textCell: title)
             tableColumn.width = width
-            tableColumn.minWidth = column == .name ? 180 : 64
+            tableColumn.minWidth = column == .name ? 148 : 64
+            tableColumn.resizingMask = column == .name ? [.autoresizingMask, .userResizingMask] : .userResizingMask
             tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: true)
             addTableColumn(tableColumn)
         }
         sortDescriptors = [NSSortDescriptor(key: pane.session.sort.column.rawValue, ascending: pane.session.sort.ascending)]
     }
 
+    /// Prioritize the filename, search location and size when panes share the window.
+    func fitColumns(to width: CGFloat) {
+        guard width > 0, let name = tableColumn(withIdentifier: .init(SortColumn.name.rawValue)) else { return }
+        let location = tableColumn(withIdentifier: .init("location"))
+        let required = name.minWidth + (location?.width ?? 0) + 88
+        let compact = width < required + 114 + 140
+        let narrow = width < required + 114
+        let kind = tableColumn(withIdentifier: .init(SortColumn.kind.rawValue))
+        let modified = tableColumn(withIdentifier: .init(SortColumn.modified.rawValue))
+        guard kind?.isHidden != compact || modified?.isHidden != narrow else { return }
+        kind?.isHidden = compact
+        modified?.isHidden = narrow
+        sizeToFit()
+    }
+
+    func refreshCutAppearance() {
+        guard let pane else { return }
+        let contents = pane.browser?.clipboard.read()
+        let cut = Set(contents?.isCut == true ? contents?.urls ?? [] : [])
+        enumerateAvailableRowViews { row, index in
+            guard pane.rows.indices.contains(index) else { return }
+            let alpha: CGFloat = cut.contains(pane.rows[index].url.standardizedFileURL) ? 0.45 : 1
+            for column in 0..<row.numberOfColumns { (row.view(atColumn: column) as? NameCell)?.alphaValue = alpha }
+        }
+    }
+
     func showLocationColumn(_ show: Bool) {
         if let column = tableColumn(withIdentifier: .init("location")) { removeTableColumn(column) }
-        guard show else { return }
+        guard show else { sizeToFit(); return }
         let column = NSTableColumn(identifier: .init("location"))
         column.headerCell = StudioHeaderCell(textCell: "원래 위치")
-        column.width = 260
+        column.width = 154
+        column.resizingMask = .userResizingMask
         addTableColumn(column)
         moveColumn(numberOfColumns - 1, toColumn: 1)
+        sizeToFit()
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -248,6 +292,14 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
         if accepted, let pane { pane.browser?.focus(pane) }
         return accepted
     }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if isEditingName { return hit }
+        return self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func isControlClick(_ event: NSEvent) -> Bool {
         event.type == .leftMouseDown && event.modifierFlags.intersection([.control, .command]) == .control
@@ -259,41 +311,38 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        let (row, column) = (self.row(at: point), self.column(at: point))
-        if isControlClick(event) {
-            window?.makeFirstResponder(self)
-            if row >= 0, selectedRowIndexes.contains(row) {
-                deselectRow(row)
-            } else if row >= 0 {
-                selectRowIndexes([row], byExtendingSelection: true)
-            }
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])
+        window?.makeFirstResponder(self)
+        guard row >= 0 else {
+            if flags.isEmpty { deselectAll(nil) }
+            return super.mouseDown(with: event)
+        }
+        if flags.contains(.shift) {
+            if !selectedRowIndexes.contains(rangeAnchor) { rangeAnchor = max(selectedRow, 0) }
+            let range = min(rangeAnchor, row)...max(rangeAnchor, row)
+            selectRowIndexes(IndexSet(integersIn: range), byExtendingSelection: !flags.isDisjoint(with: [.control, .command]))
             return
         }
-        let renames = event.modifierFlags.isDisjoint(with: [.command, .shift, .control, .option]) && column == 0
-            && event.clickCount == 1 && row >= 0 && selectedRowIndexes == [row]
-        super.mouseDown(with: event)
-        guard renames, selectedRowIndexes == [row] else { return }
-        let ticket = renameTicket
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-            guard let self, self.renameTicket == ticket, self.selectedRowIndexes == [row], self.window?.firstResponder === self else { return }
-            self.pane?.beginRename()
+        rangeAnchor = row
+        if !flags.isDisjoint(with: [.command, .control]) {
+            toggleSelection(at: row)
+            return
         }
+        if !selectedRowIndexes.contains(row) { selectRowIndexes([row], byExtendingSelection: false) }
+        if event.clickCount == 2, flags.isEmpty {
+            pane?.browser?.openSelection()
+            return
+        }
+        // Keep the whole selection available to AppKit until it knows whether the press became a drag.
+        let collapse = selectedRowIndexes.count > 1 && flags.isEmpty
+        startedDrag = false
+        super.mouseDown(with: event)
+        if collapse, !startedDrag { selectRowIndexes([row], byExtendingSelection: false) }
     }
 
-    /// Any selection change voids a pending slow-click rename.
-    override func selectRowIndexes(_ indexes: IndexSet, byExtendingSelection extend: Bool) {
-        cancelPendingRename()
-        super.selectRowIndexes(indexes, byExtendingSelection: extend)
-    }
-
-    override func deselectRow(_ row: Int) {
-        cancelPendingRename()
-        super.deselectRow(row)
-    }
-
-    func cancelPendingRename() {
-        renameTicket += 1
+    private func toggleSelection(at row: Int) {
+        if selectedRowIndexes.contains(row) { deselectRow(row) } else { selectRowIndexes([row], byExtendingSelection: true) }
     }
 
     @objc func undo(_ sender: Any?) {
@@ -323,15 +372,19 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
         }
     }
 
-    /// Space previews; Esc ends a cut, then a search or filter.
+    /// Tab switches lists, but belongs to the editor while typing.
     override func keyDown(with event: NSEvent) {
-        cancelPendingRename()
-        let plain = event.modifierFlags.isDisjoint(with: [.command, .shift, .control, .option])
+        let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
+        if event.keyCode == 48, modifiers.isSubset(of: .shift), let browser = pane?.browser, browser.dual {
+            window?.makeFirstResponder(browser.other.table)
+            return
+        }
+        let plain = modifiers.isEmpty
         if event.keyCode == 49, plain, !isEditingName {
             pane?.toggleQuickLook()
             return
         }
-        if event.keyCode == 53, pane?.browser?.clipboard.cancelCut() == true || pane?.clearLens() == true { return }
+        if event.keyCode == 53, pane?.clearLens() == true || pane?.browser?.clipboard.cancelCut() == true { return }
         super.keyDown(with: event)
     }
 

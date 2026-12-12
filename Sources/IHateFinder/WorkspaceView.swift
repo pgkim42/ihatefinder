@@ -1,0 +1,101 @@
+import AppKit
+
+/// Treat the noninteractive parts of the navigation and folder headings as title bars.
+final class WindowTitleArea: NSView {
+    init(_ row: NSStackView) {
+        super.init(frame: .zero)
+        pin(row)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        var view: NSView? = hit
+        while let candidate = view, candidate !== self {
+            if candidate is NSButton || candidate is NSPathControl { return hit }
+            view = candidate.superview
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            window?.zoom(nil)
+        } else {
+            window?.performDrag(with: event)
+        }
+    }
+}
+
+extension BrowserWindowController {
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame: NSRect) -> NSRect {
+        window.screen?.visibleFrame ?? defaultFrame
+    }
+
+    func statusBar() -> NSView {
+        progress.style = .bar
+        progress.controlSize = .small
+        progress.maxValue = 1
+        progress.isHidden = true
+        cancelButton.target = self
+        cancelButton.isHidden = true
+        footer.lineBreakMode = .byTruncatingTail
+        footer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        footer.maximumNumberOfLines = 1
+        shortcutHint.lineBreakMode = .byTruncatingMiddle
+        shortcutHint.widthAnchor.constraint(lessThanOrEqualToConstant: 225).isActive = true
+        return Studio.row([footer, progress.size(width: 140), cancelButton, NSView(), shortcutHint, copyAcross, moveAcross], inset: 20)
+    }
+
+    func workspaceView(header: NSStackView, panes: NSView) -> NSView {
+        let body = NSStackView(views: [panes, inspector])
+        body.distribution = .fill
+        panes.setContentHuggingPriority(.init(1), for: .horizontal)
+        body.orientation = .horizontal
+        body.alignment = .top
+        body.spacing = 0
+        panes.bottomAnchor.constraint(equalTo: body.bottomAnchor).isActive = true
+        inspector.bottomAnchor.constraint(equalTo: body.bottomAnchor).isActive = true
+        return Studio.column([WindowTitleArea(header).size(height: 52), StudioCanvas(Studio.hairline).size(height: 1), body], spacing: 0)
+    }
+
+    // Preserve the user's choice while the list needs the space.
+    var canShowInspector: Bool {
+        guard !dual, let size = window?.contentView?.bounds.size else { return false }
+        return size.width >= 1080 && size.height >= 670
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        updateInspector()
+    }
+
+    @objc func toggleInspector() {
+        wantsInspector.toggle()
+        updateInspector()
+    }
+
+    func updateInspector() {
+        let visible = wantsInspector && canShowInspector
+        inspectorButton.state = visible ? .on : .off
+        inspectorButton.toolTip = canShowInspector ? "미리보기 패널" : "넓은 단일 창에서 미리보기 패널 사용 가능"
+        inspectorButton.isEnabled = canShowInspector
+        guard inspector.isHidden == visible else { return }
+        inspector.isHidden = !visible
+        inspector.update(visible ? focused.selection : [])
+    }
+
+    @objc func showActions(_ sender: NSButton) {
+        let menu = NSMenu()
+        let actions: [(String, Selector)] = [
+            ("새로 고침", #selector(refresh)), ("하위 폴더 검색", #selector(search)), ("새 폴더", #selector(newFolder)),
+            ("잘라두기", #selector(cut(_:))), ("복사", #selector(copy(_:))), ("붙여넣기", #selector(paste(_:))),
+            ("이름 바꾸기", #selector(beginRename)), ("휴지통으로 옮기기", #selector(trash)), ("미리보기 (Space)", #selector(preview)),
+        ]
+        for (title, action) in actions {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+    }
+}

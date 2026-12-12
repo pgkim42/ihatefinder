@@ -25,6 +25,10 @@ extension FilePaneController {
         completionScroll.isHidden = urls.isEmpty
         completionHeight.constant = CGFloat(min(5, urls.count)) * 24
         completionHeight.isActive = true
+        if !urls.isEmpty {
+            view.layoutSubtreeIfNeeded()
+            completions.sizeToFit()
+        }
     }
 
     func acceptCompletion() -> Bool {
@@ -87,10 +91,15 @@ extension FilePaneController {
     func controlTextDidEndEditing(_ notification: Notification) {
         guard let field = notification.object as? NSTextField else { return }
         if field === pathField {
-            DispatchQueue.main.async { [weak self] in self?.dismissCompletions() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pathField.currentEditor() == nil else { return }
+                self.pathField.isHidden = true
+                self.dismissCompletions()
+            }
         }
         let row = table.row(for: field)
         guard row >= 0 else { return }
+        field.isSelectable = false
         DispatchQueue.main.async { [weak self] in self?.sessionChanged() }
         guard rows.indices.contains(row) else { return }
         let cancelled = notification.userInfo?["NSTextMovement"] as? Int == NSTextMovement.cancel.rawValue
@@ -107,15 +116,25 @@ extension FilePaneController {
             return
         }
         let row = table.selectedRow
-        guard rows.indices.contains(row) else { return }
-        table.editColumn(0, row: row, with: nil, select: true)
-        (view.window?.firstResponder as? NSTextView)?.setSelectedRange(rows[row].renameRange)
+        guard rows.indices.contains(row), let window = view.window else { return }
+        table.scrollRowToVisible(row)
+        guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NameCell, let field = cell.textField else { return }
+        field.isEditable = true
+        guard window.makeFirstResponder(field), let editor = field.currentEditor() else {
+            field.isSelectable = false
+            return
+        }
+        editor.selectedRange = rows[row].renameRange
         updateStatus()
     }
     // MARK: Filter and search
 
     func setLens(_ new: Lens) {
-        if case .search = new {} else { searchJob?.cancel() }
+        searchJob?.cancel()
+        searchJob = nil
+        waitingView = nil
+        searchBar.isHidden = new == .all
+        scope.selectedSegment = new.saved.isSearch ? 1 : 0
         if new.saved.isSearch != lens.saved.isSearch { table.showLocationColumn(new.saved.isSearch) }
         lens = new
         filterField.isHidden = new.filterQuery == nil
@@ -126,18 +145,27 @@ extension FilePaneController {
 
     func showFilter() {
         _ = view
-        if lens.filterQuery == nil { setLens(.filter("")) }
+        if lens.filterQuery == nil { setLens(.filter(isSearching ? searchField.stringValue : "")) }
         showRows(selecting: Set(selectedURLs), scroll: .keep)
+        view.layoutSubtreeIfNeeded()
         view.window?.makeFirstResponder(filterField)
+        filterField.currentEditor()?.selectAll(nil)
         browser?.focus(self)
     }
 
     func showSearch() {
         _ = view
-        if !isSearching { runSearch("", restoring: nil) }
+        if !isSearching { runSearch(lens.filterQuery ?? "", restoring: nil) }
         view.window?.makeFirstResponder(searchField)
+        searchField.currentEditor()?.selectAll(nil)
         browser?.focus(self)
     }
+
+    @objc func switchScope() {
+        if scope.selectedSegment == 0 { showFilter() } else { showSearch() }
+    }
+
+    @objc func endSearch() { _ = clearLens() }
 
     /// Esc: ends a search or filter. False when there was none.
     func clearLens() -> Bool {
