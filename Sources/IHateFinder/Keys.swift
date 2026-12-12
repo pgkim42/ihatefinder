@@ -49,11 +49,17 @@ struct KeyBinding {
         KeyBinding(key: .code(125), modifiers: .command, scope: .list, action: #selector(Browser.openSelection)),
     ]
 
+    // A Korean input source can report Jamo instead of the underlying shortcut letter.
+    private static let shortcutLetters: [UInt16: String] = [
+        0: "a", 2: "d", 3: "f", 6: "z", 7: "x", 8: "c", 9: "v", 15: "r", 37: "l", 45: "n",
+    ]
+
     /// The action for a key press, given whether text or the file list has keyboard focus.
     static func action(code: UInt16, characters: String, flags: NSEvent.ModifierFlags, inText: Bool, inList: Bool) -> Selector? {
         let modifiers = flags.intersection([.command, .control, .option, .shift])
+        let letter = characters.first?.isASCII == true ? characters.lowercased() : shortcutLetters[code] ?? characters
         return all.first { binding in
-            binding.modifiers == modifiers && [.code(code), .character(characters.lowercased())].contains(binding.key)
+            binding.modifiers == modifiers && [.code(code), .character(letter)].contains(binding.key)
                 && (binding.scope == .anywhere || (binding.scope == .outsideText && !inText) || (binding.scope == .list && inList))
         }?.action
     }
