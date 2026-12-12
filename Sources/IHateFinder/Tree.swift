@@ -51,6 +51,9 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     typealias Loader = @Sendable (URL, Bool) throws -> [(url: URL, expandable: Bool)]
 
     let outline = NSOutlineView()
+    private let disk = Studio.label("", font: .systemFont(ofSize: 12, weight: .semibold), color: Studio.ink)
+    private let capacity = Studio.label("")
+    private let usage = NSProgressIndicator()
     var onNavigate: ((URL) -> Void)?
     var includeHidden = false { didSet { if includeHidden != oldValue { refresh() } } }
     private(set) var sections: [TreeNode] = []
@@ -70,7 +73,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
         outline.headerView = nil
-        outline.rowHeight = 28
+        outline.rowHeight = 32
         outline.indentationPerLevel = 14
         outline.selectionHighlightStyle = .none
         outline.backgroundColor = Studio.rail
@@ -84,7 +87,34 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.backgroundColor = Studio.rail
-        view = scroll
+        usage.style = .bar
+        usage.isIndeterminate = false
+        usage.controlSize = .small
+        for label in [disk, capacity] {
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        let storage = Studio.column([StudioCanvas(Studio.hairline).size(height: 1), disk, usage, capacity], spacing: 7, inset: 16)
+        let rail = StudioCanvas(Studio.rail)
+        rail.pin(Studio.column([scroll, storage], spacing: 0))
+        view = rail
+    }
+
+    func updateStorage() {
+        let root = URL(fileURLWithPath: "/")
+        let values = try? root.resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
+        guard let total = values?.volumeTotalCapacity, let free = values?.volumeAvailableCapacity, total > 0 else {
+            usage.isHidden = true
+            capacity.stringValue = "저장 공간을 확인할 수 없습니다"
+            return
+        }
+        disk.stringValue = values?.volumeName ?? root.path
+        usage.isHidden = false
+        usage.maxValue = Double(total)
+        usage.doubleValue = Double(total - free)
+        let bytes = ByteCountFormatter()
+        capacity.stringValue = "\(bytes.string(fromByteCount: Int64(free))) 여유"
+        capacity.toolTip = "\(bytes.string(fromByteCount: Int64(total))) 중 \(capacity.stringValue)"
     }
 
     /// Replaces the roots, keeping expansion by section and path.
@@ -205,15 +235,16 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         let row = StudioRowView()
         row.surface = Studio.rail
+        row.tintsSelection = true
         return row
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? TreeNode else { return nil }
         let (symbol, tint, font): (String?, NSColor, NSFont) = switch node.kind {
-        case .section: (nil, Studio.muted, .systemFont(ofSize: 10, weight: .bold))
-        case let .folder(_, symbol, favorite, _):
-            (symbol, favorite ? Studio.accent : Studio.muted, .systemFont(ofSize: 13, weight: favorite ? .medium : .regular))
+        case .section: (nil, Studio.muted, .systemFont(ofSize: 11, weight: .medium))
+        case let .folder(_, symbol, _, _):
+            (symbol, Studio.muted, .systemFont(ofSize: 13.5))
         case .note(let error): (error ? "exclamationmark.triangle" : "ellipsis", error ? Studio.accent : Studio.muted, .systemFont(ofSize: 12))
         }
         let label = Studio.label(node.title, font: font, color: node.url == nil ? tint : Studio.ink)
