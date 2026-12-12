@@ -42,7 +42,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var lens = Lens.all
     var candidates: [URL] = []
     private(set) var thumbnails = false
-    private(set) var pendingReveal: (url: URL, rename: Bool)?
+    private var pendingReveal: (urls: [URL], rename: Bool)?
     /// Called after the list is redrawn.
     var onShow: (() -> Void)?
     var dropCache: (sequence: Int, folder: URL, local: Bool)?
@@ -154,7 +154,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         let newFolder = session.url != shown.url
         let current = BrowserSession.View(selection: Set(selectedURLs), scroll: offset, lens: lens.saved)
         let view = session.arrived ?? (newFolder ? BrowserSession.View() : current)
-        if newFolder, pendingReveal?.url.deletingLastPathComponent().standardizedFileURL != session.url { pendingReveal = nil }
+        if newFolder, pendingReveal?.urls.first?.deletingLastPathComponent().standardizedFileURL != session.url { pendingReveal = nil }
         thumbnailCache.removeAllObjects()
         table.cancelPendingRename()
         shown = (session.url, session.revision, session.entries)
@@ -249,28 +249,32 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     func goUp() {
         let origin = session.url
-        table.cancelPendingRename()
-        if session.goUp() { pendingReveal = (origin, false) }
+        if session.goUp() { pendingReveal = ([origin], false) }
     }
 
-    /// Selects `url` once the list shows it; with `rename` it also starts renaming.
     func reveal(_ url: URL, rename: Bool) {
-        pendingReveal = (url, rename)
+        pendingReveal = ([url], rename)
         applyPendingReveal()
+    }
+
+    /// Resolve the finished destinations against the post-operation listing, not the old rows.
+    func selectAfterReload(_ urls: [URL]) {
+        pendingReveal = (urls, false)
     }
 
     private func applyPendingReveal() {
         guard let pending = pendingReveal, !isRenaming else { return }
-        let target = pending.url.standardizedFileURL.path
-        if case .filter = lens, !rows.contains(where: { $0.url.path == target }), session.entries.contains(where: { $0.url.path == target }) {
+        let paths = Set(pending.urls.map { $0.standardizedFileURL.path })
+        if case .filter = lens, !paths.isSubset(of: rows.map({ $0.url.path })), session.entries.contains(where: { paths.contains($0.url.path) }) {
             setLens(.all)
             rows = session.entries
             table.reloadData()
         }
-        guard let row = rows.firstIndex(where: { $0.url.path == target }) else { return }
+        let indexes = IndexSet(rows.indices.filter { paths.contains(rows[$0].url.path) })
+        guard let first = indexes.first else { return }
         pendingReveal = nil
-        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        table.scrollRowToVisible(row)
+        table.selectRowIndexes(indexes, byExtendingSelection: false)
+        table.scrollRowToVisible(first)
         if pending.rename { DispatchQueue.main.async { [weak self] in self?.beginRename() } }
     }
 
@@ -289,7 +293,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
             child = child.deletingLastPathComponent()
         }
         navigate(to: target)
-        if child.deletingLastPathComponent() == target { pendingReveal = (child, false) }
+        if child.deletingLastPathComponent() == target { pendingReveal = ([child], false) }
     }
 
     @objc func commitPath() {
@@ -308,7 +312,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     func revealOriginal() {
         guard let url = selectedURLs.first else { return }
         navigate(to: url.deletingLastPathComponent())
-        pendingReveal = (url, false)
+        pendingReveal = ([url], false)
     }
 
     func toggleThumbnails() {

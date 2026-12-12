@@ -26,7 +26,7 @@ extension BrowserWindowController {
             (self.progress.isHidden, self.cancelButton.isHidden) = (true, true)
             let steps = outcomes.flatMap(\.undo)
             if let title, !steps.isEmpty { self.undoStack.append(UndoEntry(title: title, steps: steps)) }
-            if reveal { outcomes.compactMap(\.destination).forEach(self.reveal) }
+            if reveal { self.reveal(outcomes.compactMap(\.destination)) }
             finish(outcomes)
             self.reload()
             if let report = report(outcomes) { self.alert("파일 작업 결과 · \(report.summary)", details: report.details) }
@@ -93,9 +93,10 @@ extension BrowserWindowController {
         return text
     }
 
-    private func reveal(_ url: URL) {
-        for pane in [left, right] where pane.session.url.path == url.deletingLastPathComponent().standardizedFileURL.path {
-            pane.reveal(url, rename: false)
+    private func reveal(_ destinations: [URL]) {
+        let folders = Dictionary(grouping: destinations) { $0.deletingLastPathComponent().standardizedFileURL.path }
+        for pane in [left, right] where !pane.isSearching {
+            if let items = folders[pane.session.url.path] { pane.selectAfterReload(items) }
         }
     }
 
@@ -108,7 +109,7 @@ extension BrowserWindowController {
     // MARK: File commands
 
     func transfer(_ urls: [URL], to folder: URL, move: Bool, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
-        run(move ? "옮기는 중…" : "복사하는 중…", undo: move ? "옮기기" : "복사", work: { ops, job, resolve in
+        run(move ? "옮기는 중…" : "복사하는 중…", undo: move ? "옮기기" : "복사", reveal: true, work: { ops, job, resolve in
             ops.transfer(urls, to: folder, move: move, job: job, resolve: resolve)
         }, then: finish)
     }
@@ -139,7 +140,9 @@ extension BrowserWindowController {
     }
 
     func rename(_ url: URL, to name: String) {
-        run("이름을 바꾸는 중…", undo: "이름 바꾸기", work: { ops, _, resolve in ops.rename(url, to: name, resolve: resolve).map { [$0] } ?? [] })
+        run("이름을 바꾸는 중…", undo: "이름 바꾸기", reveal: true, work: { ops, _, resolve in
+            ops.rename(url, to: name, resolve: resolve).map { [$0] } ?? []
+        })
     }
 
     @objc func compress() {
