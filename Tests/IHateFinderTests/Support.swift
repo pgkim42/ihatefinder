@@ -13,12 +13,16 @@ class BrowserTestCase: XCTestCase {
     var bin: URL!
     var browser: BrowserWindowController!
 
+    /// Seed files before either pane starts watching its folder for changes.
+    var initialFiles: [String] { [] }
+
     override func setUp() async throws {
         _ = NSApplication.shared
         root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("ihf-app-\(UUID())", isDirectory: true)
         (left, right, bin) = (root.appendingPathComponent("left"), root.appendingPathComponent("right"), root.appendingPathComponent("bin"))
         for folder in [left, right, bin].compactMap({ $0 }) { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
         (left, right) = (left.standardizedFileURL, right.standardizedFileURL)
+        for path in initialFiles { try file(path) }
         let clipboard = FileClipboard(NSPasteboard(name: .init("ihf-test-\(UUID())")))
         let ops = FileOps(trash: binTrash(bin), sameVolume: FileOps.volumesMatch)
         browser = BrowserWindowController(clipboard: clipboard, store: nil, ops: ops, folders: (left, right))

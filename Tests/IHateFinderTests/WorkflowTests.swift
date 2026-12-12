@@ -6,11 +6,12 @@ import XCTest
 final class WorkflowTests: BrowserTestCase {
     private var pane: FilePaneController { browser.left }
 
-    private func showFiles() async throws {
-        try file("left/프로젝트/report.txt")
-        try file("left/report.txt")
-        try file("left/notes.txt")
-        await reload()
+    override var initialFiles: [String] {
+        ["left/프로젝트/report.txt", "left/report.txt", "left/notes.txt", "정리/메모.txt"]
+    }
+
+    override func setUp() async throws {
+        try await super.setUp()
         browser.showWindow(nil)
         await drainMainQueue()
         browser.window?.makeFirstResponder(pane.table)
@@ -25,7 +26,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testCompletionIdentifiesFolderAndUsesAvailableWidth() async throws {
-        try await showFiles()
         browser.focusPath()
         let folder = left.appendingPathComponent("프로젝트", isDirectory: true)
         pane.setCandidates([folder])
@@ -39,7 +39,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testSidebarReturnsKeyboardToFilesAfterTracking() async throws {
-        try await showFiles()
         select("프로젝트")
         XCTAssertTrue(pane.summary().0.contains("폴더 1개 선택"))
         browser.tree.onNavigate?(right)
@@ -49,14 +48,11 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testTransferButtonsFollowFocusAndDisableDuringNavigation() async throws {
-        try await showFiles()
-        try file("right/정리/메모.txt")
-        await reload(browser.right)
         browser.setDual(true)
         select("notes.txt")
         XCTAssertTrue(browser.copyAcross.isEnabled)
         XCTAssertTrue(browser.copyAcross.toolTip?.contains(right.path) == true)
-        let destination = right.appendingPathComponent("정리", isDirectory: true)
+        let destination = root.appendingPathComponent("정리", isDirectory: true)
         browser.right.navigate(to: destination)
         XCTAssertFalse(browser.moveAcross.isEnabled)
         await loaded(browser.right, until: { self.browser.right.session.url == destination })
@@ -70,7 +66,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testFilterAndSearchResultsReturnToOriginalFolder() async throws {
-        try await showFiles()
         select("report.txt")
         browser.find()
         let editor = try XCTUnwrap(pane.filterField.currentEditor() as? NSTextView)
@@ -90,7 +85,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testTabChangesTransferDestinationAndReturns() async throws {
-        try await showFiles()
         browser.setDual(true)
         select("notes.txt", "report.txt")
         browser.copy(nil)
@@ -111,7 +105,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testPasteSelectsActualDestinationsAndRenameKeepsFocus() async throws {
-        try await showFiles()
         select("notes.txt", "report.txt")
         browser.copy(nil)
         await settle { self.browser.paste(nil) }
@@ -125,7 +118,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testEscapeClosesFilterBeforeCancellingCut() async throws {
-        try await showFiles()
         select("report.txt")
         browser.cut(nil)
         browser.find()
@@ -141,7 +133,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testSwitchingSearchScopeKeepsTextAndClearStaysClosed() async throws {
-        try await showFiles()
         browser.find()
         let editor = try XCTUnwrap(pane.filterField.currentEditor() as? NSTextView)
         editor.insertText("report", replacementRange: editor.selectedRange())
@@ -161,7 +152,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testViewSwitchKeepsSelection() async throws {
-        try await showFiles()
         select("report.txt")
         browser.toggleThumbnails()
         XCTAssertEqual(pane.selection.map(\.name), ["report.txt"])
@@ -170,7 +160,6 @@ final class WorkflowTests: BrowserTestCase {
     }
 
     func testAddressDraftDoesNotReplaceCurrentPathWhenLeavingField() async throws {
-        try await showFiles()
         browser.focusPath()
         let editor = try XCTUnwrap(pane.pathField.currentEditor() as? NSTextView)
         editor.insertText("abandoned", replacementRange: editor.selectedRange())
