@@ -16,12 +16,20 @@ final class LayoutTests: BrowserTestCase {
         try XCTUnwrap(bitmap.representation(using: .jpeg, properties: [:])).write(to: left.appendingPathComponent("Alpine Lake.jpg"))
     }
 
+    private func setWideLayout(_ window: NSWindow) async {
+        let wide = NSSize(width: 1180, height: 760)
+        window.setContentSize(wide)
+        await drainMainQueue()
+        XCTAssertEqual(window.contentView?.bounds.size, wide)
+    }
+
     func testInspectorFollowsSelectionAndAvailableSpace() async throws {
         try makePreviewFiles()
         await reload()
         let window = try XCTUnwrap(browser.window)
-        browser.showWindow(nil)
-        await drainMainQueue()
+        // Keep this window offscreen so AppKit cannot fit the wide layout to the runner's display.
+        window.styleMask = [.borderless, .resizable]
+        await setWideLayout(window)
         let inspector = browser.inspector
         XCTAssertFalse(inspector.isHidden)
         XCTAssertEqual(inspector.nameLabel.stringValue, "선택한 항목 없음")
@@ -55,8 +63,7 @@ final class LayoutTests: BrowserTestCase {
         await drainMainQueue()
         XCTAssertTrue(inspector.isHidden)
         try capture(window, "narrow")
-        window.setContentSize(NSSize(width: 1180, height: 760))
-        await drainMainQueue()
+        await setWideLayout(window)
         XCTAssertFalse(inspector.isHidden)
         browser.toggleInspector()
         browser.setDual(true)
