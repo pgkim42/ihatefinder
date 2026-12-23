@@ -26,8 +26,9 @@ hooks:
 build:
 	swift build
 	rm -rf $(APP)
-	mkdir -p $(BIN)
+	mkdir -p $(BIN) $(APP)/Contents/Resources
 	cp .build/debug/IHateFinder $(BIN)/IHateFinder
+	cp Support/AppIcon.icns $(APP)/Contents/Resources/
 	cp Support/Info.plist $(APP)/Contents/Info.plist
 	codesign --force --deep --sign - $(APP)
 
@@ -38,7 +39,8 @@ run: build
 release-app:
 	swift build $(RELEASE_FLAGS)
 	rm -rf $(RELEASE_APP)
-	mkdir -p $(RELEASE_APP)/Contents/MacOS
+	mkdir -p $(RELEASE_APP)/Contents/MacOS $(RELEASE_APP)/Contents/Resources
+	cp Support/AppIcon.icns $(RELEASE_APP)/Contents/Resources/
 	cp "$$(swift build $(RELEASE_FLAGS) --show-bin-path)/IHateFinder" $(RELEASE_APP)/Contents/MacOS/IHateFinder
 	cp Support/Info.plist $(RELEASE_APP)/Contents/Info.plist
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" $(RELEASE_APP)/Contents/Info.plist

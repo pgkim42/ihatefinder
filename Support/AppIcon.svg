@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#8F7DF2"/><stop offset="0.55" stop-color="#5B4BC4"/><stop offset="1" stop-color="#35298F"/></linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C9BFFF"/><stop offset="1" stop-color="#A99BF5"/></linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E4DEFF"/></linearGradient>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#0E0833" flood-opacity="0.35"/></filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#1A1060" flood-opacity="0.38"/></filter>
+    
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)" filter="url(#drop)"/>
+  <g transform="translate(0 -18)">
+  <g filter="url(#soft)">
+    <path d="M206 350 a52 52 0 0 1 52-52 h164 a52 52 0 0 1 39 17 l37 41 h268 a52 52 0 0 1 52 52 v240 H206 Z" fill="url(#back)"/>
+    <rect x="186" y="416" width="652" height="346" rx="62" fill="url(#front)"/>
+  </g>
+  <g fill="#35298F"><path d="M342 536 h120 a60 60 0 0 1 -120 0 Z"/><path d="M562 536 h120 a60 60 0 0 1 -120 0 Z"/></g>
+  <g fill="none" stroke="#35298F" stroke-linecap="round" stroke-width="34"><path d="M322 528 H476"/><path d="M548 528 H702"/><path d="M438 690 q74 -40 148 0"/></g>
+  <g fill="#FFFFFF"><circle cx="424" cy="560" r="13"/><circle cx="644" cy="560" r="13"/></g>
+  </g>
+</svg>

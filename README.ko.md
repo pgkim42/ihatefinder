@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/icon.webp" width="128" alt="">
+
 # IHateFinder
 
 **윈도우 탐색기가 손에 익은 사람을 위한 macOS 파일 관리자**

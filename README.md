@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/icon.webp" width="128" alt="">
+
 # IHateFinder
 
 **A file manager for macOS, for hands that learned on Windows Explorer.**
