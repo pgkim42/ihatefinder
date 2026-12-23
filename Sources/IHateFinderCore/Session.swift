@@ -2,9 +2,9 @@ import CoreServices
 import Foundation
 
 /// Runs `work` off the main thread and delivers the result on the main actor.
-public func background<T: Sendable>(_ work: @escaping @Sendable () throws -> T,
+public func background<T: Sendable>(on queue: DispatchQueue = .global(qos: .userInitiated), _ work: @escaping @Sendable () throws -> T,
                                     then deliver: @escaping @MainActor @Sendable (Result<T, Error>) -> Void) {
-    DispatchQueue.global(qos: .userInitiated).async {
+    queue.async {
         let result = Result(catching: work)
         DispatchQueue.main.async { deliver(result) }
     }
@@ -16,7 +16,7 @@ public final class BrowserSession {
     public enum Load: Equatable { case idle, loading(URL), failed(URL, String) }
 
     /// How a visit narrowed its listing: the whole folder, a name filter, or a subfolder search.
-    public enum Lens: Equatable, Sendable { case all, filter(String), search(String) }
+    public enum Lens: Equatable, Sendable { case all, filter(String), search(SearchQuery) }
 
     /// What one history visit looked like when it was left.
     public struct View: Equatable, Sendable {

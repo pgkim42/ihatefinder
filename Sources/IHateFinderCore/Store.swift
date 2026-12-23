@@ -7,12 +7,24 @@ public struct PaneState: Codable, Equatable, Sendable {
     public var sortColumn: SortColumn
     public var ascending: Bool
     public var includeHidden: Bool
+    public var grid: Bool
 
-    public init(path: String, sortColumn: SortColumn = .name, ascending: Bool = true, includeHidden: Bool = false) {
+    public init(path: String, sortColumn: SortColumn = .name, ascending: Bool = true, includeHidden: Bool = false, grid: Bool = false) {
         self.path = path
         self.sortColumn = sortColumn
         self.ascending = ascending
         self.includeHidden = includeHidden
+        self.grid = grid
+    }
+
+    /// Panes saved before the grid existed have no value for it.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        path = try values.decode(String.self, forKey: .path)
+        sortColumn = try values.decode(SortColumn.self, forKey: .sortColumn)
+        ascending = try values.decode(Bool.self, forKey: .ascending)
+        includeHidden = try values.decode(Bool.self, forKey: .includeHidden)
+        grid = try values.decodeIfPresent(Bool.self, forKey: .grid) ?? false
     }
 }
 

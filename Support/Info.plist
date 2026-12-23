@@ -43,6 +43,8 @@
 	<string>다운로드 폴더를 보여 주고 옮기려면 접근이 필요합니다.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>연결된 디스크의 파일을 보여 주고 옮기려면 접근이 필요합니다.</string>
+	<key>NSFileProviderDomainUsageDescription</key>
+	<string>iCloud Drive 같은 클라우드 폴더의 파일을 보여 주고 옮기려면 접근이 필요합니다.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>네트워크 디스크의 파일을 보여 주고 옮기려면 접근이 필요합니다.</string>
 </dict>

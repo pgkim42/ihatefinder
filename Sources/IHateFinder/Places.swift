@@ -7,11 +7,15 @@ extension BrowserWindowController: NSMenuDelegate {
         tree.ops = left.session.ops
         tree.onNavigate = { [weak self] url in
             guard let self else { return }
-            if url.path == tree.ops.trashFolder.path { openTrash() } else { open(url) }
+            switch url.path {
+            case tree.ops.trashFolder.path: openTrash()
+            case tree.ops.cloudDrive?.path: openCloudDrive(url)
+            default: open(url)
+            }
             // NSOutlineView finishes tracking a click after sending its action.
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.window?.firstResponder === self.tree.outline else { return }
-                self.window?.makeFirstResponder(self.focused.table)
+                self.window?.makeFirstResponder(self.focused.list)
             }
         }
         tree.onEject = { [weak self] in self?.eject($0) }
@@ -43,7 +47,8 @@ extension BrowserWindowController: NSMenuDelegate {
     }
 
     @objc func refreshPlaces() {
-        let places = [("홈", home, "house"), ("데스크탑", home.appendingPathComponent("Desktop"), "desktopcomputer"),
+        let cloud = tree.ops.cloudDrive.map { [("iCloud Drive", $0, "icloud")] } ?? []
+        let places = [("홈", home, "house")] + cloud + [("데스크탑", home.appendingPathComponent("Desktop"), "desktopcomputer"),
                       ("문서", home.appendingPathComponent("Documents"), "doc.text"),
                       ("다운로드", home.appendingPathComponent("Downloads"), "arrow.down.circle"),
                       ("응용 프로그램", URL(fileURLWithPath: "/Applications"), "square.grid.2x2"),
@@ -120,37 +125,41 @@ extension BrowserWindowController: NSMenuDelegate {
     // MARK: Trash
 
     func openTrash() {
-        readTrash { [weak self] _ in
+        readProtected("휴지통", { try $0.trashedItems() }, then: { [weak self] _ in
             guard let self else { return }
             open(tree.ops.trashFolder)
-        }
+        })
+    }
+
+    private func openCloudDrive(_ drive: URL) {
+        readProtected("iCloud Drive", { _ in try FileManager.default.contentsOfDirectory(atPath: drive.path) }, then: { [weak self] _ in self?.open(drive) })
     }
 
     /// Counts first, then deletes only what was counted.
     @objc func emptyTrash() {
-        readTrash { [weak self] items in
+        readProtected("휴지통", { try $0.trashedItems() }, then: { [weak self] items in
             guard let self else { return }
             guard !items.isEmpty else { return alert("휴지통이 비어 있습니다.") }
             guard confirm(.emptyTrash(items.count)) else { return }
             let operation = FileOperation("휴지통 비우기", undo: nil) { ops, job, _ in ops.deleteTrashed(items, job: job) }
             (operation.items, operation.changesItems) = (items.map(\.url), true)
             run(operation)
-        }
+        })
     }
 
-    /// macOS hides the Trash from apps without Full Disk Access. Explains that instead of showing an empty folder.
-    private func readTrash(then use: @escaping ([Mark]) -> Void) {
+    /// macOS keeps the Trash and iCloud Drive from apps without permission. Explains that instead of showing an empty folder.
+    private func readProtected<T: Sendable>(_ name: String, _ read: @escaping @Sendable (FileOps) throws -> T, then use: @escaping (T) -> Void) {
         let ops = tree.ops
-        background({ try ops.trashedItems() }, then: { [weak self] result in
+        background({ try read(ops) }, then: { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let items): use(items)
+            case .success(let found): use(found)
             case .failure(let error):
                 paneChanged(focused)
                 guard (error as? CocoaError)?.code == .fileReadNoPermission else {
-                    return alert("휴지통을 읽지 못했습니다.\n\(error.localizedDescription)")
+                    return alert("\(name)을(를) 읽지 못했습니다.\n\(error.localizedDescription)")
                 }
-                if confirm(.fullDiskAccess) { launch(.fullDiskAccess) }
+                if confirm(.fullDiskAccess(name)) { launch(.fullDiskAccess) }
             }
         })
     }

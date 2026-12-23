@@ -11,6 +11,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         case app(URL, [URL])
         case terminal(URL)
         case fullDiskAccess
+        case share([URL])
+        case airDrop([URL])
     }
 
     struct UndoEntry {
@@ -39,6 +41,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     var ejecting: Set<URL> = []
     /// Where panes go when their disk is gone.
     var home = FileManager.default.homeDirectoryForCurrentUser
+    /// The share menu lives only as long as someone holds it.
+    var sharing: NSSharingServicePicker?
     var onSettled: (() -> Void)?
     var onClose: (() -> Void)?
     /// Something that is restored at the next launch may have changed.
@@ -68,8 +72,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     init(clipboard: FileClipboard, store: Store?, ops: FileOps, workspace: Workspace) {
         let start = { (state: PaneState) in
-            FilePaneController(session: BrowserSession(state, ops: ops, fallbacks: [FileManager.default.homeDirectoryForCurrentUser,
-                                                                                    FileManager.default.temporaryDirectory]))
+            let fallbacks = [FileManager.default.homeDirectoryForCurrentUser, FileManager.default.temporaryDirectory]
+            return FilePaneController(session: BrowserSession(state, ops: ops, fallbacks: fallbacks), grid: state.grid)
         }
         left = start(workspace.left)
         right = start(workspace.right)
@@ -116,7 +120,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             button("위", "chevron.up", #selector(goUp)), StudioCanvas(Studio.hairline).size(width: 1, height: 16), paths,
             button("경로 편집", "pencil", #selector(focusPath), hint: "Command-L"),
             button("이 폴더에서 이름 거르기", "magnifyingglass", #selector(find), hint: "Command-F"),
-            button("축소판 보기", "square.grid.2x2", #selector(toggleThumbnails)),
+            button("격자 보기", "square.grid.2x2", #selector(toggleGrid)),
             button("추가 작업", "ellipsis.circle", #selector(showActions(_:))),
             StudioCanvas(Studio.hairline).size(width: 1, height: 16), dualButton, inspectorButton,
         ], spacing: 5, inset: 16)
@@ -131,7 +135,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         paneChanged(focused)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.window?.makeFirstResponder(self.left.table)
+            self.window?.makeFirstResponder(self.left.list)
             self.outer.splitView.setPosition(202, ofDividerAt: 0)
             self.setDual(self.dual)
         }
@@ -163,7 +167,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     private func button(_ title: String, _ symbol: String?, _ action: Selector, hint: String? = nil) -> NSButton {
         let button = StudioButton(title, symbol: symbol, action: action, hint: hint)
-        button.showsState = [#selector(toggleDual), #selector(toggleInspector), #selector(toggleThumbnails)].contains(action)
+        button.showsState = [#selector(toggleDual), #selector(toggleInspector), #selector(toggleGrid)].contains(action)
         button.target = self
         buttons.append(button)
         return button
@@ -187,13 +191,37 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             ("반대쪽으로 복사 (F5)", #selector(copyToOther)), ("반대쪽으로 이동 (F6)", #selector(moveToOther)), ("", nil),
             ("이름 바꾸기", #selector(beginRename)), ("휴지통으로 옮기기", #selector(trash)), ("", nil), ("압축", #selector(compress)), ("", nil),
             ("경로 복사", #selector(copyPath)), ("원래 폴더에서 보기", #selector(revealOriginal)), ("정보 보기", #selector(showInfo)),
-            ("터미널에서 열기", #selector(openInTerminal)), ("현재 폴더를 즐겨찾기에 추가", #selector(addFavorite)),
+            ("터미널에서 열기", #selector(openInTerminal)), ("현재 폴더를 즐겨찾기에 추가", #selector(addFavorite)), ("", nil),
+            ("공유…", #selector(share)), ("AirDrop으로 보내기", #selector(airDrop)),
+            ("지금 내려받기", #selector(download)), ("내려받은 항목 제거", #selector(evict)),
         ]
         for (title, action) in items {
             menu.addItem(action == nil ? .separator() : NSMenuItem(title: title, action: action, keyEquivalent: ""))
         }
         menu.items[1].submenu = NSMenu()
         return menu
+    }
+
+    // MARK: Quick Look
+
+    /// The panel asks the responder chain; the window answers for whichever pane and view has the focus.
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel?) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel?) {
+        MainActor.assumeIsolated { previewFocusedPane(in: panel) }
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel?) {
+        MainActor.assumeIsolated {
+            panel?.dataSource = nil
+            panel?.delegate = nil
+        }
+    }
+
+    private func previewFocusedPane(in panel: QLPreviewPanel?) {
+        panel?.dataSource = focused
+        panel?.delegate = focused
+        panel?.reloadData()
     }
 
     // MARK: State
@@ -216,7 +244,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private func handleKey(_ event: NSEvent) -> Bool {
         guard event.window === window, let action = KeyBinding.action(
             code: event.keyCode, characters: event.charactersIgnoringModifiers ?? "", flags: event.modifierFlags,
-            inText: window?.firstResponder is NSTextView, inList: window?.firstResponder == focused.table) else { return false }
+            inText: window?.firstResponder is NSTextView, inList: window?.firstResponder == focused.list) else { return false }
         let target = NSApp.target(forAction: action, to: nil, from: self)
         if target as? BrowserWindowController !== self || canPerform(action) { NSApp.sendAction(action, to: target, from: self) }
         return true
@@ -224,7 +252,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     func focus(_ pane: FilePaneController) {
         focused = pane
-        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { QLPreviewPanel.shared().updateController() }
+        if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible {
+            panel.updateController()
+            if panel.currentController as? BrowserWindowController === self { previewFocusedPane(in: panel) }
+        }
         paneChanged(pane)
     }
 
@@ -276,19 +307,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         if !on, focused === right {
             focus(left)
-            window?.makeFirstResponder(left.table)
+            window?.makeFirstResponder(left.list)
         }
         paneChanged(focused)
     }
 
     /// What to restore. Only folders that were read count, so one still loading never replaces the last good one.
     var workspace: Workspace {
-        Workspace(left: left.session.state ?? opened.left, right: right.session.state ?? opened.right, dual: dual)
+        var workspace = Workspace(left: left.session.state ?? opened.left, right: right.session.state ?? opened.right, dual: dual)
+        (workspace.left.grid, workspace.right.grid) = (left.isGrid, right.isGrid)
+        return workspace
     }
 
     @objc func redrawLists() {
         for pane in [left, right] where pane.isViewLoaded && !pane.isRenaming {
-            pane.table.refreshCutAppearance()
+            pane.refreshCutAppearance()
         }
         updateButtons()
     }
@@ -317,6 +350,7 @@ extension BrowserWindowController {
         static let back = Need(rawValue: 1 << 9), forward = Need(rawValue: 1 << 10), notRoot = Need(rawValue: 1 << 11)
         static let files = Need(rawValue: 1 << 12), newFavorite = Need(rawValue: 1 << 13), undoable = Need(rawValue: 1 << 14)
         static let outsideTrash = Need(rawValue: 1 << 15), foldersOnly = Need(rawValue: 1 << 16)
+        static let remote = Need(rawValue: 1 << 17), downloaded = Need(rawValue: 1 << 18)
         /// Free to change files in the shown folder.
         static let ready: Need = [.notEditing, .listed, .notNavigating]
     }
@@ -332,7 +366,8 @@ extension BrowserWindowController {
         #selector(openSelection): .selection, #selector(openWith(_:)): .selection, #selector(copyPath): .selection,
         #selector(preview): [.notEditing, .selection], #selector(showInfo): .single, #selector(revealOriginal): [.searching, .single],
         #selector(addFavorite): .newFavorite, #selector(undoFileOperation): [.idle, .undoable],
-        #selector(openInNewTab(_:)): .foldersOnly,
+        #selector(openInNewTab(_:)): .foldersOnly, #selector(download): .remote, #selector(evict): .downloaded,
+        #selector(share): .selection, #selector(airDrop): .selection,
     ]
 
     /// What holds right now.
@@ -346,6 +381,7 @@ extension BrowserWindowController {
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
             (.files, clipboard.hasFiles), (.newFavorite, pane.session.state != nil && !favorites.contains(pane.session.url)),
             (.undoable, !undoStack.isEmpty), (.foldersOnly, count > 0 && selection.allSatisfy(\.isDirectory)),
+            (.remote, selection.contains { $0.cloud == .remote }), (.downloaded, selection.contains { $0.cloud == .local }),
         ]
         return Need(holding.filter(\.1).map(\.0))
     }
@@ -367,6 +403,8 @@ extension BrowserWindowController {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleInspector) { item.state = inspectorButton.state }
+        if item.action == #selector(toggleGrid) { item.state = focused.isGrid ? .on : .off }
+        if let column = item.action.flatMap({ Self.sorts[$0] }) { item.state = focused.session.sort.column == column ? .on : .off }
         if item.action == #selector(copyToOther) || item.action == #selector(moveToOther) {
             let copying = item.action == #selector(copyToOther)
             item.title = "반대쪽 \(other.folderName)으로 \(copying ? "복사 (F5)" : "이동 (F6)")"
@@ -390,7 +428,7 @@ extension BrowserWindowController {
         let state = facts
         for button in buttons {
             button.isEnabled = button.action.map { canPerform($0, state: state) } ?? true
-            if button.action == #selector(toggleThumbnails) { button.state = focused.thumbnails ? .on : .off }
+            if button.action == #selector(toggleGrid) { button.state = focused.isGrid ? .on : .off }
         }
     }
 

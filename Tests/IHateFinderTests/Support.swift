@@ -27,6 +27,8 @@ class BrowserTestCase: XCTestCase {
         var ops = FileOps(trash: binTrash(bin), sameVolume: FileOps.volumesMatch)
         ops.trashFolder = URL(fileURLWithPath: bin.path, isDirectory: true)
         ops.diskTrashes = { [] }
+        ops.cloudDrive = nil
+        ops.spotlight = { _, _ in [] }
         let workspace = Workspace(left: PaneState(path: left.path), right: PaneState(path: right.path), dual: false)
         browser = BrowserWindowController(clipboard: clipboard, store: nil, ops: ops, workspace: workspace)
         browser.decideConflict = { _, _ in .keepBoth }

@@ -138,7 +138,7 @@ final class WorkflowTests: BrowserTestCase {
         editor.insertText("report", replacementRange: editor.selectedRange())
         browser.search()
         XCTAssertEqual(pane.searchField.stringValue, "report")
-        pane.runSearch("report", restoring: nil)
+        pane.runSearch(.subfolders("report"), restoring: nil)
         XCTAssertTrue(pane.clearLens())
         await reload()
         XCTAssertEqual(pane.lens, .all)
@@ -153,9 +153,9 @@ final class WorkflowTests: BrowserTestCase {
 
     func testViewSwitchKeepsSelection() async throws {
         select("report.txt")
-        browser.toggleThumbnails()
+        browser.toggleGrid()
         XCTAssertEqual(pane.selection.map(\.name), ["report.txt"])
-        browser.toggleThumbnails()
+        browser.toggleGrid()
         XCTAssertEqual(pane.selection.map(\.name), ["report.txt"])
     }
 

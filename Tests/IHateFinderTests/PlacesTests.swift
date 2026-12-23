@@ -92,7 +92,7 @@ final class PlacesTests: BrowserTestCase {
         try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: bin.path)
         defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path) }
         let launched = expectation(description: "settings")
-        browser.confirm = { _ in true }
+        browser.confirm = { $0 == .fullDiskAccess("휴지통") }
         browser.launch = {
             XCTAssertEqual($0, .fullDiskAccess)
             launched.fulfill()

@@ -26,6 +26,8 @@ public struct FileEntry: Equatable, Sendable {
     public let size: Int64?
     public let modified: Date
     public let kind: String
+    /// Nil outside iCloud, and in search results.
+    public let cloud: CloudStatus?
 
     static let keys: Set<URLResourceKey> = [
         .nameKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isAliasFileKey,
@@ -33,8 +35,8 @@ public struct FileEntry: Equatable, Sendable {
     ]
 
     /// Nil for a hidden item when `includeHidden` is false.
-    public init?(_ url: URL, includeHidden: Bool) throws {
-        let values = try url.resourceValues(forKeys: Self.keys)
+    public init?(_ url: URL, includeHidden: Bool, inCloud: Bool = false) throws {
+        let values = try url.resourceValues(forKeys: inCloud ? Self.keys.union(CloudStatus.keys) : Self.keys)
         name = values.name ?? url.lastPathComponent
         guard includeHidden || !(values.isHidden == true || name.hasPrefix(".")) else { return nil }
         self.url = url.standardizedFileURL
@@ -43,10 +45,11 @@ public struct FileEntry: Equatable, Sendable {
         size = values.isDirectory == true ? (isDirectory ? nil : Self.packageSize(url)) : values.fileSize.map(Int64.init)
         modified = values.contentModificationDate ?? .distantPast
         kind = values.localizedTypeDescription ?? (isDirectory ? "폴더" : "파일")
+        cloud = inCloud ? CloudStatus(values) : nil
     }
 
     public init(url: URL, name: String, isDirectory: Bool, size: Int64? = nil,
-                modified: Date = .distantPast, kind: String = "파일") {
+                modified: Date = .distantPast, kind: String = "파일", cloud: CloudStatus? = nil) {
         self.url = url
         self.name = name
         self.isDirectory = isDirectory
@@ -54,6 +57,7 @@ public struct FileEntry: Equatable, Sendable {
         self.size = size
         self.modified = modified
         self.kind = kind
+        self.cloud = cloud
     }
 
     /// Spotlight's record, since adding up the files inside a large app takes seconds.

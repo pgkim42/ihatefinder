@@ -92,47 +92,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         save()
     }
-
-    static func mainMenu(target: AppDelegate) -> NSMenu {
-        typealias Browser = BrowserWindowController
-        let up = "\u{F700}"
-        let menus: [(String, [(String, Selector?, String, NSEvent.ModifierFlags)])] = [
-            ("IHateFinder", [("IHateFinder 종료", #selector(NSApplication.terminate(_:)), "q", .command)]),
-            ("파일", [("새 창", #selector(newWindow(_:)), "n", .command),
-                     ("새 탭", #selector(NSResponder.newWindowForTab(_:)), "t", .command), ("새 폴더", #selector(Browser.newFolder), "n", [.command, .shift]),
-                     ("새 텍스트 파일", #selector(Browser.newTextFile), "n", [.command, .option]),
-                     ("현재 폴더를 즐겨찾기에 추가", #selector(Browser.addFavorite), "", []), ("", nil, "", []),
-                     ("휴지통 비우기…", #selector(Browser.emptyTrash), "\u{8}", [.command, .shift])]),
-            ("편집", [("실행 취소", Selector(("undo:")), "z", .command), ("다시 실행", Selector(("redo:")), "z", [.command, .shift]), ("", nil, "", []),
-                     ("잘라두기", #selector(Browser.cut(_:)), "x", .command), ("복사", #selector(Browser.copy(_:)), "c", .command),
-                     ("붙여넣기", #selector(Browser.paste(_:)), "v", .command), ("", nil, "", []),
-                     ("반대쪽으로 복사 (F5)", #selector(Browser.copyToOther), "", []), ("반대쪽으로 이동 (F6)", #selector(Browser.moveToOther), "", []),
-                     ("", nil, "", []), ("모두 선택", #selector(NSText.selectAll(_:)), "a", .command), ("이름 바꾸기", #selector(Browser.beginRename), "", []),
-                     ("이 폴더에서 이름 거르기", #selector(Browser.find), "f", .command),
-                     ("하위 폴더에서 이름 검색", #selector(Browser.search), "f", [.command, .shift])]),
-            ("이동", [("뒤로", #selector(Browser.goBack), "[", .command), ("앞으로", #selector(Browser.goForward), "]", .command),
-                     ("위", #selector(Browser.goUp), up, .command), ("경로 편집", #selector(Browser.focusPath), "l", .command)]),
-            ("보기", [("미리보기 (Space)", #selector(Browser.preview), "y", .command), ("새로 고침", #selector(Browser.refresh), "r", .command),
-                     ("숨김 파일", #selector(Browser.toggleHidden), ".", [.command, .shift]), ("양쪽 창", #selector(Browser.toggleDual), "", []),
-                     ("미리보기 패널", #selector(Browser.toggleInspector), "", []), ("축소판 보기", #selector(Browser.toggleThumbnails), "", [])]),
-            ("창", [("탭 닫기", #selector(Browser.closeTab(_:)), "w", .command),
-                   ("창 닫기", #selector(Browser.closeWindow(_:)), "w", [.command, .shift]), ("", nil, "", []),
-                   ("다음 탭", #selector(NSWindow.selectNextTab(_:)), "]", [.command, .shift]),
-                   ("이전 탭", #selector(NSWindow.selectPreviousTab(_:)), "[", [.command, .shift]),
-                   ("탭을 새 창으로 옮기기", #selector(NSWindow.moveTabToNewWindow(_:)), "", []),
-                   ("모든 창 합치기", #selector(NSWindow.mergeAllWindows(_:)), "", [])]),
-        ]
-        let bar = NSMenu()
-        for (title, items) in menus {
-            let menu = NSMenu(title: title)
-            for (name, action, key, modifiers) in items {
-                let item = action == nil ? NSMenuItem.separator() : NSMenuItem(title: name, action: action, keyEquivalent: key)
-                item.keyEquivalentModifierMask = modifiers
-                if action == #selector(newWindow(_:)) { item.target = target }
-                menu.addItem(item)
-            }
-            bar.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
-        }
-        return bar
-    }
 }

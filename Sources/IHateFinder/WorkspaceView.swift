@@ -96,11 +96,17 @@ extension BrowserWindowController {
     @objc func showActions(_ sender: NSButton) {
         let menu = NSMenu()
         let actions: [(String, Selector)] = [
-            ("새로 고침", #selector(refresh)), ("하위 폴더 검색", #selector(search)), ("새 폴더", #selector(newFolder)),
+            ("새로 고침", #selector(refresh)), ("하위 폴더 검색", #selector(search)), ("내 Mac 검색", #selector(searchMac)), ("새 폴더", #selector(newFolder)),
             ("잘라두기", #selector(cut(_:))), ("복사", #selector(copy(_:))), ("붙여넣기", #selector(paste(_:))),
             ("이름 바꾸기", #selector(beginRename)), ("휴지통으로 옮기기", #selector(trash)), ("미리보기 (Space)", #selector(preview)),
         ]
         for (title, action) in actions {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        // The grid has no column headers to click.
+        menu.addItem(.separator())
+        for (title, action) in [("이름으로 정렬", #selector(sortByName)), ("수정한 날짜로 정렬", #selector(sortByModified)),
+                                ("종류로 정렬", #selector(sortByKind)), ("크기로 정렬", #selector(sortBySize))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)

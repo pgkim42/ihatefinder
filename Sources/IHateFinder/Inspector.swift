@@ -14,13 +14,14 @@ private struct InspectorDetails: Sendable {
 }
 
 private enum InspectorLoader {
-    static func details(_ url: URL, isDirectory: Bool) async -> InspectorDetails {
+    /// With `reads` off, only looks at what the system knows without opening the file.
+    static func details(_ url: URL, isDirectory: Bool, reads: Bool) async -> InspectorDetails {
         var details = InspectorDetails()
         let values = try? url.resourceValues(forKeys: [.tagNamesKey, .contentTypeKey])
         details.tags = values?.tagNames ?? []
         if isDirectory {
             details.itemCount = (try? FileManager.default.contentsOfDirectory(atPath: url.path))?.count
-        } else if values?.contentType?.conforms(to: .image) == true,
+        } else if reads, values?.contentType?.conforms(to: .image) == true,
                   let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
             if let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int {
@@ -183,12 +184,14 @@ final class FileInspector: NSView {
         kindLabel.stringValue = entry.kind
         setRows(baseRows(entry, details: nil), tags: [])
         work = Task { [weak self] in
-            let loaded = await InspectorLoader.details(entry.url, isDirectory: entry.isDirectory)
+            // Looking at an item that is only in iCloud must not download it.
+            let reads = entry.cloud?.isAway != true
+            let loaded = await InspectorLoader.details(entry.url, isDirectory: entry.isDirectory, reads: reads)
             guard !Task.isCancelled, let self else { return }
             setRows(baseRows(entry, details: loaded), tags: loaded.tags)
             if let image = loaded.thumbnail {
                 show(image: NSImage(cgImage: image, size: .zero))
-            } else if !entry.isDirectory {
+            } else if reads, !entry.isDirectory {
                 requestPreview(entry.url)
             }
         }
@@ -211,6 +214,7 @@ final class FileInspector: NSView {
 
     private func baseRows(_ entry: FileEntry, details: InspectorDetails?) -> [(String, String)] {
         var rows: [(String, String?)] = [("크기", entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")]
+        rows.append(("iCloud", entry.cloud?.isAway == true ? "내려받지 않음" : nil))
         rows.append(("항목 수", details?.itemCount.map { "\($0)개" }))
         rows.append(("해상도", details?.dimensions))
         rows.append(("색상 공간", details?.colorSpace))

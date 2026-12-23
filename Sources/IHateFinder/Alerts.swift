@@ -5,16 +5,16 @@ import IHateFinderCore
 enum Confirmation: Equatable {
     case openFiles(Int)
     case openTabs(Int)
-    case fullDiskAccess
+    case fullDiskAccess(String)
     case emptyTrash(Int)
 
     private var question: (message: String, action: String) {
         switch self {
         case .openFiles(let count): ("파일 \(count)개를 모두 여시겠습니까?", "열기")
         case .openTabs(let count): ("폴더 \(count)개를 각각 새 탭으로 여시겠습니까?", "열기")
-        case .fullDiskAccess:
+        case .fullDiskAccess(let place):
             ("""
-             휴지통을 볼 권한이 없습니다.
+             \(place)을(를) 볼 권한이 없습니다.
              시스템 설정의 ‘전체 디스크 접근 권한’에서 IHateFinder를 켜고 앱을 다시 실행하십시오. 지금 설정을 여시겠습니까?
              """, "설정 열기")
         case .emptyTrash(let count): ("휴지통에 있는 항목 \(count)개를 영구히 지우시겠습니까?\n숨김 항목을 포함한 개수입니다. 지운 항목은 되돌릴 수 없습니다.", "비우기")

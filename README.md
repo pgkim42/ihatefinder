@@ -5,9 +5,9 @@
 IHateFinder is a file manager for macOS. Enter a path, find a file, and move it with cut and paste. Use two lists for transfers, or open separate windows for different tasks.
 
 - Complete folder paths as you type.
-- Filter the current folder or search its subfolders.
+- Filter the current folder, search its subfolders, or search the whole Mac with Spotlight.
 - Go back to the same selection, scroll position, and filter.
-- Browse image and PDF thumbnails, or open Quick Look.
+- Browse files as pictures in a grid, or open Quick Look.
 - Undo file operations, and undo again items blocked by a path conflict once it is cleared.
 
 ## Download
@@ -49,7 +49,7 @@ Run `make dmg` to build a universal app and put it in `dist/IHateFinder-<version
 
 macOS can ask for access to Desktop, Documents, Downloads, or connected disks. Choose **Allow** to browse those locations. If access is denied, the app shows an error and keeps the previous folder open.
 
-The Trash needs **Full Disk Access**. When you open it without that access, the app offers to open **System Settings > Privacy & Security > Full Disk Access**. Turn on IHateFinder there and reopen the app. A new build of this ad-hoc signed app can need the access again.
+The Trash and iCloud Drive can need **Full Disk Access**. When you open one of them without that access, the app offers to open **System Settings > Privacy & Security > Full Disk Access**. Turn on IHateFinder there and reopen the app. A new build of this ad-hoc signed app can need the access again.
 
 ## Browse folders
 
@@ -76,6 +76,8 @@ Expand a sidebar arrow to inspect subfolders without navigating. Click a folder 
 
 **응용 프로그램** also lists the apps that come with macOS, which are stored in `/System/Applications`.
 
+**iCloud Drive** appears in the sidebar when this Mac uses it. Symbols next to names show items that are only in iCloud, downloading, or uploading. Right-click an item to download it now (**지금 내려받기**) or to remove its local copy (**내려받은 항목 제거**). Selecting an item does not download it; opening or copying it does. The per-app folders that Finder adds to iCloud Drive are not shown.
+
 External disks, disk images, and network disks have an eject button in the sidebar. **꺼내기** is also in their right-click menu. It ejects every volume on the same device. If a disk is in use, the app says why and leaves it connected.
 
 Type the beginning of a name while the list has focus to select a matching visible item, including filtered lists and search results. Copy and Cut preserve the selection and scroll position.
@@ -90,12 +92,15 @@ Click a folder name below the address field to jump to that location. Jumping to
 |---|---|
 | Command-F or F3 | Filter names in the current folder. |
 | Command-Shift-F or Control-Shift-F | Search names in the current folder and its subfolders. |
+| Command-Option-F or Control-Option-F | Search the whole Mac with Spotlight. |
 
 For a filter, type part of a name. Only matching items stay in the list. The filter does not search subfolders. Its menu command is **이 폴더에서 이름 거르기**.
 
 For a search, choose **하위 폴더에서 이름 검색** or press Command-Shift-F. Results show each item's original location. Right-click a result and choose **원래 폴더에서 보기** to open its folder and select it.
 
-Search follows the hidden-item setting. If the starting folder is reached through a symbolic link, search uses its real location. It does not follow links found inside that folder or search inside app packages. You can open a result or perform file operations on the original item.
+To search the whole Mac, choose **내 Mac** next to the search field. It finds items that contain every word, in their names or contents. Narrow the results by kind and date, or search names only. Up to 1,000 results are shown. Places that Spotlight does not index and hidden items are not found; use the subfolder search for those.
+
+Subfolder search follows the hidden-item setting. If the starting folder is reached through a symbolic link, search uses its real location. It does not follow links found inside that folder or search inside app packages. You can open a result or perform file operations on the original item.
 
 Press Return in either field to return focus to the list. Press Esc to clear the filter or leave the search. A new query replaces the previous search; leaving the search cancels it. Back and Forward restore the search query and selection. Sorting results preserves the selection without searching the file system again. Changes in the folder do not restart a search; Refresh searches again. If a subfolder cannot be read, accessible results remain visible with the skipped locations and reasons.
 
@@ -127,10 +132,10 @@ Adding the same path twice creates only one shortcut. Removing a shortcut does n
 |---|---|
 | Space or Command-Y | Open or close Quick Look for the selection. |
 | Esc in Quick Look | Close Quick Look. |
-| View > **축소판 보기** | Show content thumbnails in larger list rows. Choose it again to return to the details list. |
+| View > **격자 보기** | Show files as large pictures with names. Choose it again to return to the details list. |
 | Option-Return | Show information about one selected item. |
 
-Thumbnail rows show image and PDF content alongside the file details. Quick Look remains available in either view.
+The grid works like the list: select, open, rename, drag, and type a name to find it. Each list keeps its own view after restart. Sort either view from the View menu; choosing the current order again reverses it.
 
 The info sheet shows the name, kind, dates, path, and permissions. It also shows a file's size or a folder's immediate item count. It does not calculate the total size of a folder or change permissions. App and other package sizes come from Spotlight; `—` or a missing size means Spotlight has no record.
 
@@ -216,6 +221,7 @@ The right-click menu also provides:
 
 - **다른 앱으로 열기**: choose an app that can open the selected items.
 - **압축**: create a ZIP archive from one selected item without overwriting an existing archive. You can cancel the operation or undo it afterward.
+- **공유…** and **AirDrop으로 보내기**: send the selected items with the macOS share menu or AirDrop. Both are also in the File menu.
 - **경로 복사**: copy full paths as text. This replaces the clipboard contents and cancels any cut state.
 - **정보 보기**: open the info sheet for one item.
 - **터미널에서 열기**: open Terminal for the selected folder or the current location. For a search result, it uses the original location.
@@ -284,7 +290,7 @@ Remove only matching IHateFinder entries. If there is more than one, remove them
 
 ## Current limits
 
-- No icon grid or column view.
+- No column view.
 - No Redo for file operations.
 - No permanent deletion except by emptying the Trash.
 

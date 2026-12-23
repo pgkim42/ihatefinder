@@ -35,7 +35,10 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         cell.textField?.alignment = sortColumn == .size ? .right : .left
         cell.toolTip = sortColumn == nil ? entry.url.path : cell.textField?.stringValue
         cell.alphaValue = browser?.clipboard.isCut(entry.url) == true ? 0.45 : 1
-        if sortColumn == .name { showIcon(entry, in: cell) }
+        if sortColumn == .name {
+            cell.imageView?.image = NSWorkspace.shared.icon(forFile: entry.url.path)
+            cell.badge.show(entry.cloud)
+        }
         return cell
     }
 
@@ -43,33 +46,15 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         let parent = url.deletingLastPathComponent().path
         let base = session.url.path
         if parent == base { return "현재 폴더" }
+        if case .search(.mac, _) = lens { return (parent as NSString).abbreviatingWithTildeInPath }
         let prefix = base == "/" ? base : base + "/"
         return parent.hasPrefix(prefix) ? String(parent.dropFirst(prefix.count)) : parent
-    }
-
-    /// Thumbnails load asynchronously and are dropped when the cell has moved on to another item.
-    private func showIcon(_ entry: FileEntry, in cell: NameCell) {
-        let side: CGFloat = thumbnails ? 72 : 18
-        cell.represented = entry.url
-        cell.imageSize.forEach { $0.constant = side }
-        cell.imageView?.image = thumbnailCache.object(forKey: entry.url as NSURL) ?? NSWorkspace.shared.icon(forFile: entry.url.path)
-        guard thumbnails, !entry.isDirectory, thumbnailCache.object(forKey: entry.url as NSURL) == nil else { return }
-        let request = QLThumbnailGenerator.Request(fileAt: entry.url, size: NSSize(width: 96, height: 96),
-                                                   scale: view.window?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
-        let url = entry.url
-        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self, weak cell] thumbnail, _ in
-            guard let image = thumbnail?.nsImage else { return }
-            DispatchQueue.main.async {
-                guard let self, self.thumbnails, cell?.represented == url else { return }
-                self.thumbnailCache.setObject(image, forKey: url as NSURL)
-                cell?.imageView?.image = image
-            }
-        }
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard notification.object as? NSTableView === table else { return }
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().dataSource === self { QLPreviewPanel.shared().reloadData() }
+        showSelectionInGrid()
         updateStatus()
     }
 
@@ -96,13 +81,17 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
     }
 
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
-        guard let drop = drop(info, row: dropOperation == .on ? row : -1) else { return false }
+        accept(info, row: dropOperation == .on ? row : -1)
+    }
+
+    func accept(_ info: NSDraggingInfo, row: Int) -> Bool {
+        guard let drop = drop(info, row: row) else { return false }
         browser?.transfer(drag.files(info), to: drop.folder, move: drop.operation == .move)
         return true
     }
 
     /// One decision for the cursor and the action.
-    private func drop(_ info: NSDraggingInfo, row: Int) -> (folder: URL, operation: NSDragOperation)? {
+    func drop(_ info: NSDraggingInfo, row: Int) -> (folder: URL, operation: NSDragOperation)? {
         let folder = rows.indices.contains(row) && rows[row].isDirectory ? rows[row].url : session.url
         let operation = drag.operation(info, onto: folder, ops: session.ops)
         return operation.isEmpty ? nil : (folder, operation)
@@ -112,11 +101,15 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         browser?.focus(self)
-        let row = table.clickedRow
+        let row = isGrid ? -1 : table.clickedRow
         if row >= 0, !table.selectedRowIndexes.contains(row) {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
         menu.items.first { $0.action == #selector(BrowserWindowController.revealOriginal) }?.isHidden = !isSearching
+        let inCloud = selection.contains { $0.cloud != nil }
+        for item in menu.items where [#selector(BrowserWindowController.download), #selector(BrowserWindowController.evict)].contains(item.action) {
+            item.isHidden = !inCloud
+        }
         guard let openWith = menu.items.first(where: { $0.submenu != nil })?.submenu else { return }
         openWith.removeAllItems()
         let urls = selectedURLs
@@ -140,6 +133,22 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         if apps.isEmpty { openWith.addItem(withTitle: "없음", action: nil, keyEquivalent: "").isEnabled = false }
     }
 
+    // MARK: Keys
+
+    /// Keys that mean the same in the list and the grid: Tab switches panes, Space previews, Esc steps back.
+    func handleListKey(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
+        switch event.keyCode {
+        case 48 where modifiers.isSubset(of: .shift) && browser?.dual == true:
+            return view.window?.makeFirstResponder(browser?.other.list) ?? false
+        case 49 where modifiers.isEmpty:
+            toggleQuickLook()
+            return true
+        case 53: return clearLens() || browser?.clipboard.cancelCut() == true
+        default: return false
+        }
+    }
+
     // MARK: Quick Look
 
     func toggleQuickLook() {
@@ -161,15 +170,14 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
     /// Every key but Esc goes to the list, so Space closes the preview and arrows move the selection.
     func previewPanel(_ panel: QLPreviewPanel?, handle event: NSEvent?) -> Bool {
         guard let event, event.type == .keyDown, event.keyCode != 53 else { return false }
-        table.keyDown(with: event)
+        list.keyDown(with: event)
         return true
     }
 }
 
-/// A list cell: text, and for names an icon or thumbnail and an editable field.
+/// A list cell: text, and for names an icon, an editable field and the item's state in iCloud.
 final class NameCell: NSTableCellView {
-    var represented: URL?
-    var imageSize: [NSLayoutConstraint] = []
+    let badge = NSImageView()
 
     convenience init(_ identifier: NSUserInterfaceItemIdentifier, delegate: NSTextFieldDelegate) {
         self.init(frame: .zero)
@@ -182,10 +190,11 @@ final class NameCell: NSTableCellView {
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         text.delegate = delegate
         textField = text
-        let views: [NSView] = isName ? [NSImageView(), text] : [text]
-        imageView = views.first as? NSImageView
-        imageSize = imageView.map { [$0.widthAnchor.constraint(equalToConstant: 18), $0.heightAnchor.constraint(equalToConstant: 18)] } ?? []
-        NSLayoutConstraint.activate(imageSize)
+        let icon = NSImageView().size(width: 18, height: 18)
+        imageView = isName ? icon : nil
+        badge.contentTintColor = Studio.muted
+        badge.isHidden = true
+        let views: [NSView] = isName ? [icon, text, badge] : [text]
         let stack = Studio.row(views, inset: isName ? 14 : 7)
         stack.distribution = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -355,35 +364,7 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
         }
     }
 
-    /// Tab switches lists, but belongs to the editor while typing.
     override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
-        if event.keyCode == 48, modifiers.isSubset(of: .shift), let browser = pane?.browser, browser.dual {
-            window?.makeFirstResponder(browser.other.table)
-            return
-        }
-        let plain = modifiers.isEmpty
-        if event.keyCode == 49, plain, !isEditingName {
-            pane?.toggleQuickLook()
-            return
-        }
-        if event.keyCode == 53, pane?.clearLens() == true || pane?.browser?.clipboard.cancelCut() == true { return }
-        super.keyDown(with: event)
-    }
-
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel?) -> Bool { true }
-
-    override func beginPreviewPanelControl(_ panel: QLPreviewPanel?) {
-        MainActor.assumeIsolated {
-            panel?.dataSource = pane
-            panel?.delegate = pane
-        }
-    }
-
-    override func endPreviewPanelControl(_ panel: QLPreviewPanel?) {
-        MainActor.assumeIsolated {
-            panel?.dataSource = nil
-            panel?.delegate = nil
-        }
+        if isEditingName || pane?.handleListKey(event) != true { super.keyDown(with: event) }
     }
 }

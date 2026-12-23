@@ -135,6 +135,8 @@ final class StoreTests: XCTestCase {
                        WindowState(tabs: [tab("/d")])]
         store.windows = windows
         XCTAssertEqual(store.windows, windows)
+        store.windows = [WindowState(tabs: [Workspace(left: PaneState(path: "/a", grid: true), right: PaneState(path: "/b"), dual: true)])]
+        XCTAssertEqual(store.windows.first?.tabs.first.map { [$0.left.grid, $0.right.grid] }, [true, false])
         store.windows = [WindowState(tabs: [tab("relative"), tab("/a")], selected: 7), WindowState(tabs: [tab("relative")])]
         XCTAssertEqual(store.windows, [WindowState(tabs: [tab("/a")], selected: 0)])
         defaults.set(Data(#"[{"tabs":[{"dual":true}],"selected":0}]"#.utf8), forKey: "windows.v1")

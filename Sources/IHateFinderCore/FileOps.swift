@@ -15,6 +15,11 @@ public struct FileOps: Sendable {
     /// The user's Trash, and the folders other disks keep their trashed items in.
     public var trashFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
     public var diskTrashes: @Sendable () -> [URL] = FileOps.mountedTrashes
+    public var cloudDrive = FileOps.systemCloudDrive
+    public var download: @Sendable (URL) throws -> Void = { try FileManager.default.startDownloadingUbiquitousItem(at: $0) }
+    public var evict: @Sendable (URL) throws -> Void = { try FileManager.default.evictUbiquitousItem(at: $0) }
+    /// Paths matching a Spotlight expression, at most so many.
+    public var spotlight: @Sendable (String, Int) throws -> [URL] = FileOps.systemSpotlight
     /// Same-volume copies use an APFS clone when true.
     public var clone: Bool
     var copy: @Sendable (URL, URL, Bool, FileJob) throws -> Void = { try nativeCopy($0, $1, clone: $2, job: $3) }
@@ -47,14 +52,17 @@ public struct FileOps: Sendable {
 
     /// A folder's items. As in Finder, Applications includes the apps macOS keeps apart, and the Trash includes other disks' Trash.
     public func list(_ folder: URL, includeHidden: Bool) throws -> [FileEntry] {
-        let read = { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: Array(FileEntry.keys)) }
+        // Asking every file about iCloud is only worth it where iCloud is.
+        let inCloud = (try? folder.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
+        let keys = Array(FileEntry.keys.union(inCloud ? CloudStatus.keys : []))
+        let read = { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: keys) }
         var items = try read(folder)
         if let system = Self.systemApplications(for: folder) {
             let names = Set(items.map(\.lastPathComponent))
             items += try read(system).filter { !names.contains($0.lastPathComponent) }
         }
         if folder.path == trashFolder.path { items += try diskTrashes().flatMap(read) }
-        return try items.compactMap { try FileEntry($0, includeHidden: includeHidden) }
+        return try items.compactMap { try FileEntry($0, includeHidden: includeHidden, inCloud: inCloud) }
     }
 
     /// Where macOS keeps its own apps for an applications folder.

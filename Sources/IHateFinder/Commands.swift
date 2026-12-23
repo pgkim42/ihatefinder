@@ -8,7 +8,8 @@ extension BrowserWindowController {
     func transfer(_ urls: [URL], to folder: URL, move: Bool, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
         if move, focused.session.ops.isInTrash(folder) { return moveToTrash(urls) }
         let verb = move ? "이동" : "복사"
-        let operation = FileOperation("\(FileOperation.name(urls)) \(verb) → \(folder.lastPathComponent)", undo: move ? "옮기기" : "복사") { ops, job, resolve in
+        let title = "\(FileOperation.name(urls)) \(verb) → \(focused.session.ops.name(of: folder))"
+        let operation = FileOperation(title, undo: move ? "옮기기" : "복사") { ops, job, resolve in
             ops.transfer(urls, to: folder, move: move, job: job, resolve: resolve)
         }
         (operation.items, operation.destination, operation.changesItems) = (urls, folder, move)
@@ -75,6 +76,22 @@ extension BrowserWindowController {
         run(operation)
     }
 
+    // MARK: iCloud and sharing
+
+    @objc func download() { setDownloaded(true, where: .remote) }
+    @objc func evict() { setDownloaded(false, where: .local) }
+
+    private func setDownloaded(_ downloaded: Bool, where status: CloudStatus) {
+        let urls = focused.selection.filter { $0.cloud == status }.map(\.url)
+        let title = "\(FileOperation.name(urls)) \(downloaded ? "내려받기" : "내려받은 항목 제거")"
+        let operation = FileOperation(title, undo: nil) { ops, _, _ in ops.setDownloaded(downloaded, urls) }
+        (operation.items, operation.isQuick) = (urls, true)
+        run(operation)
+    }
+
+    @objc func share() { launch(.share(focused.selectedURLs)) }
+    @objc func airDrop() { launch(.airDrop(focused.selectedURLs)) }
+
     // MARK: Clipboard
 
     @objc func cut(_ sender: Any?) { writeClipboard(cut: true) }
@@ -134,6 +151,15 @@ extension BrowserWindowController {
         case .fullDiskAccess:
             let settings = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
             settings.map { url in NSWorkspace.shared.open(url, configuration: configuration) { _, error in report(url, error) } }
+        case .share(let urls):
+            let picker = NSSharingServicePicker(items: urls)
+            sharing = picker
+            picker.show(relativeTo: focused.selectionFrame, of: focused.list, preferredEdge: .maxY)
+        case .airDrop(let urls):
+            guard let airDrop = NSSharingService(named: .sendViaAirDrop), airDrop.canPerform(withItems: urls) else {
+                return alert("AirDrop을 쓸 수 없습니다. Wi-Fi와 Bluetooth가 켜져 있는지 확인하십시오.")
+            }
+            airDrop.perform(withItems: urls)
         case .terminal(let folder):
             guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
                 return alert("터미널 앱을 찾을 수 없습니다. /System/Applications/Utilities/Terminal.app을 확인해 주세요.")
@@ -162,7 +188,7 @@ extension BrowserWindowController {
     }
 
     @objc func preview() {
-        window?.makeFirstResponder(focused.table)
+        window?.makeFirstResponder(focused.list)
         focused.toggleQuickLook()
     }
 
@@ -170,7 +196,7 @@ extension BrowserWindowController {
 
     func open(_ url: URL) {
         focused.navigate(to: url)
-        window?.makeFirstResponder(focused.table)
+        window?.makeFirstResponder(focused.list)
     }
 
     @objc func goBack() { focused.session.goBack() }
@@ -180,11 +206,23 @@ extension BrowserWindowController {
     @objc func find() { focused.showFilter() }
     @objc func search() { focused.showSearch() }
     @objc func revealOriginal() { focused.revealOriginal() }
-    @objc func toggleThumbnails() { focused.toggleThumbnails() }
+    @objc func searchMac() { focused.showMacSearch() }
+    @objc func toggleGrid() {
+        focused.setGrid(!focused.isGrid)
+        onChange?()
+    }
+
+    static let sorts: [Selector: SortColumn] = [
+        #selector(sortByName): .name, #selector(sortByModified): .modified, #selector(sortByKind): .kind, #selector(sortBySize): .size,
+    ]
+    @objc func sortByName() { focused.sort(by: .name) }
+    @objc func sortByModified() { focused.sort(by: .modified) }
+    @objc func sortByKind() { focused.sort(by: .kind) }
+    @objc func sortBySize() { focused.sort(by: .size) }
     @objc func toggleDual() { setDual(!dual) }
 
     @objc func beginRename() {
-        window?.makeFirstResponder(focused.table)
+        window?.makeFirstResponder(focused.list)
         focused.beginRename()
     }
 

@@ -39,14 +39,14 @@ final class PaneTests: BrowserTestCase {
         await loaded(pane, until: { self.pane.selectedURLs == [nested] }, after: { [self] in pane.revealOriginal() })
         XCTAssertFalse(pane.isSearching)
         await loaded(pane, until: { self.pane.rows.count == 2 }, after: { [self] in pane.session.goBack() })
-        XCTAssertEqual(pane.lens.saved, .search("target"))
+        XCTAssertEqual(pane.lens.saved, .search(.subfolders("target")))
         XCTAssertEqual(pane.selectedURLs, [nested])
     }
 
     func testAFolderChangeKeepsTheSearchAndRefreshRepeatsIt() async throws {
         try file("left/deep/target.txt")
         await reload()
-        await loaded(pane, until: { self.pane.rows.count == 1 }, after: { [self] in pane.runSearch("target", restoring: nil) })
+        await loaded(pane, until: { self.pane.rows.count == 1 }, after: { [self] in pane.runSearch(.subfolders("target"), restoring: nil) })
         select("target.txt")
         try file("left/target-later.txt")
         await reload()
@@ -119,6 +119,7 @@ final class KeyAndClipboardTests: XCTestCase {
         XCTAssertEqual(action(13, "w", .control), #selector(Browser.closeTab(_:)))
         XCTAssertEqual(action(48, "\t", .control), #selector(NSWindow.selectNextTab(_:)))
         XCTAssertNil(action(48, "\t"), "Tab alone switches lists")
+        XCTAssertEqual(action(3, "ㄹ", [.option, .control]), #selector(Browser.searchMac))
     }
 
     @MainActor
