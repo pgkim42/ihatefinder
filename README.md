@@ -74,7 +74,7 @@ Expand a sidebar arrow to inspect subfolders without navigating. Click a folder 
 
 Type the beginning of a name while the list has focus to select a matching visible item, including filtered lists and search results. Copy and Cut preserve the selection and scroll position.
 
-Return opens one selected folder or all selected files. In a mixed selection, it opens only the files. The app asks before opening more than 20 files. It does not open multiple selected folders together.
+Return opens one selected folder or all selected files. In a mixed selection, it opens only the files. The app asks before opening more than 20 files. It does not open multiple selected folders together. A symbolic link or Finder alias to a folder opens that folder in the same list.
 
 Click a folder name below the address field to jump to that location. Jumping to an ancestor selects the child folder on the path you left. Clicking the current folder keeps your selection and history.
 
@@ -91,7 +91,7 @@ For a search, choose **하위 폴더에서 이름 검색** or press Command-Shif
 
 Search follows the hidden-item setting. If the starting folder is reached through a symbolic link, search uses its real location. It does not follow links found inside that folder or search inside app packages. You can open a result or perform file operations on the original item.
 
-Press Return in either field to return focus to the list. Press Esc to clear the filter or leave the search. A new query replaces the previous search; leaving the search cancels it. Back and Forward restore the search query and selection. Sorting results preserves the selection without searching the file system again. If a subfolder cannot be read, accessible results remain visible with the skipped locations and reasons.
+Press Return in either field to return focus to the list. Press Esc to clear the filter or leave the search. A new query replaces the previous search; leaving the search cancels it. Back and Forward restore the search query and selection. Sorting results preserves the selection without searching the file system again. Changes in the folder do not restart a search; Refresh searches again. If a subfolder cannot be read, accessible results remain visible with the skipped locations and reasons.
 
 ### Two lists and separate windows
 
@@ -122,7 +122,7 @@ Adding the same path twice creates only one shortcut. Removing a shortcut does n
 
 Thumbnail rows show image and PDF content alongside the file details. Quick Look remains available in either view.
 
-The info sheet shows the name, kind, dates, path, and permissions. It also shows a file's size or a folder's immediate item count. It does not calculate the total size of a folder or change permissions.
+The info sheet shows the name, kind, dates, path, and permissions. It also shows a file's size or a folder's immediate item count. It does not calculate the total size of a folder or change permissions. App and other package sizes come from Spotlight; `—` or a missing size means Spotlight has no record.
 
 ## Work with files
 
@@ -158,7 +158,7 @@ Finder and IHateFinder use the system file clipboard. Files copied from another 
 
 Drag items onto a folder or the other list. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
 
-If a name is already in use, choose one option:
+Copying an item into its own folder makes a numbered duplicate without asking. If a name is already in use in another folder, choose one option:
 
 - **바꾸기** (Replace): replace the destination item and send the old item to the Trash.
 - **건너뛰기** (Skip): leave that item unchanged.

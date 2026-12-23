@@ -9,12 +9,12 @@ extension FileOps {
         // A case-only rename sees the source itself at the target on case-insensitive volumes.
         let sameItem = move && FileID(source).map { $0 == FileID(target) } == true
         guard exists(target), !sameItem else { return try put(source, at: target, move: move, replace: false, job: job) }
-        let choice = resolve(source, target)
+        // An item copied into its own folder, even through a link, can only be a duplicate.
+        let folders = [source, target].map { $0.deletingLastPathComponent().resolvingSymlinksInPath().path }
+        let choice = !move && folders[0] == folders[1] ? .keepBoth : resolve(source, target)
         try job.check()
         switch choice {
         case .skip:
-            return .skipped(source)
-        case .replace where target.standardizedFileURL == source.standardizedFileURL:
             return .skipped(source)
         case .replace:
             return try put(source, at: target, move: move, replace: true, job: job)

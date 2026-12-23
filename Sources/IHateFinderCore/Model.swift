@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 
 public enum SortColumn: String, Codable, CaseIterable, Sendable {
@@ -19,12 +20,15 @@ public struct FileEntry: Equatable, Sendable {
     public let url: URL
     public let name: String
     public let isDirectory: Bool
-    public let size: Int64
+    /// A symbolic link or a Finder alias.
+    public let isLink: Bool
+    /// Nil for a folder, and for a package Spotlight has no size for.
+    public let size: Int64?
     public let modified: Date
     public let kind: String
 
     static let keys: Set<URLResourceKey> = [
-        .nameKey, .isDirectoryKey, .isPackageKey, .isHiddenKey,
+        .nameKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isAliasFileKey,
         .fileSizeKey, .contentModificationDateKey, .localizedTypeDescriptionKey,
     ]
 
@@ -35,19 +39,40 @@ public struct FileEntry: Equatable, Sendable {
         guard includeHidden || !(values.isHidden == true || name.hasPrefix(".")) else { return nil }
         self.url = url.standardizedFileURL
         isDirectory = values.isDirectory == true && values.isPackage != true
-        size = isDirectory ? 0 : Int64(values.fileSize ?? 0)
+        isLink = values.isAliasFile == true
+        size = values.isDirectory == true ? (isDirectory ? nil : Self.packageSize(url)) : values.fileSize.map(Int64.init)
         modified = values.contentModificationDate ?? .distantPast
         kind = values.localizedTypeDescription ?? (isDirectory ? "폴더" : "파일")
     }
 
-    public init(url: URL, name: String, isDirectory: Bool, size: Int64 = 0,
+    public init(url: URL, name: String, isDirectory: Bool, size: Int64? = nil,
                 modified: Date = .distantPast, kind: String = "파일") {
         self.url = url
         self.name = name
         self.isDirectory = isDirectory
+        isLink = false
         self.size = size
         self.modified = modified
         self.kind = kind
+    }
+
+    /// Spotlight's record, since adding up the files inside a large app takes seconds.
+    /// For an item it has not indexed, Spotlight gives the number of items inside as the size and lists no logical size.
+    private static func packageSize(_ url: URL) -> Int64? {
+        guard let item = MDItemCreateWithURL(nil, url as CFURL),
+              (MDItemCopyAttributeNames(item) as? [String])?.contains("kMDItemLogicalSize") == true else { return nil }
+        return (MDItemCopyAttribute(item, kMDItemFSSize) as? NSNumber)?.int64Value
+    }
+
+    /// For a link or alias to a folder, that folder; otherwise the item itself, including a link whose target is gone.
+    /// Can wait on a slow disk, so call it off the main thread.
+    public var followed: FileEntry {
+        guard isLink else { return self }
+        let original = (try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting])) ?? url
+        let target = original.resolvingSymlinksInPath()
+        let values = try? target.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        guard values?.isDirectory == true, values?.isPackage != true else { return self }
+        return FileEntry(url: target, name: name, isDirectory: true, modified: modified, kind: kind)
     }
 
     /// The UTF-16 range selected when renaming starts: the stem of a file, or the whole name.
@@ -75,12 +100,18 @@ extension Array where Element == FileEntry {
         return trimmed.isEmpty ? self : filter { $0.name.localizedStandardContains(trimmed) }
     }
 
+    /// The files' total size, without folders; nil when any of them has no known size.
+    public var fileBytes: Int64? {
+        let sizes = filter { !$0.isDirectory }.map(\.size)
+        return sizes.contains(nil) ? nil : sizes.compactMap { $0 }.reduce(0, +)
+    }
+
     private static func order(_ lhs: FileEntry, _ rhs: FileEntry, _ column: SortColumn) -> ComparisonResult {
         switch column {
         case .name: .orderedSame
         case .modified: lhs.modified.compare(rhs.modified)
         case .kind: lhs.kind.localizedStandardCompare(rhs.kind)
-        case .size: NSNumber(value: lhs.size).compare(NSNumber(value: rhs.size))
+        case .size: NSNumber(value: lhs.size ?? 0).compare(NSNumber(value: rhs.size ?? 0))
         }
     }
 }
@@ -117,7 +148,7 @@ public func infoRows(_ url: URL) -> [(String, String)] {
     let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
     let date = { (value: Any?) in (value as? Date).map { $0.formatted(date: .long, time: .shortened) } ?? "—" }
     let count = try? FileManager.default.contentsOfDirectory(atPath: url.path).count
-    let size = entry.isDirectory ? nil : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file) + " (\(entry.size)바이트)"
+    let size = entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) + " (\($0)바이트)" }
     let rows: [(String, String?)] = [
         ("이름", entry.name), ("종류", entry.kind), ("크기", size),
         ("항목 수", entry.isDirectory ? count.map { "\($0)개" } ?? "—" : nil),

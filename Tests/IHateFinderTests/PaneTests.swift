@@ -43,6 +43,31 @@ final class PaneTests: BrowserTestCase {
         XCTAssertEqual(pane.selectedURLs, [nested])
     }
 
+    func testAFolderChangeKeepsTheSearchAndRefreshRepeatsIt() async throws {
+        try file("left/deep/target.txt")
+        await reload()
+        await loaded(pane, until: { self.pane.rows.count == 1 }, after: { [self] in pane.runSearch("target", restoring: nil) })
+        select("target.txt")
+        try file("left/target-later.txt")
+        await reload()
+        XCTAssertEqual(pane.rows.map(\.name), ["target.txt"], "a change in the folder does not repeat the search")
+        XCTAssertEqual(pane.selection.map(\.name), ["target.txt"])
+        await loaded(pane, until: { self.pane.rows.count == 2 }, after: { [self] in browser.refresh() })
+        XCTAssertEqual(pane.selection.map(\.name), ["target.txt"])
+    }
+
+    func testAPackageWithoutASpotlightRecordShowsNoSize() async throws {
+        try file("left/Demo.app/Contents/MacOS/Demo", String(repeating: "x", count: 9000))
+        try file("left/a.txt")
+        await reload()
+        let sizeColumn = try XCTUnwrap(pane.table.tableColumn(withIdentifier: .init("size")))
+        let row = try XCTUnwrap(pane.rows.firstIndex { $0.name == "Demo.app" })
+        let cell = try XCTUnwrap(pane.tableView(pane.table, viewFor: sizeColumn, row: row) as? NameCell)
+        XCTAssertEqual(cell.textField?.stringValue, "—")
+        select("Demo.app", "a.txt")
+        XCTAssertEqual(pane.summary().0, "2개 항목 · 선택 2개")
+    }
+
     func testGoingUpOrClickingAParentSelectsWhereYouCameFrom() async throws {
         try file("left/a/b/c/file.txt")
         let deep = left.appendingPathComponent("a/b/c")
@@ -107,7 +132,13 @@ final class KeyAndClipboardTests: XCTestCase {
         XCTAssertEqual(clipboard.read()?.isCut, false, "Escape keeps the files as a copy")
         clipboard.write([a], cut: true)
         pasteboard.clearContents()
+        XCTAssertFalse(clipboard.hasFiles)
+        pasteboard.writeObjects([b as NSURL])
+        XCTAssertTrue(clipboard.hasFiles, "another app can still be writing after it clears the pasteboard")
+        XCTAssertFalse(clipboard.isCut(a))
+        pasteboard.clearContents()
         pasteboard.setString("someone else", forType: .string)
+        XCTAssertFalse(clipboard.hasFiles)
         XCTAssertNil(clipboard.read(), "text is never a file operation")
         XCTAssertFalse(clipboard.isCut(a))
         pasteboard.clearContents()

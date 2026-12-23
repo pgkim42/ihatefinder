@@ -29,7 +29,7 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         case .name: entry.name
         case .modified: Studio.modifiedDate(entry.modified)
         case .kind: entry.kind
-        case .size: entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
+        case .size: entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
         case nil: location(of: entry.url)
         }
         cell.textField?.alignment = sortColumn == .size ? .right : .left
@@ -266,11 +266,9 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
 
     func refreshCutAppearance() {
         guard let pane else { return }
-        let contents = pane.browser?.clipboard.read()
-        let cut = Set(contents?.isCut == true ? contents?.urls ?? [] : [])
         enumerateAvailableRowViews { row, index in
             guard pane.rows.indices.contains(index) else { return }
-            let alpha: CGFloat = cut.contains(pane.rows[index].url.standardizedFileURL) ? 0.45 : 1
+            let alpha: CGFloat = pane.browser?.clipboard.isCut(pane.rows[index].url) == true ? 0.45 : 1
             for column in 0..<row.numberOfColumns { (row.view(atColumn: column) as? NameCell)?.alphaValue = alpha }
         }
     }

@@ -169,12 +169,12 @@ final class FileInspector: NSView {
     private func showMany(_ entries: [FileEntry]) {
         let folders = entries.filter(\.isDirectory).count
         let files = entries.count - folders
-        let bytes = entries.reduce(Int64(0)) { $0 + ($1.isDirectory ? 0 : $1.size) }
+        let size = entries.fileBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
         show(symbol: "square.stack")
         nameLabel.stringValue = "\(entries.count)개 항목 선택"
         kindLabel.stringValue = [files > 0 ? "파일 \(files)개" : nil, folders > 0 ? "폴더 \(folders)개" : nil].compactMap { $0 }.joined(separator: ", ")
         let sizeLabel = folders > 0 ? "파일 크기 합계" : "전체 크기"
-        setRows([(sizeLabel, ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))], tags: [])
+        setRows([(sizeLabel, size)], tags: [])
     }
 
     private func showOne(_ entry: FileEntry) {
@@ -210,7 +210,7 @@ final class FileInspector: NSView {
     }
 
     private func baseRows(_ entry: FileEntry, details: InspectorDetails?) -> [(String, String)] {
-        var rows: [(String, String?)] = [("크기", entry.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))]
+        var rows: [(String, String?)] = [("크기", entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")]
         rows.append(("항목 수", details?.itemCount.map { "\($0)개" }))
         rows.append(("해상도", details?.dimensions))
         rows.append(("색상 공간", details?.colorSpace))

@@ -367,7 +367,7 @@ extension BrowserWindowController {
             (.idle, !busy), (.notEditing, !pane.isRenaming), (.listed, pane.session.state != nil), (.notLoading, !pane.session.isLoading),
             (.folder, !pane.isSearching), (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual),
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
-            (.files, clipboard.read() != nil), (.newFavorite, pane.session.state != nil && !favorites.contains(pane.session.url)),
+            (.files, clipboard.hasFiles), (.newFavorite, pane.session.state != nil && !favorites.contains(pane.session.url)),
             (.undoable, !undoStack.isEmpty),
         ]
         return Need(holding.filter(\.1).map(\.0))

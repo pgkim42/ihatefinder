@@ -192,8 +192,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     /// A new listing: a back/forward/visit restores its view, a new folder starts fresh, a refresh keeps the view.
     private func adoptListing() {
         let newFolder = session.url != shown.url
-        let current = BrowserSession.View(selection: Set(selectedURLs), scroll: offset, lens: lens.saved)
-        let view = session.arrived ?? (newFolder ? BrowserSession.View() : current)
+        let view = session.arrived ?? (newFolder ? BrowserSession.View() : currentView)
         if newFolder, pendingReveal?.urls.first?.deletingLastPathComponent().standardizedFileURL != session.url { pendingReveal = nil }
         thumbnailCache.removeAllObjects()
         shown = (session.url, session.revision, session.entries)
@@ -201,15 +200,27 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         switch view.lens {
         case .all: setLens(.all)
         case .filter(let query): setLens(.filter(query))
+        // A change in the folder leaves its search alone; a busy folder would otherwise restart it forever.
+        case .search where !newFolder && session.arrived == nil: break
         case .search(let query): return runSearch(query, restoring: view)
         }
         showRows(selecting: view.selection, scroll: view.scroll.map(Scroll.offset) ?? .top)
     }
 
     /// What this visit looks like now; a search still running keeps the view it is about to restore.
+    private var currentView: BrowserSession.View {
+        waitingView ?? BrowserSession.View(selection: Set(selectedURLs), scroll: offset, lens: lens.saved)
+    }
+
     private func leaving() -> BrowserSession.View {
         dismissCompletions()
-        return waitingView ?? BrowserSession.View(selection: Set(selectedURLs), scroll: offset, lens: lens.saved)
+        return currentView
+    }
+
+    /// Reads the folder again and, unlike a change in the folder, repeats its search.
+    func refresh() {
+        session.reload()
+        if case .search(let query) = lens.saved { runSearch(query, restoring: currentView) }
     }
 
     private var offset: Double { Double(scroll.contentView.bounds.origin.y) }
@@ -286,10 +297,9 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         let count = rows.count < session.entries.count ? "\(session.entries.count)개 중 \(rows.count)개 표시" : "\(rows.count)개 항목"
         let selected = selection
         guard !selected.isEmpty else { return count }
-        let files = selected.filter { !$0.isDirectory }
-        guard !files.isEmpty else { return "\(count), 폴더 \(selected.count)개 선택" }
-        let bytes = files.reduce(Int64(0)) { $0 + $1.size }
-        return "\(count) · 선택 \(selected.count)개, \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+        guard selected.contains(where: { !$0.isDirectory }) else { return "\(count), 폴더 \(selected.count)개 선택" }
+        let size = selected.fileBytes.map { ", " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""
+        return "\(count) · 선택 \(selected.count)개\(size)"
     }
 
     func setFocusedLook(_ focused: Bool) {

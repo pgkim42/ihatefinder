@@ -86,7 +86,8 @@ extension BrowserWindowController {
 
     private func describe(_ url: URL, _ label: String) -> String {
         let entry = try? FileEntry(url, includeHidden: true)
-        let size = entry.map { $0.isDirectory ? "폴더 전체 크기는 계산하지 않음" : ByteCountFormatter.string(fromByteCount: $0.size, countStyle: .file) }
+        let size = entry?.isDirectory == true ? "폴더 전체 크기는 계산하지 않음"
+            : entry?.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
         var text = "\(label): \(url.path)\n\(entry?.kind ?? "확인할 수 없음") · \(size ?? "크기 확인 불가")"
         text += "\n수정: \(entry.map { $0.modified.formatted(date: .abbreviated, time: .standard) } ?? "확인 불가")"
         if label == "대상", entry?.isDirectory == true { text += "\n바꾸기는 대상 폴더 전체를 교체합니다. 두 폴더의 내용을 합치지 않습니다." }
@@ -101,8 +102,8 @@ extension BrowserWindowController {
     }
 
     private func reload() {
-        left.session.reload()
-        right.session.reload()
+        left.refresh()
+        right.refresh()
         tree.refresh()
     }
 
@@ -176,8 +177,18 @@ extension BrowserWindowController {
     // MARK: Opening
 
     @objc func openSelection() {
-        switch OpenPlan(focused.selection) {
-        case .enter(let url): focused.navigate(to: url)
+        let (pane, folder, selection) = (focused, focused.session.url, focused.selection)
+        guard selection.contains(where: \.isLink) else { return carryOut(OpenPlan(selection), in: pane) }
+        // Following a link can wait on a slow disk.
+        background({ selection.map(\.followed) }, then: { [weak self] result in
+            guard pane.session.url == folder, case .success(let entries) = result else { return }
+            self?.carryOut(OpenPlan(entries), in: pane)
+        })
+    }
+
+    private func carryOut(_ plan: OpenPlan?, in pane: FilePaneController) {
+        switch plan {
+        case .enter(let url): pane.navigate(to: url)
         case let .open(urls, ask): if !ask || confirm("파일 \(urls.count)개를 모두 여시겠습니까?") { launch(.files(urls)) }
         case .refuse(let message): alert(message)
         case nil: break
@@ -260,7 +271,7 @@ extension BrowserWindowController {
     }
 
     @objc func refresh() {
-        focused.session.reload()
+        focused.refresh()
         tree.refresh()
     }
 

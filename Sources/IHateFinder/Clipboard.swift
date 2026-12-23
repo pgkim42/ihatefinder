@@ -12,7 +12,10 @@ final class FileClipboard {
 
     static let changed = Notification.Name("IHateFinder.clipboardDidChange")
     private let pasteboard: NSPasteboard
-    private var cutCount: Int?
+    /// The paths a cut wrote, and the change count that says the pasteboard still holds them.
+    private var cut: (changeCount: Int, paths: Set<String>)?
+    /// The last change count seen holding files. Reading thousands of files on every selection change is slow.
+    private var filesCount: Int?
 
     init(_ pasteboard: NSPasteboard = .general) {
         self.pasteboard = pasteboard
@@ -23,7 +26,7 @@ final class FileClipboard {
         guard !urls.isEmpty, urls.allSatisfy(Self.isLocal) else { return false }
         pasteboard.clearContents()
         let written = pasteboard.writeObjects(urls.map { $0.standardizedFileURL as NSURL })
-        cutCount = written && cut ? pasteboard.changeCount : nil
+        self.cut = written && cut ? (pasteboard.changeCount, Set(urls.map(\.standardizedFileURL.path))) : nil
         NotificationCenter.default.post(name: Self.changed, object: self)
         return written
     }
@@ -41,29 +44,36 @@ final class FileClipboard {
         let count = pasteboard.changeCount
         let urls = pasteboard.pasteboardItems?.map { $0.string(forType: .fileURL).flatMap(URL.init(string:)) } ?? []
         guard !urls.isEmpty, let files = urls as? [URL], files.allSatisfy(Self.isLocal) else { return nil }
-        return Contents(urls: files.map(\.standardizedFileURL), isCut: cutCount == count, changeCount: count)
+        return Contents(urls: files.map(\.standardizedFileURL), isCut: cut?.changeCount == count, changeCount: count)
+    }
+
+    /// Whether `read` would return files. Only a yes is remembered: another app can still be writing after it clears the pasteboard.
+    var hasFiles: Bool {
+        let count = pasteboard.changeCount
+        if filesCount != count, read() != nil { filesCount = count }
+        return filesCount == count
     }
 
     func isCut(_ url: URL) -> Bool {
-        cutCount == pasteboard.changeCount && read()?.urls.contains(url.standardizedFileURL) == true
+        cut?.changeCount == pasteboard.changeCount && cut?.paths.contains(url.standardizedFileURL.path) == true
     }
 
     /// Escape keeps the files as a copy and drops only the intent to move them.
     func cancelCut() -> Bool {
-        guard cutCount == pasteboard.changeCount else { return false }
-        cutCount = nil
+        guard cut?.changeCount == pasteboard.changeCount else { return false }
+        cut = nil
         NotificationCenter.default.post(name: Self.changed, object: self)
         return true
     }
 
     /// Drops moved sources from the cut it was pasted from; a newer clipboard is left alone.
     func consume(_ moved: [URL], from contents: Contents) {
-        guard contents.isCut, cutCount == contents.changeCount, pasteboard.changeCount == contents.changeCount else { return }
+        guard contents.isCut, cut?.changeCount == contents.changeCount, pasteboard.changeCount == contents.changeCount else { return }
         let remaining = contents.urls.filter { !moved.map(\.standardizedFileURL).contains($0) }
         guard remaining.count != contents.urls.count else { return }
         if remaining.isEmpty {
             pasteboard.clearContents()
-            cutCount = nil
+            cut = nil
             NotificationCenter.default.post(name: Self.changed, object: self)
         } else {
             write(remaining, cut: true)

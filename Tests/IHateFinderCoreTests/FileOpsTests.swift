@@ -45,13 +45,20 @@ final class FileOpsTests: TempTestCase {
         XCTAssertEqual(names(dest), ["a (1).txt", "a.txt"], "no staging folder is left behind")
     }
 
-    func testCopyIntoItsOwnFolderAsksAndReplaceKeepsTheOriginal() throws {
-        let source = try file("a.txt", "A")
-        let replace = ops().transfer([source], to: root, move: false, job: FileJob(), resolve: Answer(.replace).resolve)
-        XCTAssertEqual(replace.map(\.label), ["건너뜀"])
-        let keep = ops().transfer([source], to: root, move: false, job: FileJob(), resolve: Answer(.keepBoth).resolve)
-        XCTAssertEqual(keep.first?.destination?.lastPathComponent, "a (1).txt")
-        let sameFolderMove = ops().transfer([source], to: root, move: true, job: FileJob(), resolve: Answer(.skip).resolve)
+    func testCopyIntoItsOwnFolderDuplicatesWithoutAsking() throws {
+        let source = try file("home/a.txt", "A")
+        let home = source.deletingLastPathComponent()
+        let link = root.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: home)
+        let answer = Answer(.replace)
+        for (folder, name) in [(home, "a (1).txt"), (link, "a (2).txt")] {
+            let copied = ops().transfer([source], to: folder, move: false, job: FileJob(), resolve: answer.resolve)
+            XCTAssertEqual(copied.first?.destination?.lastPathComponent, name)
+        }
+        XCTAssertEqual(answer.asked, [])
+        XCTAssertEqual(names(home), ["a (1).txt", "a (2).txt", "a.txt"])
+        XCTAssertEqual(text(source), "A")
+        let sameFolderMove = ops().transfer([source], to: home, move: true, job: FileJob(), resolve: Answer(.skip).resolve)
         XCTAssertEqual(sameFolderMove, [.done(source, to: source, undo: [])])
     }
 

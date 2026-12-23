@@ -128,6 +128,37 @@ final class BrowserTests: BrowserTestCase {
         XCTAssertEqual(launched.last, .terminal(left.appendingPathComponent("folder")))
     }
 
+    func testOpeningALinkOrAliasToAFolderEntersIt() async throws {
+        try file("right/inside.txt")
+        let link = left.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: right)
+        let bookmark = try right.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+        try URL.writeBookmarkData(bookmark, to: left.appendingPathComponent("alias"))
+        await reload()
+        var launched: [BrowserWindowController.Launch] = []
+        browser.launch = { launched.append($0) }
+        let opening = { (name: String) in { [self] in select(name); browser.openSelection() } }
+        for go in [opening("link"), opening("alias"), { [self] in browser.open(link) }] {
+            await loaded(browser.left, until: { [right] in self.browser.left.session.url == right }, after: go)
+            XCTAssertEqual(browser.left.rows.map(\.name), ["inside.txt"])
+            await loaded(browser.left, until: { [left] in self.browser.left.session.url == left }, after: { [self] in browser.goBack() })
+        }
+        XCTAssertEqual(launched, [])
+    }
+
+    func testABrokenLinkIsLeftToTheSystem() async throws {
+        let link = left.appendingPathComponent("broken")
+        try fm.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("missing"))
+        await reload()
+        select("broken")
+        let launched = expectation(description: "launch")
+        browser.launch = {
+            if case .files(let urls) = $0, urls.map(\.lastPathComponent) == ["broken"] { launched.fulfill() }
+        }
+        browser.openSelection()
+        await fulfillment(of: [launched], timeout: 5)
+    }
+
     func testFavoritesCanBeAddedReorderedAndRemoved() async throws {
         XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.addFavorite)))
         browser.addFavorite()

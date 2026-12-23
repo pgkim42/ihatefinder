@@ -134,19 +134,23 @@ public final class BrowserSession {
         onChange?()
         let (ticket, ops, hidden, sort) = (ticket, ops, includeHidden, sort)
         let since = FSEventsGetCurrentEventId()
-        background({ try ops.list(request.url, includeHidden: hidden).sorted(by: sort) }, then: { [weak self] result in
+        background({
+            // A folder reached through a link is shown at its real path; Foundation does not list a link.
+            let folder = URL(fileURLWithPath: request.url.resolvingSymlinksInPath().path, isDirectory: true)
+            return (folder, try ops.list(folder, includeHidden: hidden).sorted(by: sort))
+        }, then: { [weak self] (result: Result<(URL, [FileEntry]), Error>) in
             guard let self, ticket == self.ticket else { return }
             self.pending = nil
             switch result {
-            case .success(let entries): self.commit(request, entries, since: since)
+            case let .success((folder, entries)): self.commit(request, at: folder, entries, since: since)
             case .failure(let error): self.fail(request, Problem(error).message)
             }
         })
     }
 
-    private func commit(_ request: Request, _ entries: [FileEntry], since: FSEventStreamEventId) {
+    private func commit(_ request: Request, at folder: URL, _ entries: [FileEntry], since: FSEventStreamEventId) {
         if let restoring, let failure = restoring.failure {
-            notice = "이전 폴더 \(restoring.original.path)를 열 수 없습니다: \(failure). 대신 \(request.url.path)를 열었습니다."
+            notice = "이전 폴더 \(restoring.original.path)를 열 수 없습니다: \(failure). 대신 \(folder.path)를 열었습니다."
         }
         restoring = nil
         let left = (url: url, view: request.leaving)
@@ -157,10 +161,10 @@ public final class BrowserSession {
         case .back: backStack.removeLast(); forwardStack.append(left)
         case .forward: forwardStack.removeLast(); backStack.append(left)
         }
-        if observer == nil || url != request.url {
-            observer = DirectoryObserver(request.url, since: since) { [weak self] in self?.folderChanged() }
+        if observer == nil || url != folder {
+            observer = DirectoryObserver(folder, since: since) { [weak self] in self?.folderChanged() }
         }
-        (url, self.entries, arrived, load) = (request.url, entries, request.arriving, .idle)
+        (url, self.entries, arrived, load) = (folder, entries, request.arriving, .idle)
         revision += 1
         onChange?()
         if changedWhileLoading { folderChanged() }
