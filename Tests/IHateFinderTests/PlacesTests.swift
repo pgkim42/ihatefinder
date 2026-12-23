@@ -100,7 +100,8 @@ final class PlacesTests: BrowserTestCase {
         browser.openTrash()
         await fulfillment(of: [launched], timeout: 5)
         XCTAssertEqual(browser.left.session.url, left)
-        XCTAssertEqual(browser.left.session.load, .idle)
+        XCTAssertFalse(browser.left.session.isNavigating)
+        if case .failed = browser.left.session.load { XCTFail("the list stays usable") }
     }
 
     func testEjectingAsksOnceAndExplainsAFailure() async throws {

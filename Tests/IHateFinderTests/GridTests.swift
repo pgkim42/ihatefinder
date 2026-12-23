@@ -183,12 +183,14 @@ final class ReachTests: BrowserTestCase {
         XCTAssertEqual(cell.badge.toolTip, "iCloud에만 있음")
         cell.badge.show(.local)
         XCTAssertTrue(cell.badge.isHidden)
-        browser.inspector.update([entry(.remote)])
-        await browser.inspector.work?.value
-        XCTAssertNotNil(browser.inspector.previewImage.contentTintColor, "a symbol stands in, since reading the picture would download it")
-        browser.inspector.update([entry(.local)])
-        await browser.inspector.work?.value
-        XCTAssertNil(browser.inspector.previewImage.contentTintColor, "the picture itself")
+        // The window's own inspector follows the selection whenever the folder is read again.
+        let inspector = FileInspector {}
+        inspector.update([entry(.remote)])
+        await inspector.work?.value
+        XCTAssertNotNil(inspector.previewImage.contentTintColor, "a symbol stands in, since reading the picture would download it")
+        inspector.update([entry(.local)])
+        await inspector.work?.value
+        XCTAssertNil(inspector.previewImage.contentTintColor, "the picture itself")
         await reload()
         select("사진.png")
         XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.download)), "not an iCloud item")

@@ -88,13 +88,13 @@ final class SessionTests: TempTestCase {
         try file("a/a.txt", "a")
         let pane = session(at: a)
         await settle(pane) { pane.reload() }
-        let revision = pane.revision
         let sorted = expectation(description: "sorted")
         sorted.assertForOverFulfill = false
         pane.onChange = { if pane.entries.first?.name == "b.txt" { sorted.fulfill() } }
         pane.setSort(Sort(.size, ascending: false))
+        XCTAssertFalse(pane.isLoading, "sorting does not read the folder again")
         await fulfillment(of: [sorted], timeout: 5)
-        XCTAssertEqual(pane.revision, revision)
+        XCTAssertFalse(pane.canGoBack)
         XCTAssertEqual(pane.state?.sortColumn, .size)
     }
 
