@@ -3,9 +3,12 @@ import IHateFinderCore
 
 /// A sidebar row: a group title, a folder, or a status or error note under a folder.
 final class TreeNode {
+    /// What a folder row offers beyond opening it.
+    enum Role { case folder, favorite, ejectable }
+
     enum Kind: Equatable {
         case section
-        case folder(URL, symbol: String, favorite: Bool, expandable: Bool)
+        case folder(URL, symbol: String, role: Role, expandable: Bool)
         case note(error: Bool)
     }
 
@@ -54,7 +57,12 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     private let disk = Studio.label("", font: .systemFont(ofSize: 12, weight: .semibold), color: Studio.ink)
     private let capacity = Studio.label("")
     private let usage = NSProgressIndicator()
+    let drag = DragReader()
+    /// Decides how files dropped on a folder travel, and which folder is the Trash.
+    var ops = FileOps()
     var onNavigate: ((URL) -> Void)?
+    var onEject: ((URL) -> Void)?
+    var onDrop: ((SidebarDrop) -> Void)?
     var includeHidden = false { didSet { if includeHidden != oldValue { refresh() } } }
     private(set) var sections: [TreeNode] = []
     private var expanded = Set<String>()
@@ -82,6 +90,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outline.delegate = self
         outline.target = self
         outline.action = #selector(clicked)
+        outline.registerForDraggedTypes([.fileURL, Self.favoriteType])
         let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
@@ -118,11 +127,11 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     }
 
     /// Replaces the roots, keeping expansion by section and path.
-    func setSections(_ groups: [(title: String, roots: [(title: String, url: URL, symbol: String, favorite: Bool)])]) {
+    func setSections(_ groups: [(title: String, roots: [(title: String, url: URL, symbol: String, role: TreeNode.Role)])]) {
         _ = view
         sections = groups.map { group in
             TreeNode(group.title, .section, key: group.title, children: .read(group.roots.map { root in
-                TreeNode(root.title, .folder(root.url, symbol: root.symbol, favorite: root.favorite, expandable: true),
+                TreeNode(root.title, .folder(root.url, symbol: root.symbol, role: root.role, expandable: !ops.isInTrash(root.url)),
                          key: group.title + "\u{0}" + root.url.path)
             }))
         }
@@ -147,11 +156,15 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         if let row { outline.selectRowIndexes([row], byExtendingSelection: false) } else { outline.deselectAll(nil) }
     }
 
-    /// The favorite under the clicked row, for the favorites menu.
-    var clickedFavorite: URL? {
+    /// The folder under the clicked row if it has `role`, for the sidebar menu.
+    func clickedFolder(_ role: TreeNode.Role) -> URL? {
         let row = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
-        guard case .folder(let url, _, true, _)? = (outline.item(atRow: row) as? TreeNode)?.kind else { return nil }
+        guard case .folder(let url, _, role, _)? = (outline.item(atRow: row) as? TreeNode)?.kind else { return nil }
         return url
+    }
+
+    @objc private func ejectClicked(_ sender: NSButton) {
+        if let url = (outline.item(atRow: outline.row(for: sender)) as? TreeNode)?.url { onEject?(url) }
     }
 
     @objc private func clicked() {
@@ -166,7 +179,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             guard let self, node.token == token, hidden == self.includeHidden else { return }
             node.children = switch result {
             case .success(let folders): .read(folders.map { folder in
-                TreeNode(folder.url.lastPathComponent, .folder(folder.url, symbol: "folder", favorite: false, expandable: folder.expandable),
+                TreeNode(folder.url.lastPathComponent, .folder(folder.url, symbol: "folder", role: .folder, expandable: folder.expandable),
                          key: node.key + "\u{0}" + folder.url.path)
             })
             case .failure(let error): .read([TreeNode("\(url.path): \(error.localizedDescription)", .note(error: true), key: node.key + "\u{0}error")])
@@ -253,7 +266,16 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         image?.contentTintColor = tint
         let cell = NSTableCellView()
         cell.toolTip = node.url?.path ?? node.title
-        cell.pin(Studio.row([image?.size(width: 16, height: 16), label].compactMap { $0 }, spacing: 6))
+        let row = Studio.row([image?.size(width: 16, height: 16), label].compactMap { $0 }, spacing: 6)
+        if case .folder(_, _, .ejectable, _) = node.kind {
+            let eject = StudioButton("꺼내기", symbol: "eject", action: #selector(ejectClicked(_:)))
+            eject.target = self
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            row.distribution = .fill
+            row.addArrangedSubview(eject)
+            row.setCustomSpacing(0, after: label)
+        }
+        cell.pin(row)
         return cell
     }
 }

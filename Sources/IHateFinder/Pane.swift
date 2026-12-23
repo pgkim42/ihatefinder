@@ -56,7 +56,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     private var pendingReveal: (urls: [URL], rename: Bool)?
     /// Called after the list is redrawn.
     var onShow: (() -> Void)?
-    var dropCache: (sequence: Int, folder: URL, local: Bool)?
+    let drag = DragReader()
     let completionScroll = NSScrollView()
     let heading = Studio.label("", font: .systemFont(ofSize: 22, weight: .bold), color: Studio.ink)
     private let count = Studio.label("")
@@ -79,6 +79,9 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// The Trash by its name, since its folder is called .Trash.
+    var folderName: String { shown.url.path == session.ops.trashFolder.path ? "휴지통" : shown.url.lastPathComponent }
+    var isInTrash: Bool { session.ops.isInTrash(session.url) }
     var isRenaming: Bool { table.isEditingName }
     var isSearching: Bool { lens.saved.isSearch }
     var selection: [FileEntry] { table.selectedRowIndexes.filter(rows.indices.contains).map { rows[$0] } }
@@ -182,7 +185,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
             showRows(selecting: Set(selectedURLs), scroll: .keep)
         }
         if pathField.currentEditor() == nil { pathField.stringValue = shown.url.path }
-        heading.stringValue = shown.url.lastPathComponent
+        heading.stringValue = folderName
         heading.toolTip = shown.url.path
         pathControl.url = shown.url
         pathControl.toolTip = shown.url.path

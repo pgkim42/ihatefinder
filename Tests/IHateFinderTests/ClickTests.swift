@@ -4,19 +4,6 @@ import XCTest
 
 @MainActor
 final class ClickTests: BrowserTestCase {
-    private func click(_ view: NSView, at point: NSPoint, count: Int = 1, flags: NSEvent.ModifierFlags = []) throws {
-        let window = try XCTUnwrap(view.window)
-        let location = view.convert(point, to: nil)
-        func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                                            windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count, pressure: 1))
-        }
-        let down = try event(.leftMouseDown)
-        NSApp.postEvent(try event(.leftMouseUp), atStart: true)
-        NSApp.sendEvent(down)
-        if let up = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true) { window.sendEvent(up) }
-    }
-
     func testRangeToggleAndBlankClicks() async throws {
         for name in ["a.txt", "b.txt", "c.txt"] { try file("left/" + name) }
         await reload()

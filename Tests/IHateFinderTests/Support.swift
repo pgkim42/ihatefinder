@@ -24,7 +24,9 @@ class BrowserTestCase: XCTestCase {
         (left, right) = (left.standardizedFileURL, right.standardizedFileURL)
         for path in initialFiles { try file(path) }
         let clipboard = FileClipboard(NSPasteboard(name: .init("ihf-test-\(UUID())")))
-        let ops = FileOps(trash: binTrash(bin), sameVolume: FileOps.volumesMatch)
+        var ops = FileOps(trash: binTrash(bin), sameVolume: FileOps.volumesMatch)
+        ops.trashFolder = URL(fileURLWithPath: bin.path, isDirectory: true)
+        ops.diskTrashes = { [] }
         browser = BrowserWindowController(clipboard: clipboard, store: nil, ops: ops, folders: (left, right))
         browser.decideConflict = { _, _ in .keepBoth }
         _ = (browser.left.view, browser.right.view)
@@ -77,6 +79,20 @@ class BrowserTestCase: XCTestCase {
         browser.onSettled = nil
         await loaded(browser.left)
         await loaded(browser.right)
+    }
+
+    /// Sends a real press and release through the application.
+    func click(_ view: NSView, at point: NSPoint, count: Int = 1, flags: NSEvent.ModifierFlags = []) throws {
+        let window = try XCTUnwrap(view.window)
+        let location = view.convert(point, to: nil)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count, pressure: 1))
+        }
+        let down = try event(.leftMouseDown)
+        NSApp.postEvent(try event(.leftMouseUp), atStart: true)
+        NSApp.sendEvent(down)
+        if let up = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true) { window.sendEvent(up) }
     }
 
     /// Selects rows by name in the focused pane.

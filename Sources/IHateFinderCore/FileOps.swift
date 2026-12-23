@@ -12,6 +12,9 @@ public struct FileOps: Sendable {
     /// Every trip to the Trash goes through this seam. Returns where the item went.
     public var trash: @Sendable (URL) throws -> URL
     public var sameVolume: @Sendable (URL, URL) -> Bool
+    /// The user's Trash, and the folders other disks keep their trashed items in.
+    public var trashFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
+    public var diskTrashes: @Sendable () -> [URL] = FileOps.mountedTrashes
     /// Same-volume copies use an APFS clone when true.
     public var clone: Bool
     var copy: @Sendable (URL, URL, Bool, FileJob) throws -> Void = { try nativeCopy($0, $1, clone: $2, job: $3) }
@@ -35,9 +38,34 @@ public struct FileOps: Sendable {
         return ids[0] != nil && ids[0] == ids[1]
     }
 
+    public static let mountedTrashes: @Sendable () -> [URL] = {
+        (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: .skipHiddenVolumes) ?? [])
+            .filter { $0.path != "/" }
+            .map { $0.appendingPathComponent(".Trashes/\(getuid())", isDirectory: true) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// A folder's items. As in Finder, Applications includes the apps macOS keeps apart, and the Trash includes other disks' Trash.
     public func list(_ folder: URL, includeHidden: Bool) throws -> [FileEntry] {
-        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(FileEntry.keys))
-            .compactMap { try FileEntry($0, includeHidden: includeHidden) }
+        let read = { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: Array(FileEntry.keys)) }
+        var items = try read(folder)
+        if let system = Self.systemApplications(for: folder) {
+            let names = Set(items.map(\.lastPathComponent))
+            items += try read(system).filter { !names.contains($0.lastPathComponent) }
+        }
+        if folder.path == trashFolder.path { items += try diskTrashes().flatMap(read) }
+        return try items.compactMap { try FileEntry($0, includeHidden: includeHidden) }
+    }
+
+    /// Where macOS keeps its own apps for an applications folder.
+    static func systemApplications(for folder: URL) -> URL? {
+        guard ["/Applications", "/Applications/Utilities"].contains(folder.path) else { return nil }
+        return URL(fileURLWithPath: "/System" + folder.path, isDirectory: true)
+    }
+
+    /// Whether an item is a Trash folder or lies in one.
+    public func isInTrash(_ url: URL) -> Bool {
+        url.path == trashFolder.path || url.path.hasPrefix(trashFolder.path + "/") || url.pathComponents.contains(".Trashes")
     }
 
     /// `새 폴더` or `새 텍스트 문서.txt`, numbered from (2) when taken.

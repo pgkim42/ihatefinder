@@ -10,6 +10,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         case files([URL])
         case app(URL, [URL])
         case terminal(URL)
+        case fullDiskAccess
     }
 
     struct UndoEntry {
@@ -38,6 +39,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         return alert.runModal() == .alertFirstButtonReturn
     }
     lazy var launch: (Launch) -> Void = { [unowned self] in self.systemLaunch($0) }
+    /// Unmounts a disk and reports why it could not.
+    var unmount: @MainActor (URL, @escaping @MainActor @Sendable (String?) -> Void) -> Void = BrowserWindowController.systemUnmount
+    var ejecting: Set<URL> = []
+    /// Where panes go when their disk is gone.
+    var home = FileManager.default.homeDirectoryForCurrentUser
     var onSettled: (() -> Void)?
     var onClose: (() -> Void)?
     var remembered: Conflict?
@@ -150,17 +156,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             split.isVertical = true
             split.dividerStyle = .thin
         }
-        tree.onNavigate = { [weak self] url in
-            self?.open(url)
-            // NSOutlineView finishes tracking a click after sending its action.
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.window?.firstResponder === self.tree.outline else { return }
-                self.window?.makeFirstResponder(self.focused.table)
-            }
-        }
-        tree.outline.menu = Self.menu(["즐겨찾기 열기": #selector(openFavorite), "즐겨찾기에서 제거": #selector(removeFavorite),
-                                       "즐겨찾기 위로 이동": #selector(moveFavoriteUp), "즐겨찾기 아래로 이동": #selector(moveFavoriteDown)],
-                                      order: ["즐겨찾기 열기", "즐겨찾기에서 제거", "즐겨찾기 위로 이동", "즐겨찾기 아래로 이동"])
+        connectSidebar()
     }
 
     private func button(_ title: String, _ symbol: String?, _ action: Selector, hint: String? = nil) -> NSButton {
@@ -207,7 +203,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let center = NotificationCenter.default
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            workspace.addObserver(self, selector: #selector(refreshPlaces), name: name, object: nil)
+            workspace.addObserver(self, selector: #selector(volumesChanged(_:)), name: name, object: nil)
         }
         center.addObserver(self, selector: #selector(redrawLists), name: FileClipboard.changed, object: nil)
         center.addObserver(self, selector: #selector(redrawLists), name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -237,7 +233,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         right.pathControl.isHidden = focused !== right
         updateButtons()
         if dual {
-            let destination = other.session.url.lastPathComponent
+            let destination = other.folderName
             shortcutHint.stringValue = focused === left ? "Tab 전환    대상: \(destination) →" : "Tab 전환    ← 대상: \(destination)"
             shortcutHint.toolTip = other.session.url.path
             copyAcross.toolTip = "복사 대상: " + other.session.url.path
@@ -246,7 +242,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         guard pane === focused else { return }
         tree.includeHidden = pane.session.includeHidden
         tree.highlight(pane.session.url)
-        window?.title = pane.session.url.lastPathComponent
+        window?.title = pane.folderName
         if !busy {
             let (text, color) = pane.summary()
             footer.stringValue = text
@@ -300,27 +296,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         updateButtons()
     }
 
-    @objc func refreshPlaces() {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let places = [("홈", home, "house"), ("데스크탑", home.appendingPathComponent("Desktop"), "desktopcomputer"),
-                      ("문서", home.appendingPathComponent("Documents"), "doc.text"),
-                      ("다운로드", home.appendingPathComponent("Downloads"), "arrow.down.circle"),
-                      ("응용 프로그램", URL(fileURLWithPath: "/Applications"), "square.grid.2x2")]
-        let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsBrowsableKey, .volumeIsEjectableKey]
-        let disks = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: .skipHiddenVolumes) ?? [])
-            .filter { $0.path == "/" || $0.path.hasPrefix("/Volumes/") }
-            .compactMap { volume -> (String, URL, String, Bool)? in
-                let values = try? volume.resourceValues(forKeys: Set(keys))
-                guard values?.volumeIsBrowsable != false else { return nil }
-                let symbol = values?.volumeIsEjectable == true ? "externaldrive" : "internaldrive"
-                return (values?.volumeName ?? volume.lastPathComponent, volume, symbol, false)
-            }
-        tree.setSections([("즐겨찾기", favorites.map { ($0.lastPathComponent.isEmpty ? $0.path : $0.lastPathComponent, $0, "star", true) }),
-                          ("위치", places.map { ($0.0, $0.1, $0.2, false) })] + (disks.isEmpty ? [] : [("디스크", disks)]))
-        tree.updateStorage()
-        tree.highlight(focused.session.url)
-    }
-
     @objc private func favoritesChanged() {
         guard let saved = store?.favorites, saved != favorites else { return }
         favorites = saved
@@ -344,6 +319,7 @@ extension BrowserWindowController {
         static let selection = Need(rawValue: 1 << 6), single = Need(rawValue: 1 << 7), dual = Need(rawValue: 1 << 8)
         static let back = Need(rawValue: 1 << 9), forward = Need(rawValue: 1 << 10), notRoot = Need(rawValue: 1 << 11)
         static let files = Need(rawValue: 1 << 12), newFavorite = Need(rawValue: 1 << 13), undoable = Need(rawValue: 1 << 14)
+        static let outsideTrash = Need(rawValue: 1 << 15)
         /// Free to change files in the shown folder.
         static let ready: Need = [.idle, .notEditing, .listed, .notLoading]
     }
@@ -353,7 +329,8 @@ extension BrowserWindowController {
         #selector(goBack): [.back, .notEditing], #selector(goForward): [.forward, .notEditing], #selector(goUp): [.notRoot, .notEditing],
         #selector(refresh): [.notLoading, .notEditing], #selector(newFolder): [.ready, .folder], #selector(newTextFile): [.ready, .folder],
         #selector(paste(_:)): [.ready, .folder, .files], #selector(cut(_:)): [.ready, .selection], #selector(copy(_:)): [.ready, .selection],
-        #selector(trash): [.ready, .selection], #selector(beginRename): [.ready, .single], #selector(compress): [.ready, .single],
+        #selector(trash): [.ready, .selection, .outsideTrash], #selector(beginRename): [.ready, .single],
+        #selector(compress): [.ready, .single, .outsideTrash],
         #selector(copyToOther): [.ready, .dual, .selection], #selector(moveToOther): [.ready, .dual, .selection],
         #selector(openSelection): .selection, #selector(openWith(_:)): .selection, #selector(copyPath): .selection,
         #selector(preview): [.notEditing, .selection], #selector(showInfo): .single, #selector(revealOriginal): [.searching, .single],
@@ -365,7 +342,8 @@ extension BrowserWindowController {
         let (pane, count) = (focused, focused.selection.count)
         let holding: [(Need, Bool)] = [
             (.idle, !busy), (.notEditing, !pane.isRenaming), (.listed, pane.session.state != nil), (.notLoading, !pane.session.isLoading),
-            (.folder, !pane.isSearching), (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual),
+            (.folder, !pane.isSearching && !pane.isInTrash), (.outsideTrash, !pane.isInTrash),
+            (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual),
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
             (.files, clipboard.hasFiles), (.newFavorite, pane.session.state != nil && !favorites.contains(pane.session.url)),
             (.undoable, !undoStack.isEmpty),
@@ -382,6 +360,8 @@ extension BrowserWindowController {
         if action == #selector(toggleInspector) { return canShowInspector }
         if action == #selector(copyToOther) || action == #selector(moveToOther) {
             guard other.session.state != nil, !other.session.isLoading, !other.isRenaming else { return false }
+            // Only a move into the Trash means something, and not for items already there.
+            if other.isInTrash, action == #selector(copyToOther) || focused.isInTrash { return false }
         }
         return state.isSuperset(of: Self.needs[action] ?? [])
     }
@@ -390,15 +370,19 @@ extension BrowserWindowController {
         if item.action == #selector(toggleInspector) { item.state = inspectorButton.state }
         if item.action == #selector(copyToOther) || item.action == #selector(moveToOther) {
             let copying = item.action == #selector(copyToOther)
-            item.title = "반대쪽 \(other.session.url.lastPathComponent)으로 \(copying ? "복사 (F5)" : "이동 (F6)")"
+            item.title = "반대쪽 \(other.folderName)으로 \(copying ? "복사 (F5)" : "이동 (F6)")"
             item.toolTip = other.session.url.path
         }
         let favoriteRules: [Selector: (Int) -> Bool] = [
             #selector(openFavorite): { _ in true }, #selector(removeFavorite): { _ in true },
             #selector(moveFavoriteUp): { $0 > 0 }, #selector(moveFavoriteDown): { [favorites] in $0 + 1 < favorites.count },
         ]
+        if item.action == #selector(ejectDisk(_:)) {
+            item.representedObject = tree.clickedFolder(.ejectable)
+            return item.representedObject != nil
+        }
         guard let action = item.action, let rule = favoriteRules[action] else { return item.action.map(canPerform) ?? true }
-        guard let favorite = tree.clickedFavorite, let index = favorites.firstIndex(of: favorite) else { return false }
+        guard let favorite = tree.clickedFolder(.favorite), let index = favorites.firstIndex(of: favorite) else { return false }
         item.representedObject = favorite
         return rule(index)
     }

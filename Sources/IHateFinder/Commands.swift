@@ -110,6 +110,7 @@ extension BrowserWindowController {
     // MARK: File commands
 
     func transfer(_ urls: [URL], to folder: URL, move: Bool, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
+        if move, focused.session.ops.isInTrash(folder) { return moveToTrash(urls) }
         run(move ? "옮기는 중…" : "복사하는 중…", undo: move ? "옮기기" : "복사", reveal: true, work: { ops, job, resolve in
             ops.transfer(urls, to: folder, move: move, job: job, resolve: resolve)
         }, then: finish)
@@ -135,8 +136,9 @@ extension BrowserWindowController {
         })
     }
 
-    @objc func trash() {
-        let urls = focused.selectedURLs
+    @objc func trash() { moveToTrash(focused.selectedURLs) }
+
+    private func moveToTrash(_ urls: [URL]) {
         run("휴지통으로 보내는 중…", undo: "휴지통으로 보내기", work: { ops, _, _ in ops.trash(urls) })
     }
 
@@ -216,6 +218,9 @@ extension BrowserWindowController {
             urls.forEach { url in NSWorkspace.shared.open(url, configuration: configuration) { _, error in report(url, error) } }
         case let .app(app, urls):
             NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: configuration) { _, error in report(app, error) }
+        case .fullDiskAccess:
+            let settings = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
+            settings.map { url in NSWorkspace.shared.open(url, configuration: configuration) { _, error in report(url, error) } }
         case .terminal(let folder):
             guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
                 return alert("터미널 앱을 찾을 수 없습니다. /System/Applications/Utilities/Terminal.app을 확인해 주세요.")

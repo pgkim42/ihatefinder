@@ -97,30 +97,15 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
 
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
         guard let drop = drop(info, row: dropOperation == .on ? row : -1) else { return false }
-        browser?.transfer(drop.urls, to: drop.folder, move: drop.operation == .move)
+        browser?.transfer(drag.files(info), to: drop.folder, move: drop.operation == .move)
         return true
     }
 
-    /// One decision for the cursor and the action. The volume check is cached per drag and destination.
-    private func drop(_ info: NSDraggingInfo, row: Int) -> (urls: [URL], folder: URL, operation: NSDragOperation)? {
-        guard let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty else { return nil }
+    /// One decision for the cursor and the action.
+    private func drop(_ info: NSDraggingInfo, row: Int) -> (folder: URL, operation: NSDragOperation)? {
         let folder = rows.indices.contains(row) && rows[row].isDirectory ? rows[row].url : session.url
-        if dropCache?.sequence != info.draggingSequenceNumber || dropCache?.folder != folder {
-            dropCache = (info.draggingSequenceNumber, folder, urls.allSatisfy { session.ops.sameVolume($0, folder) })
-        }
-        let operation = Self.dropOperation(info.draggingSourceOperationMask, local: dropCache?.local == true)
-        return operation.isEmpty ? nil : (urls, folder, operation)
-    }
-
-    /// No modifier: move within a volume, else copy. Option (copy only): copy. Command (generic): move.
-    static func dropOperation(_ mask: NSDragOperation, local: Bool) -> NSDragOperation {
-        let canMove = !mask.isDisjoint(with: [.move, .generic])
-        switch (mask.contains(.copy), canMove) {
-        case (true, true): return local ? .move : .copy
-        case (true, false): return .copy
-        case (false, true): return .move
-        case (false, false): return []
-        }
+        let operation = drag.operation(info, onto: folder, ops: session.ops)
+        return operation.isEmpty ? nil : (folder, operation)
     }
 
     // MARK: Context menu

@@ -49,6 +49,8 @@ Run `make dmg` to build a universal app and put it in `dist/IHateFinder-<version
 
 macOS can ask for access to Desktop, Documents, Downloads, or connected disks. Choose **Allow** to browse those locations. If access is denied, the app shows an error and keeps the previous folder open.
 
+The Trash needs **Full Disk Access**. When you open it without that access, the app offers to open **System Settings > Privacy & Security > Full Disk Access**. Turn on IHateFinder there and reopen the app. A new build of this ad-hoc signed app can need the access again.
+
 ## Browse folders
 
 The **focused list** receives keyboard commands and file operations. Click a list or its path field to give it focus.
@@ -71,6 +73,10 @@ Use `~` for your home folder. The path field lists matching folders as you type.
 Back and Forward restore the selection, scroll position, and filter for each visit. Items that no longer exist are not selected.
 
 Expand a sidebar arrow to inspect subfolders without navigating. Click a folder name to open it in the focused list. The tree loads one level at a time in the background and follows the hidden-item setting. It excludes app packages and does not expand symbolic links. A read error appears at the affected location; Refresh retries it.
+
+**응용 프로그램** also lists the apps that come with macOS, which are stored in `/System/Applications`.
+
+External disks, disk images, and network disks have an eject button in the sidebar. **꺼내기** is also in their right-click menu. It ejects every volume on the same device. If a disk is in use, the app says why and leaves it connected.
 
 Type the beginning of a name while the list has focus to select a matching visible item, including filtered lists and search results. Copy and Cut preserve the selection and scroll position.
 
@@ -106,6 +112,8 @@ Command-W closes the current window. Closing the last window quits the app. Fini
 1. Open a folder in the focused list.
 2. Choose **현재 폴더를 즐겨찾기에 추가** in the File menu or the right-click menu.
 3. Click the new sidebar shortcut to open that folder.
+
+You can also drag folders to **즐겨찾기** in the sidebar, and drag favorites to reorder them.
 
 Right-click a favorite to open it, remove it, or move it up or down. Changes appear in other open windows and remain after restart.
 
@@ -156,7 +164,7 @@ F5 and F6 require two visible lists. The same commands are in the Edit menu and 
 
 Finder and IHateFinder use the system file clipboard. Files copied from another app are pasted as copies, not moves.
 
-Drag items onto a folder or the other list. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
+Drag items onto a folder, the other list, or a sidebar folder. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
 
 Copying an item into its own folder makes a numbered duplicate without asking. If a name is already in use in another folder, choose one option:
 
@@ -183,6 +191,8 @@ Where supported, copies on the same APFS volume use clones. These copies initial
 ### Trash and undo
 
 Press Command-Delete or fn-Delete to move the selection to the Trash. Backspace alone goes back. The app does not permanently delete files. If a disk does not support Trash, the app reports the problem instead.
+
+Click **휴지통** in the sidebar to see what is in the Trash, including the Trash of connected disks. Drag items there to send them to the Trash. To take an item out, cut and paste it or drag it to a folder. The app cannot empty the Trash.
 
 Command-Z or Control-Z undoes the last file operation in the current window. Supported operations are Trash, rename, move, copy, create, and compress. Each window keeps up to 50 operations. Closing that window discards its history.
 

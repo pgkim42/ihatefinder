@@ -10,6 +10,31 @@ final class FileOpsTests: TempTestCase {
         XCTAssertEqual(try ops().list(root.appendingPathComponent("a"), includeHidden: true).count, 2)
     }
 
+    /// Reads the real folders: every macOS keeps Calculator in /System/Applications and Terminal in its Utilities.
+    func testApplicationsIncludeTheAppsMacOSKeepsApart() throws {
+        for (folder, app) in [("/Applications", "Calculator.app"), ("/Applications/Utilities", "Terminal.app")] {
+            let entries = try ops().list(URL(fileURLWithPath: folder, isDirectory: true), includeHidden: false)
+            XCTAssertEqual(entries.filter { $0.name == app }.map(\.url.path), ["/System\(folder)/\(app)"])
+            XCTAssertEqual(Set(entries.map(\.name)).count, entries.count, "a name in both places shows once")
+        }
+        let found = try search(URL(fileURLWithPath: "/Applications"), for: "Calculator.app", includeHidden: false, sort: Sort(), job: FileJob())
+        XCTAssertTrue(found.entries.map(\.url.path).contains("/System/Applications/Calculator.app"))
+        XCTAssertFalse(try ops().list(root, includeHidden: false).contains { $0.name == "Calculator.app" })
+    }
+
+    func testTheTrashListsWhatOtherDisksKeep() throws {
+        try file(".bin/mine.txt")
+        try file("disk/.Trashes/501/theirs.txt")
+        let other = root.appendingPathComponent("disk/.Trashes/501")
+        var ops = ops()
+        ops.trashFolder = bin
+        ops.diskTrashes = { [other] }
+        XCTAssertEqual(try ops.list(bin, includeHidden: false).map(\.name).sorted(), ["mine.txt", "theirs.txt"])
+        for (path, inside) in [(".bin", true), (".bin/a/b", true), ("disk/.Trashes/501/theirs.txt", true), (".binary", false), ("disk/a", false)] {
+            XCTAssertEqual(ops.isInTrash(root.appendingPathComponent(path)), inside, path)
+        }
+    }
+
     func testCreateNumbersNamesFromTwo() throws {
         let parent = try folder("p")
         let made = (0..<3).compactMap { _ in ops().create(folder: true, in: parent).destination?.lastPathComponent }

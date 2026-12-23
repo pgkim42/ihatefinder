@@ -183,11 +183,11 @@ final class BrowserTests: BrowserTestCase {
     }
 
     func testDropMovesWithinAVolumeAndCopiesAcross() {
-        typealias Pane = FilePaneController
-        XCTAssertEqual(Pane.dropOperation([.copy, .move, .generic], local: true), .move)
-        XCTAssertEqual(Pane.dropOperation([.copy, .move, .generic], local: false), .copy)
-        XCTAssertEqual(Pane.dropOperation(.copy, local: true), .copy)
-        XCTAssertEqual(Pane.dropOperation(.generic, local: false), .move)
-        XCTAssertEqual(Pane.dropOperation([], local: true), [])
+        typealias Drag = DragReader
+        XCTAssertEqual(Drag.operation([.copy, .move, .generic], local: true), .move)
+        XCTAssertEqual(Drag.operation([.copy, .move, .generic], local: false), .copy)
+        XCTAssertEqual(Drag.operation(.copy, local: true), .copy)
+        XCTAssertEqual(Drag.operation(.generic, local: false), .move)
+        XCTAssertEqual(Drag.operation([], local: true), [])
     }
 }
