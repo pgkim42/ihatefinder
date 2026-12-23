@@ -83,8 +83,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         self.clipboard = clipboard
         self.store = store
         favorites = store?.favorites ?? []
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
+                                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 880, height: 540)
         window.titlebarAppearsTransparent = true

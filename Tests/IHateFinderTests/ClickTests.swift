@@ -49,14 +49,26 @@ final class ClickTests: BrowserTestCase {
         let original = window.frame
         let content = try XCTUnwrap(window.contentView)
         let heading = browser.left.heading
-        for target in [heading, content] as [NSView] {
-            for expected in [screen.visibleFrame, original] {
+        let titleBar = try XCTUnwrap(content.superview)
+        for target in [heading, content, titleBar] as [NSView] {
+            for (setting, expected) in [("None", original), ("Maximize", screen.visibleFrame), ("Maximize", original)] {
+                doubleClickSetting(setting)
                 content.layoutSubtreeIfNeeded()
-                let point = target === heading ? NSPoint(x: 5, y: heading.bounds.midY) : NSPoint(x: content.bounds.midX, y: content.bounds.maxY - 5)
+                let point = target === heading ? NSPoint(x: 5, y: heading.bounds.midY) : NSPoint(x: target.bounds.midX, y: target.bounds.maxY - 5)
                 try click(target, at: point, count: 2)
-                XCTAssertEqual(window.frame, expected)
+                XCTAssertEqual(window.frame, expected, "\(type(of: target)) \(setting)")
             }
         }
+        let area = try XCTUnwrap(sequence(first: heading as NSView, next: \.superview).first { $0 is WindowTitleArea })
+        XCTAssertTrue(area.acceptsFirstMouse(for: nil), "a click that also brings the window forward counts")
+    }
+
+    /// The system setting for double-clicking a title bar, for this process only.
+    private func doubleClickSetting(_ value: String) {
+        let defaults = UserDefaults.standard
+        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleActionOnDoubleClick"] = value
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
     }
 
     func testNameClickSelectsAndDoubleClickOpensWithoutEditing() async throws {

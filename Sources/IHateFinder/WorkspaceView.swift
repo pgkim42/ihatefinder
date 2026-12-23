@@ -1,5 +1,26 @@
 import AppKit
 
+/// macOS 27 ignores double-clicks on a transparent title bar, so this window answers them itself.
+final class BrowserWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        guard [.leftMouseDown, .leftMouseUp].contains(event.type), event.clickCount == 2, let titleBar = contentView?.superview,
+              titleBar.hitTest(event.locationInWindow) === titleBar, event.locationInWindow.y > contentLayoutRect.maxY else { return super.sendEvent(event) }
+        // Older versions act on these clicks too, so they never see them.
+        if event.type == .leftMouseDown { titleBarDoubleClicked() }
+    }
+}
+
+extension NSWindow {
+    /// Follows the action chosen in System Settings; anything but minimizing or nothing fills the screen.
+    func titleBarDoubleClicked() {
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "Minimize": performMiniaturize(nil)
+        case "None": break
+        default: zoom(nil)
+        }
+    }
+}
+
 /// Treat the noninteractive parts of the navigation and folder headings as title bars.
 final class WindowTitleArea: NSView {
     init(_ row: NSStackView) {
@@ -20,9 +41,12 @@ final class WindowTitleArea: NSView {
         return self
     }
 
+    /// Like a real title bar, takes the click that also brings the window forward. Otherwise a double-click from another app can get lost.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
-            window?.zoom(nil)
+            window?.titleBarDoubleClicked()
         } else {
             window?.performDrag(with: event)
         }
