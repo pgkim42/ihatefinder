@@ -45,7 +45,7 @@ You need macOS 14 or later and the Swift tools supplied with Xcode.
 
 `make run` creates `IHateFinder.app` and signs it for this Mac. Use `make build` if you want to build without opening the app.
 
-Run `make dmg` to build a universal app and put it in `dist/IHateFinder-<version>.dmg`. When you push a tag such as `v0.2.0`, GitHub Actions builds the DMG and attaches it to a new release.
+Run `make dmg` to build a universal app and put it in `dist/IHateFinder-<version>.dmg`. To publish, push `main` and run `make release VERSION=0.2.0`. It runs the checks, builds the DMG, and creates the `v0.2.0` tag and GitHub release with the GitHub CLI (`gh`).
 
 macOS can ask for access to Desktop, Documents, Downloads, or connected disks. Choose **Allow** to browse those locations. If access is denied, the app shows an error and keeps the previous folder open.
 
@@ -300,6 +300,6 @@ Remove only matching IHateFinder entries. If there is more than one, remove them
 
 `make lint` runs SwiftLint in strict mode with the rules in `.swiftlint.yml`: capped complexity and length, no force unwrapping, and no inline rule exceptions. The build treats compiler warnings as errors.
 
-Run `make hooks` once per clone to run both before every `git push`; a failure stops the push. GitHub Actions runs them only for version tags and when started by hand.
+Run `make hooks` once per clone to run both before every `git push`; a failure stops the push.
 
 See [the behavior reference](docs/behavior.md) for the detailed interaction rules.

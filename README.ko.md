@@ -45,7 +45,7 @@ macOS 14 이상과 Xcode에 포함된 Swift 도구가 필요합니다.
 
 `make run`은 `IHateFinder.app`을 만들고 이 맥에서 실행되도록 서명합니다. 앱을 열지 않고 빌드만 하려면 `make build`를 사용합니다.
 
-`make dmg`를 실행하면 Apple silicon과 Intel을 모두 지원하는 앱을 빌드해 `dist/IHateFinder-<버전>.dmg`로 묶습니다. `v0.2.0` 같은 태그를 push하면 GitHub Actions가 DMG를 빌드해 새 릴리스에 첨부합니다.
+`make dmg`를 실행하면 Apple silicon과 Intel을 모두 지원하는 앱을 빌드해 `dist/IHateFinder-<버전>.dmg`로 묶습니다. 배포할 때는 `main`을 푸시한 뒤 `make release VERSION=0.2.0`을 실행합니다. 검사와 DMG 빌드를 마치면 GitHub CLI(`gh`)로 `v0.2.0` 태그와 GitHub 릴리스를 만듭니다.
 
 데스크탑, 문서, 다운로드, 연결된 디스크에 접근할 때 macOS가 권한을 물을 수 있습니다. 해당 위치를 보려면 **허용**을 선택합니다. 접근을 거부하면 오류를 표시하고 이전 폴더에 머뭅니다.
 
@@ -300,6 +300,6 @@ Command-Z 또는 Control-Z는 현재 탭의 마지막 파일 작업을 되돌립
 
 `make lint`는 `.swiftlint.yml`의 규칙으로 SwiftLint를 엄격 모드로 실행합니다. 복잡도와 길이에 상한이 있고, 강제 언래핑과 코드 안의 규칙 예외를 허용하지 않습니다. 빌드는 컴파일러 경고를 오류로 다룹니다.
 
-저장소를 받은 뒤 `make hooks`를 한 번 실행하면 `git push`할 때마다 두 검사를 먼저 돌리고, 실패하면 푸시를 막습니다. GitHub Actions는 버전 태그를 올리거나 직접 실행할 때만 검사합니다.
+저장소를 받은 뒤 `make hooks`를 한 번 실행하면 `git push`할 때마다 두 검사를 먼저 돌리고, 실패하면 푸시를 막습니다.
 
 세부 조작 규칙은 [동작 문서](docs/behavior.md)를 참고합니다.

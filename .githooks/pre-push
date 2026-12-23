@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests and lints the working tree before a push; GitHub does so only for releases.
+# Tests and lints the working tree before a push. Nothing is checked on GitHub.
 # Deleting branches needs no check. Skip it once with `git push --no-verify`.
 check=
 while read -r _ sha _ _; do

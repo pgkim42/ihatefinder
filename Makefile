@@ -8,7 +8,7 @@ VERSION ?= $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString
 BUILD ?= 1
 DMG = $(DIST)/IHateFinder-$(VERSION).dmg
 
-.PHONY: test lint check hooks build run release-app dmg
+.PHONY: test lint check hooks build run release-app dmg release
 
 test:
 	swift test
@@ -52,3 +52,7 @@ dmg: release-app
 	ln -s /Applications $(DIST)/dmg/Applications
 	hdiutil create -volname IHateFinder -srcfolder $(DIST)/dmg -fs HFS+ -format UDZO -ov $(DMG)
 	rm -rf $(DIST)/dmg
+
+# Checks and builds here, then tags the pushed commit and publishes the DMG: make release VERSION=0.2.0
+release:
+	@Support/release.sh "$(if $(filter command line,$(origin VERSION)),$(VERSION))"
