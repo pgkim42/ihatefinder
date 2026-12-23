@@ -229,22 +229,41 @@ If a saved folder is unavailable, the app tries your home folder, then the tempo
 
 This optional setup changes macOS settings. IHateFinder does not make these changes itself.
 
+| Request | Opens in |
+|---|---|
+| "Show in Finder" in another app | IHateFinder |
+| Opening a disk | IHateFinder |
+| Another app opening a folder | Finder on macOS 26.4 or later, which does not let another app take over folders |
+| The Desktop, and the system Open and Save dialogs | Finder and macOS |
+
+Apps that explicitly target Finder still open Finder.
+
 ### Set up
 
-1. Run `make build`.
-2. Copy `IHateFinder.app` to `/Applications` and open it once.
-3. Run these commands in Terminal:
+1. Put `IHateFinder.app` in `/Applications` and open it once.
+2. Send "Show in Finder" requests to IHateFinder:
 
    ```bash
    defaults write -g NSFileViewer -string study.ihatefinder
-   defaults write com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers -array-add '{LSHandlerContentType="public.folder";LSHandlerRoleAll="study.ihatefinder";}'
    ```
 
-4. Log out and back in, or restart the Mac.
+3. Open disks in IHateFinder. If macOS asks which app to use, choose IHateFinder:
 
-Apps that honor these settings can send folder and "Show in Finder" requests to IHateFinder. A folder opens in the focused list. A file request opens its parent folder and selects the file.
+   ```bash
+   osascript -l JavaScript -e "ObjC.import('CoreServices'); \$.LSSetDefaultRoleHandlerForContentType(\$('public.volume'), 0xFFFFFFFF, \$('study.ihatefinder'))"
+   ```
 
-This does not replace the system Open and Save dialogs, Desktop, or Finder's Dock icon. Apps that explicitly target Finder can still open Finder.
+4. Quit and reopen apps that were already running.
+
+A request for a folder opens it in the focused list. A request for a file opens its parent folder and selects the file.
+
+### Open folders too, before macOS 26.4
+
+On macOS 26.4 or later, this command has no effect. On earlier versions, run it, then log out and back in:
+
+```bash
+defaults write com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers -array-add '{LSHandlerContentType="public.folder";LSHandlerRoleAll="study.ihatefinder";}'
+```
 
 ### Return to Finder
 
@@ -254,19 +273,27 @@ This does not replace the system Open and Save dialogs, Desktop, or Finder's Doc
    defaults delete -g NSFileViewer
    ```
 
-2. Show the folder-handler entries:
+2. Open disks in Finder again. When macOS asks, choose Finder:
+
+   ```bash
+   osascript -l JavaScript -e "ObjC.import('CoreServices'); \$.LSSetDefaultRoleHandlerForContentType(\$('public.volume'), 0xFFFFFFFF, \$('com.apple.finder'))"
+   ```
+
+If you also ran the folder command, remove its entry:
+
+1. Show the entries:
 
    ```bash
    /usr/libexec/PlistBuddy -c "Print :LSHandlers" ~/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
    ```
 
-3. Find the entry with `LSHandlerContentType = public.folder` and `LSHandlerRoleAll = study.ihatefinder`. Its index starts at 0.
-4. Remove that entry. Replace `<index>` with its index:
+2. Find the entry with `LSHandlerContentType = public.folder` and `LSHandlerRoleAll = study.ihatefinder`. Its index starts at 0.
+3. Remove that entry. Replace `<index>` with its index:
 
    ```bash
    /usr/libexec/PlistBuddy -c "Delete :LSHandlers:<index>" ~/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
    ```
 
-5. Log out and back in, or restart the Mac.
+4. Log out and back in, or restart the Mac.
 
 Remove only matching IHateFinder entries. If there is more than one, remove them from the highest index to the lowest.

@@ -93,7 +93,7 @@ macOS asks before the app reads folders such as Desktop and Downloads. The Trash
 
 - The app's menus and messages are in Korean only.
 - There is no column view, and file operations have no Redo.
-- Finder still runs the Desktop, and the system Open and Save dialogs do not change. You can still [make IHateFinder the default file viewer](docs/guide.md#use-as-the-default-file-viewer).
+- Finder still runs the Desktop, and the system Open and Save dialogs do not change. IHateFinder can take over ["Show in Finder" and opening disks](docs/guide.md#use-as-the-default-file-viewer), but macOS 26.4 or later keeps opening folders from other apps in Finder.
 
 ## Work on it
 

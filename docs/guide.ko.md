@@ -229,22 +229,41 @@ Command-Z 또는 Control-Z는 현재 탭의 마지막 파일 작업을 되돌립
 
 이 설정은 선택 사항이며 macOS 설정을 바꿉니다. IHateFinder가 자동으로 변경하지는 않습니다.
 
+| 하는 일 | 열리는 앱 |
+|---|---|
+| 다른 앱에서 ‘Finder에서 보기’ | IHateFinder |
+| 디스크 열기 | IHateFinder |
+| 다른 앱이 폴더를 직접 열 때 | macOS 26.4 이상에서는 Finder. 폴더의 기본 앱을 바꾸지 못하게 막혀 있습니다. |
+| 데스크탑, 시스템의 열기와 저장 창 | Finder와 macOS |
+
+Finder를 직접 지정하는 앱은 계속 Finder를 엽니다.
+
 ### 설정하기
 
-1. `make build`를 실행합니다.
-2. `IHateFinder.app`을 `/Applications`에 복사하고 한 번 엽니다.
-3. 터미널에서 다음 명령을 실행합니다.
+1. `IHateFinder.app`을 `/Applications`에 넣고 한 번 엽니다.
+2. ‘Finder에서 보기’ 요청을 IHateFinder로 보냅니다.
 
    ```bash
    defaults write -g NSFileViewer -string study.ihatefinder
-   defaults write com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers -array-add '{LSHandlerContentType="public.folder";LSHandlerRoleAll="study.ihatefinder";}'
    ```
 
-4. 로그아웃한 뒤 다시 로그인하거나 맥을 재시동합니다.
+3. 디스크를 IHateFinder로 엽니다. 어떤 앱을 쓸지 macOS가 물으면 IHateFinder를 고릅니다.
 
-이 설정을 따르는 앱은 폴더 열기와 ‘Finder에서 보기’ 요청을 IHateFinder로 보낼 수 있습니다. 폴더는 포커스된 목록에서 엽니다. 파일 요청은 부모 폴더를 열고 해당 파일을 선택합니다.
+   ```bash
+   osascript -l JavaScript -e "ObjC.import('CoreServices'); \$.LSSetDefaultRoleHandlerForContentType(\$('public.volume'), 0xFFFFFFFF, \$('study.ihatefinder'))"
+   ```
 
-시스템의 열기·저장 창, 데스크탑, Dock의 Finder 아이콘은 바뀌지 않습니다. Finder를 직접 지정하는 앱도 계속 Finder를 열 수 있습니다.
+4. 이미 켜져 있던 앱은 종료했다가 다시 엽니다.
+
+폴더를 보여 달라는 요청은 포커스된 목록에서 그 폴더를 엽니다. 파일이면 부모 폴더를 열고 해당 파일을 선택합니다.
+
+### macOS 26.4 전이라면 폴더 열기까지
+
+macOS 26.4 이상에서는 이 명령이 효과가 없습니다. 그 전 버전에서는 실행한 뒤 로그아웃하고 다시 로그인합니다.
+
+```bash
+defaults write com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers -array-add '{LSHandlerContentType="public.folder";LSHandlerRoleAll="study.ihatefinder";}'
+```
 
 ### Finder로 되돌리기
 
@@ -254,19 +273,27 @@ Command-Z 또는 Control-Z는 현재 탭의 마지막 파일 작업을 되돌립
    defaults delete -g NSFileViewer
    ```
 
-2. 폴더 처리기 목록을 확인합니다.
+2. 디스크를 다시 Finder로 엽니다. macOS가 물으면 Finder를 고릅니다.
+
+   ```bash
+   osascript -l JavaScript -e "ObjC.import('CoreServices'); \$.LSSetDefaultRoleHandlerForContentType(\$('public.volume'), 0xFFFFFFFF, \$('com.apple.finder'))"
+   ```
+
+폴더 열기 명령도 실행했다면 그 항목을 지웁니다.
+
+1. 항목 목록을 확인합니다.
 
    ```bash
    /usr/libexec/PlistBuddy -c "Print :LSHandlers" ~/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
    ```
 
-3. `LSHandlerContentType = public.folder`이고 `LSHandlerRoleAll = study.ihatefinder`인 항목을 찾습니다. 번호는 0부터 시작합니다.
-4. 해당 항목을 제거합니다. `<index>`를 그 번호로 바꿉니다.
+2. `LSHandlerContentType = public.folder`이고 `LSHandlerRoleAll = study.ihatefinder`인 항목을 찾습니다. 번호는 0부터 시작합니다.
+3. 해당 항목을 제거합니다. `<index>`를 그 번호로 바꿉니다.
 
    ```bash
    /usr/libexec/PlistBuddy -c "Delete :LSHandlers:<index>" ~/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
    ```
 
-5. 로그아웃한 뒤 다시 로그인하거나 맥을 재시동합니다.
+4. 로그아웃한 뒤 다시 로그인하거나 맥을 재시동합니다.
 
 일치하는 IHateFinder 항목만 제거합니다. 여러 개라면 가장 큰 번호부터 작은 번호 순서로 제거합니다.
