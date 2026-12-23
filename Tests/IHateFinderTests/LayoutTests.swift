@@ -122,10 +122,12 @@ final class LayoutTests: BrowserTestCase {
 
     /// Long paths must truncate, not widen the panes past the window.
     func testDualPanesShareTheWindowWidth() async throws {
-        try file("left/" + String(repeating: "long-folder-name-", count: 12) + "/x")
+        let long = try file("left/" + String(repeating: "long-folder-name-", count: 12) + "/x").deletingLastPathComponent()
         browser.showWindow(nil)
         await drainMainQueue()
         browser.setDual(true)
+        browser.right.navigate(to: long)
+        XCTAssertTrue(browser.right.status.stringValue.contains(long.path), "the path being opened is shown")
         let content = try XCTUnwrap(browser.window?.contentView)
         content.layoutSubtreeIfNeeded()
         let widths = [browser.tree.view, browser.left.view, browser.right.view].map(\.frame.width)

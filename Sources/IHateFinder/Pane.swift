@@ -64,7 +64,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     }()
     let table = FileTableView()
     let completions = NSTableView()
-    let status = Studio.label("")
+    let status = StatusLine(labelWithString: "")
     let scroll = NSScrollView()
     let grid = FileGridView()
     let gridScroll = NSScrollView()
@@ -179,9 +179,10 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     private func listLayout() -> NSView {
         pathField.isHidden = true
         heading.lineBreakMode = .byTruncatingMiddle
+        status.font = Studio.metaFont
         status.lineBreakMode = .byTruncatingMiddle
         status.maximumNumberOfLines = 1
-        for field in [heading, status, pathControl, pathField, filterField, searchField] as [NSView] {
+        for field in [heading, pathControl, pathField, filterField, searchField] as [NSView] {
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
         pathControl.setContentHuggingPriority(.defaultLow, for: .horizontal)

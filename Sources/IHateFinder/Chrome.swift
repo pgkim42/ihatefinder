@@ -88,6 +88,11 @@ extension NSView {
     }
 }
 
+/// A line that takes the width it is given. A split view moves its divider for any text that asks for more, however weakly.
+final class StatusLine: NSTextField {
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: super.intrinsicContentSize.height) }
+}
+
 /// A filled, optionally rounded surface: backgrounds, cards, rules and dots.
 final class StudioCanvas: NSView {
     var fill: NSColor { didSet { needsDisplay = true } }

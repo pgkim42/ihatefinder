@@ -3,9 +3,12 @@ import IHateFinderCore
 
 /// What a pane says about itself: under its list, and in place of an empty one.
 extension FilePaneController {
+    /// Reading the folder on screen again says nothing, or a busy folder would keep flashing its status.
+    private var isOpening: Bool { session.isNavigating || session.state == nil }
+
     var emptyDescription: String {
         switch (session.load, lens) {
-        case (.loading, _): "폴더를 읽는 중…"
+        case (.loading, _) where isOpening: "폴더를 읽는 중…"
         case (.failed, _): "폴더를 열 수 없습니다"
         case (_, .search(_, .running)): "검색 중…"
         case (_, .search(_, .failed)): "검색하지 못했습니다"
@@ -18,7 +21,7 @@ extension FilePaneController {
 
     func summary() -> (String, NSColor) {
         switch (session.load, lens) {
-        case (.loading(let url), _): ("불러오는 중… \(url.path)", Studio.muted)
+        case (.loading(let url), _) where isOpening: ("불러오는 중… \(url.path)", Studio.muted)
         case let (.failed(url, message), _): ("\(url.path): \(message)", .systemRed)
         case _ where session.notice != nil: (session.notice ?? "", Studio.muted)
         case (_, .search(.mac, .running)): ("내 Mac 검색 중…", Studio.muted)
