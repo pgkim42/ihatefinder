@@ -55,12 +55,18 @@ class BrowserTestCase: XCTestCase {
     }
 
     /// Waits until the pane has redrawn a listing of its folder that satisfies `done`, triggering `action` after subscribing.
+    /// A list is not redrawn while a name is edited, so then it is enough that the folder has been read.
     func loaded(_ pane: FilePaneController, until done: @escaping () -> Bool = { true }, after action: @escaping () -> Void = {}) async {
         let shown = expectation(description: "listing")
         shown.assertForOverFulfill = false
         let ready = { !pane.session.isLoading && pane.session.state != nil && done() }
+        let changed = pane.session.onChange
         pane.onShow = { if ready() { shown.fulfill() } }
-        defer { pane.onShow = nil }
+        pane.session.onChange = {
+            changed?()
+            if pane.isRenaming, ready() { shown.fulfill() }
+        }
+        defer { (pane.onShow, pane.session.onChange) = (nil, changed) }
         action()
         if ready() { shown.fulfill() }
         await fulfillment(of: [shown], timeout: 5)
