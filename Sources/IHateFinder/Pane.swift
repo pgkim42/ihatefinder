@@ -62,6 +62,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     private let count = Studio.label("")
     let emptyMessage = Studio.label("", font: Studio.nameFont)
     let create = StudioButton("새 폴더", action: #selector(BrowserWindowController.newFolder))
+    let empty = StudioButton("비우기", action: #selector(BrowserWindowController.emptyTrash))
     private var shown: (url: URL, revision: Int, entries: [FileEntry])
     var searchJob: FileJob?
     var completionTicket = 0
@@ -80,7 +81,8 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     required init?(coder: NSCoder) { nil }
 
     /// The Trash by its name, since its folder is called .Trash.
-    var folderName: String { shown.url.path == session.ops.trashFolder.path ? "휴지통" : shown.url.lastPathComponent }
+    var folderName: String { showsTrash ? "휴지통" : shown.url.lastPathComponent }
+    private var showsTrash: Bool { shown.url.path == session.ops.trashFolder.path }
     var isInTrash: Bool { session.ops.isInTrash(session.url) }
     var isRenaming: Bool { table.isEditingName }
     var isSearching: Bool { lens.saved.isSearch }
@@ -146,7 +148,9 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         pathControl.setContentHuggingPriority(.defaultLow, for: .horizontal)
         create.target = browser
         create.toolTip = "새 폴더 (Command-Shift-N)"
-        let title = WindowTitleArea(Studio.row([heading, count, NSView(), create], spacing: 10, inset: 8))
+        empty.target = browser
+        empty.toolTip = "휴지통 비우기 (Command-Shift-Delete)"
+        let title = WindowTitleArea(Studio.row([heading, count, NSView(), create, empty], spacing: 10, inset: 8))
         return Studio.column([title.size(height: 44), pathField.size(height: 32), completionScroll,
                               searchBar.size(height: 30), scroll, status], spacing: 6, inset: 12)
     }
@@ -307,8 +311,11 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     func setFocusedLook(_ focused: Bool) {
         heading.textColor = focused ? Studio.accent : Studio.ink
-        status.isHidden = browser?.dual != true
-        create.isHidden = browser?.dual == true
+        // The status bar shows a running operation, so a folder that cannot be opened is explained here.
+        let hiddenFailure = if case .failed = session.load { browser?.busy == true } else { false }
+        status.isHidden = browser?.dual != true && !hiddenFailure
+        create.isHidden = browser?.dual == true || showsTrash
+        empty.isHidden = !showsTrash
     }
 
 }

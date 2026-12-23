@@ -21,18 +21,24 @@ extension BrowserWindowController: NSMenuDelegate {
             case let .favorites(urls, index): self?.placeFavorites(urls, at: index)
             }
         }
-        let menu = Self.menu(["즐겨찾기 열기": #selector(openFavorite), "즐겨찾기에서 제거": #selector(removeFavorite),
-                              "즐겨찾기 위로 이동": #selector(moveFavoriteUp), "즐겨찾기 아래로 이동": #selector(moveFavoriteDown),
-                              "꺼내기": #selector(ejectDisk(_:))],
-                             order: ["즐겨찾기 열기", "즐겨찾기에서 제거", "즐겨찾기 위로 이동", "즐겨찾기 아래로 이동", "꺼내기"])
+        let menu = Self.menu(["즐겨찾기 열기": #selector(openFavorite), "새 탭에서 열기": #selector(openInNewTab(_:)),
+                              "즐겨찾기에서 제거": #selector(removeFavorite), "즐겨찾기 위로 이동": #selector(moveFavoriteUp),
+                              "즐겨찾기 아래로 이동": #selector(moveFavoriteDown), "꺼내기": #selector(ejectDisk(_:)), "휴지통 비우기…": #selector(emptyTrash)],
+                             order: ["즐겨찾기 열기", "새 탭에서 열기", "즐겨찾기에서 제거", "즐겨찾기 위로 이동", "즐겨찾기 아래로 이동", "꺼내기", "휴지통 비우기…"])
         menu.delegate = self
         tree.outline.menu = menu
     }
 
-    /// Favorites and disks share the sidebar menu; each shows only its own commands.
+    /// Every sidebar row shares one menu; each shows only its own commands.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        let isTrash = tree.clickedFolder()?.path == tree.ops.trashFolder.path
         for item in menu.items {
-            item.isHidden = tree.clickedFolder(item.action == #selector(ejectDisk(_:)) ? .ejectable : .favorite) == nil
+            item.isHidden = switch item.action {
+            case #selector(ejectDisk(_:)): tree.clickedFolder(.ejectable) == nil
+            case #selector(openInNewTab(_:)): tree.clickedFolder() == nil || isTrash
+            case #selector(emptyTrash): !isTrash
+            default: tree.clickedFolder(.favorite) == nil
+            }
         }
     }
 
@@ -72,7 +78,7 @@ extension BrowserWindowController: NSMenuDelegate {
     }
 
     func eject(_ volume: URL) {
-        guard !busy else { return alert("파일 작업이 진행 중입니다. 완료하거나 취소한 뒤 디스크를 꺼내십시오.") }
+        guard !busy else { return alert("파일 작업이 남아 있습니다. 완료하거나 취소한 뒤 디스크를 꺼내십시오.") }
         guard ejecting.insert(volume).inserted else { return }
         footer.stringValue = "‘\(volume.lastPathComponent)’을(를) 꺼내는 중…"
         unmount(volume) { [weak self] problem in
@@ -113,21 +119,39 @@ extension BrowserWindowController: NSMenuDelegate {
 
     // MARK: Trash
 
-    /// macOS hides the Trash from apps without Full Disk Access, so try reading it before leaving the current folder.
     func openTrash() {
-        let trash = tree.ops.trashFolder
-        background({ _ = try FileManager.default.contentsOfDirectory(atPath: trash.path) }, then: { [weak self] result in
+        readTrash { [weak self] _ in
             guard let self else { return }
-            guard case .failure(let error) = result else { return open(trash) }
-            paneChanged(focused)
-            guard (error as? CocoaError)?.code == .fileReadNoPermission else {
-                return alert("휴지통을 읽지 못했습니다.\n\(error.localizedDescription)")
+            open(tree.ops.trashFolder)
+        }
+    }
+
+    /// Counts first, then deletes only what was counted.
+    @objc func emptyTrash() {
+        readTrash { [weak self] items in
+            guard let self else { return }
+            guard !items.isEmpty else { return alert("휴지통이 비어 있습니다.") }
+            guard confirm(.emptyTrash(items.count)) else { return }
+            let operation = FileOperation("휴지통 비우기", undo: nil) { ops, job, _ in ops.deleteTrashed(items, job: job) }
+            (operation.items, operation.changesItems) = (items.map(\.url), true)
+            run(operation)
+        }
+    }
+
+    /// macOS hides the Trash from apps without Full Disk Access. Explains that instead of showing an empty folder.
+    private func readTrash(then use: @escaping ([Mark]) -> Void) {
+        let ops = tree.ops
+        background({ try ops.trashedItems() }, then: { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let items): use(items)
+            case .failure(let error):
+                paneChanged(focused)
+                guard (error as? CocoaError)?.code == .fileReadNoPermission else {
+                    return alert("휴지통을 읽지 못했습니다.\n\(error.localizedDescription)")
+                }
+                if confirm(.fullDiskAccess) { launch(.fullDiskAccess) }
             }
-            let request = """
-                휴지통을 볼 권한이 없습니다.
-                시스템 설정의 ‘전체 디스크 접근 권한’에서 IHateFinder를 켜고 앱을 다시 실행하십시오. 지금 설정을 여시겠습니까?
-                """
-            if confirm(request) { launch(.fullDiskAccess) }
         })
     }
 

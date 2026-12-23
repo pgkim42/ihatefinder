@@ -116,6 +116,31 @@ public struct FileOps: Sendable {
         }
     }
 
+    /// What emptying the Trash would delete now, each with its identity. Hidden items count; Finder's own .DS_Store does not.
+    public func trashedItems() throws -> [Mark] {
+        try trashFolders.flatMap { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
+            .filter { $0.lastPathComponent != ".DS_Store" }.map(Mark.init)
+    }
+
+    /// The only place that deletes for good. Takes exactly the items that were listed: something else that has
+    /// taken a name since then stays. Goes on after a failure, since the items do not depend on each other.
+    public func deleteTrashed(_ items: [Mark], job: FileJob) -> [Outcome] {
+        let folders = Set(trashFolders.map(\.standardizedFileURL.path))
+        return items.enumerated().map { index, item in
+            guard !job.isCancelled else { return .unprocessed(item.url) }
+            job.start(item.url, item: index, of: items.count)
+            return attempt(item.url) {
+                guard folders.contains(item.url.deletingLastPathComponent().standardizedFileURL.path) else { throw Problem("휴지통에 있는 항목이 아닙니다.") }
+                guard exists(item.url) else { return .done(item.url, to: item.url, undo: []) }
+                guard FileID(item.url) == item.id else { throw Problem("그 사이 다른 항목으로 바뀌어 지우지 않았습니다.") }
+                try FileManager.default.removeItem(at: item.url)
+                return .done(item.url, to: item.url, undo: [])
+            }
+        }
+    }
+
+    private var trashFolders: [URL] { [trashFolder] + diskTrashes() }
+
     /// Nil when the name did not change.
     public func rename(_ url: URL, to name: String, resolve: Resolve) -> Outcome? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)

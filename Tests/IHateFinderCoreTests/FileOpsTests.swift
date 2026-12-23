@@ -35,6 +35,38 @@ final class FileOpsTests: TempTestCase {
         }
     }
 
+    func testEmptyingDeletesExactlyWhatWasListed() throws {
+        let (kept, link) = (try file("kept/precious.txt"), root.appendingPathComponent(".bin/link"))
+        for path in [".bin/a.txt", ".bin/.hidden", ".bin/folder/deep/b.txt", ".bin/swapped", ".bin/.DS_Store", "disk/c.txt"] { try file(path) }
+        try fm.createSymbolicLink(at: link, withDestinationURL: kept.deletingLastPathComponent())
+        let disk = root.appendingPathComponent("disk")
+        var ops = ops()
+        ops.trashFolder = bin
+        ops.diskTrashes = { [disk] }
+        let listed = try ops.trashedItems()
+        XCTAssertEqual(listed.map(\.url.lastPathComponent).sorted(), [".hidden", "a.txt", "c.txt", "folder", "link", "swapped"])
+        try fm.moveItem(at: bin.appendingPathComponent("swapped"), to: root.appendingPathComponent("restored"))
+        try file(".bin/swapped", "another file")
+        try file(".bin/late.txt")
+        let outcomes = ops.deleteTrashed(listed + [Mark(kept)], job: FileJob())
+        XCTAssertEqual(outcomes.filter { $0.label == "실패" }.map(\.source.lastPathComponent).sorted(), ["precious.txt", "swapped"])
+        XCTAssertEqual(outcomes.filter { $0.label == "완료" }.count, 5)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: bin.path).sorted(), [".DS_Store", "late.txt", "swapped"])
+        XCTAssertEqual(names(disk), [])
+        XCTAssertEqual(text(kept), "x", "a link is deleted, not what it leads to")
+    }
+
+    func testEmptyingStopsWhenCancelled() throws {
+        for name in ["a", "b", "c"] { try file(".bin/" + name) }
+        var ops = ops()
+        ops.trashFolder = bin
+        ops.diskTrashes = { [] }
+        let job = FileJob(interval: 0) { if $0.item == 1 { cancelJob?.cancel() } }
+        cancelJob = job
+        XCTAssertEqual(ops.deleteTrashed(try ops.trashedItems(), job: job).map(\.label), ["완료", "완료", "미처리"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: bin.path).count, 1)
+    }
+
     func testCreateNumbersNamesFromTwo() throws {
         let parent = try folder("p")
         let made = (0..<3).compactMap { _ in ops().create(folder: true, in: parent).destination?.lastPathComponent }

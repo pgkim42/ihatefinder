@@ -1,0 +1,112 @@
+import AppKit
+import XCTest
+import IHateFinderCore
+@testable import IHateFinder
+
+/// Working on while a long operation runs.
+@MainActor
+final class OperationsTests: BrowserTestCase {
+    override var initialFiles: [String] { ["left/a.txt", "left/b.txt", "left/c.txt", "left/box/inner.txt", "other/x.txt"] }
+    private var other: URL { root.appendingPathComponent("other") }
+
+    private func url(_ name: String) -> URL { left.appendingPathComponent(name) }
+
+    func testQuickWorkGoesOnAndTransfersTakeTurns() async throws {
+        let gate = hold()
+        XCTAssertTrue(browser.operationsButton.isHidden)
+        browser.transfer([url("a.txt")], to: right, move: false)
+        browser.transfer([url("a.txt")], to: right, move: false)
+        XCTAssertFalse(browser.operationsButton.isHidden)
+        XCTAssertEqual(browser.operations.map(\.status), ["진행 중", "대기 중", "대기 중"])
+        await settle { [self] in browser.newFolder() }
+        XCTAssertTrue(names(left).contains("새 폴더"), "a new folder does not wait")
+        await settle { [self] in browser.rename(url("b.txt"), to: "renamed.txt") }
+        XCTAssertTrue(names(left).contains("renamed.txt"))
+        XCTAssertEqual(names(right), [], "transfers wait")
+        await finishAll(3) { gate.signal() }
+        XCTAssertEqual(names(right), ["a (1).txt", "a.txt"])
+        XCTAssertFalse(browser.busy)
+        XCTAssertTrue(browser.cancelButton.isHidden)
+    }
+
+    func testItemsInUseAreLeftAlone() async throws {
+        let copying = hold([url("box")], to: other)
+        for refused in [{ [self] in browser.rename(url("box"), to: "new") }, { [self] in browser.rename(url("box/inner.txt"), to: "new") },
+                        { [self] in browser.rename(other, to: "new") }] {
+            refused()
+            XCTAssertTrue(dismissAlert())
+            XCTAssertEqual(browser.operations.count, 1)
+        }
+        browser.transfer([url("box")], to: right, move: true)
+        XCTAssertFalse(dismissAlert(), "a move may wait for the copy to finish")
+        browser.transfer([url("box/inner.txt")], to: right, move: false)
+        XCTAssertTrue(dismissAlert(), "but nothing can count on what it will take away")
+        await settle { [self] in browser.rename(url("a.txt"), to: "free.txt") }
+        XCTAssertTrue(names(left).contains("free.txt"))
+        await finishAll(2) { copying.signal() }
+        XCTAssertEqual(names(right), ["box"])
+    }
+
+    func testCancellingAWaitingOperationChangesNothingAndTheRestRun() async throws {
+        let gate = hold()
+        browser.transfer([url("a.txt")], to: right, move: true)
+        browser.transfer([url("b.txt")], to: right, move: true)
+        _ = browser.operationList.view
+        browser.operationList.cancelButtons[1].performClick(nil)
+        XCTAssertEqual(browser.operations.map(\.status), ["진행 중", "대기 중"])
+        await finishAll(2) { gate.signal() }
+        XCTAssertEqual(names(right), ["b.txt"])
+        XCTAssertTrue(names(left).contains("a.txt"))
+    }
+
+    func testProgressKeepsTheCancelButtonsInPlace() async throws {
+        let gate = hold()
+        browser.transfer([url("a.txt")], to: right, move: false)
+        let before = browser.operationList.cancelButtons
+        browser.operationList.show(browser.operations)
+        XCTAssertTrue(zip(before, browser.operationList.cancelButtons).allSatisfy { $0 === $1 })
+        browser.operations.last.map(browser.cancel)
+        await settle { gate.signal() }
+    }
+
+    func testAFinishedCopyDoesNotReplaceANewSelection() async throws {
+        select("a.txt")
+        browser.copy(nil)
+        let gate = hold()
+        browser.paste(nil)
+        select("b.txt")
+        await finishAll(2) { gate.signal() }
+        await loaded(browser.left, until: { self.browser.left.rows.contains { $0.name == "a (1).txt" } })
+        XCTAssertEqual(browser.left.selection.map(\.name), ["b.txt"])
+    }
+
+    /// A copy into the shown folder makes it read itself again and again.
+    func testCommandsStayOnWhileTheFolderIsReadAgain() async throws {
+        select("a.txt")
+        browser.left.session.reload()
+        XCTAssertTrue(browser.left.session.isLoading)
+        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.copy(_:))))
+        browser.left.navigate(to: other)
+        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.copy(_:))), "the shown files are about to go")
+        await loaded(browser.left, until: { self.browser.left.session.url.path == self.other.path })
+    }
+
+    func testEscapeAndClosingLeaveTheOperationRunning() async throws {
+        browser.showWindow(nil)
+        await drainMainQueue()
+        let window = try XCTUnwrap(browser.window)
+        let gate = hold()
+        window.makeFirstResponder(browser.left.table)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                                                    charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        NSApp.sendEvent(escape)
+        XCTAssertEqual(browser.operations.first?.job?.isCancelled, false)
+        XCTAssertFalse(browser.windowShouldClose(window))
+        XCTAssertTrue(dismissAlert())
+        browser.cancelButton.performClick(nil)
+        XCTAssertEqual(browser.operations.first?.job?.isCancelled, true)
+        await settle { gate.signal() }
+        XCTAssertTrue(browser.windowShouldClose(window))
+    }
+}

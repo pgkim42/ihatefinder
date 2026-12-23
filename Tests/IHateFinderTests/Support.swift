@@ -27,7 +27,8 @@ class BrowserTestCase: XCTestCase {
         var ops = FileOps(trash: binTrash(bin), sameVolume: FileOps.volumesMatch)
         ops.trashFolder = URL(fileURLWithPath: bin.path, isDirectory: true)
         ops.diskTrashes = { [] }
-        browser = BrowserWindowController(clipboard: clipboard, store: nil, ops: ops, folders: (left, right))
+        let workspace = Workspace(left: PaneState(path: left.path), right: PaneState(path: right.path), dual: false)
+        browser = BrowserWindowController(clipboard: clipboard, store: nil, ops: ops, workspace: workspace)
         browser.decideConflict = { _, _ in .keepBoth }
         _ = (browser.left.view, browser.right.view)
         await loaded(browser.left)
@@ -93,6 +94,35 @@ class BrowserTestCase: XCTestCase {
         NSApp.postEvent(try event(.leftMouseUp), atStart: true)
         NSApp.sendEvent(down)
         if let up = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true) { window.sendEvent(up) }
+    }
+
+    /// Occupies the turn with an operation that ends only when the returned gate opens.
+    func hold(_ items: [URL] = [], to destination: URL? = nil, moving: Bool = false) -> DispatchSemaphore {
+        let gate = DispatchSemaphore(value: 0)
+        let operation = FileOperation("오래 걸리는 작업", undo: nil) { _, _, _ in
+            gate.wait()
+            return []
+        }
+        (operation.items, operation.destination, operation.changesItems) = (items, destination, moving)
+        browser.run(operation)
+        return gate
+    }
+
+    /// Waits for `count` operations to finish.
+    func finishAll(_ count: Int, after action: @escaping () -> Void) async {
+        let done = expectation(description: "operations")
+        done.expectedFulfillmentCount = count
+        browser.onSettled = { done.fulfill() }
+        action()
+        await fulfillment(of: [done], timeout: 5)
+        browser.onSettled = nil
+    }
+
+    /// Whether an alert is on screen; closes it.
+    func dismissAlert() -> Bool {
+        guard let window = browser.window, let sheet = window.attachedSheet else { return false }
+        window.endSheet(sheet)
+        return true
     }
 
     /// Selects rows by name in the focused pane.

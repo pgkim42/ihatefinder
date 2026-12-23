@@ -26,6 +26,10 @@ struct KeyBinding {
         KeyBinding(key: .character("d"), modifiers: .option, scope: .anywhere, action: #selector(Browser.focusPath)),
         KeyBinding(key: .code(99), modifiers: [], scope: .anywhere, action: #selector(Browser.find)),
         KeyBinding(key: .character("f"), modifiers: [.control, .shift], scope: .anywhere, action: #selector(Browser.search)),
+        KeyBinding(key: .character("t"), modifiers: .control, scope: .anywhere, action: #selector(NSResponder.newWindowForTab(_:))),
+        KeyBinding(key: .character("w"), modifiers: .control, scope: .outsideText, action: #selector(Browser.closeTab(_:))),
+        KeyBinding(key: .code(48), modifiers: .control, scope: .anywhere, action: #selector(NSWindow.selectNextTab(_:))),
+        KeyBinding(key: .code(48), modifiers: [.control, .shift], scope: .anywhere, action: #selector(NSWindow.selectPreviousTab(_:))),
         KeyBinding(key: .character("z"), modifiers: .control, scope: .anywhere, action: Selector(("undo:"))),
         KeyBinding(key: .character("z"), modifiers: [.control, .shift], scope: .anywhere, action: Selector(("redo:"))),
         KeyBinding(key: .character("c"), modifiers: .control, scope: .anywhere, action: #selector(NSText.copy(_:))),
@@ -51,7 +55,7 @@ struct KeyBinding {
 
     // A Korean input source can report Jamo instead of the underlying shortcut letter.
     private static let shortcutLetters: [UInt16: String] = [
-        0: "a", 2: "d", 3: "f", 6: "z", 7: "x", 8: "c", 9: "v", 15: "r", 37: "l", 45: "n",
+        0: "a", 2: "d", 3: "f", 6: "z", 7: "x", 8: "c", 9: "v", 13: "w", 15: "r", 17: "t", 37: "l", 45: "n",
     ]
 
     /// The action for a key press, given whether text or the file list has keyboard focus.

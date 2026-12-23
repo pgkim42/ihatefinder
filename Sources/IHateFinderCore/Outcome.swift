@@ -50,6 +50,9 @@ public enum UndoStep: Equatable, Sendable {
         case let .trash(mark), let .move(mark, _): mark
         }
     }
+
+    /// The item this step would change.
+    public var item: URL { mark.url }
 }
 
 /// What happened to one item of an operation.

@@ -115,6 +115,10 @@ final class KeyAndClipboardTests: XCTestCase {
         XCTAssertEqual(action(96), #selector(Browser.copyToOther))
         XCTAssertEqual(action(99), #selector(Browser.find))
         XCTAssertNil(action(53), "Escape belongs to the list itself")
+        XCTAssertEqual(action(17, "ㅅ", .control, text: true), #selector(NSResponder.newWindowForTab(_:)))
+        XCTAssertEqual(action(13, "w", .control), #selector(Browser.closeTab(_:)))
+        XCTAssertEqual(action(48, "\t", .control), #selector(NSWindow.selectNextTab(_:)))
+        XCTAssertNil(action(48, "\t"), "Tab alone switches lists")
     }
 
     @MainActor

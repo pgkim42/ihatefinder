@@ -111,10 +111,6 @@ extension FilePaneController {
     }
 
     func beginRename() {
-        if browser?.busy == true {
-            browser?.alert("파일 작업이 진행 중입니다. 완료한 뒤 이름을 바꾸십시오.")
-            return
-        }
         let row = table.selectedRow
         guard rows.indices.contains(row), let window = view.window else { return }
         table.scrollRowToVisible(row)

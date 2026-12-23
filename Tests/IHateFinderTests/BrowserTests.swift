@@ -102,10 +102,10 @@ final class BrowserTests: BrowserTestCase {
         XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.copyToOther)))
         browser.setDual(true)
         XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.copyToOther)))
-        browser.busy = true
-        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.trash)))
-        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.preview)))
-        browser.busy = false
+        let gate = hold()
+        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.trash)), "work goes on beside a long operation")
+        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.undoFileOperation)))
+        await settle { gate.signal() }
         let item = NSMenuItem(title: "", action: #selector(BrowserWindowController.copyToOther), keyEquivalent: "")
         _ = browser.validateMenuItem(item)
         XCTAssertEqual(item.title, "반대쪽 right으로 복사 (F5)")

@@ -121,23 +121,24 @@ final class StoreTests: XCTestCase {
         defaults.set(Data(old.utf8), forKey: "workspace.v1")
         defaults.set(Data(#"["\/Users\/x\/Fav","\/Volumes\/Disk"]"#.utf8), forKey: "favorite-places.v1")
         let store = Store(defaults)
-        XCTAssertEqual(store.workspace, Workspace(left: PaneState(path: "/Users/x/한글 폴더", sortColumn: .size, ascending: false, includeHidden: true),
-                                                  right: PaneState(path: "/tmp"), dual: true))
+        let folder = PaneState(path: "/Users/x/한글 폴더", sortColumn: .size, ascending: false, includeHidden: true)
+        XCTAssertEqual(store.windows, [WindowState(tabs: [Workspace(left: folder, right: PaneState(path: "/tmp"), dual: true)])])
+        store.windows = [WindowState(tabs: [Workspace(left: PaneState(path: "/new"), right: PaneState(path: "/new"), dual: false)])]
+        XCTAssertEqual(store.windows.map { $0.tabs.map(\.left.path) }, [["/new"]], "the old value only counts until windows are saved")
         XCTAssertEqual(store.favorites.map(\.path), ["/Users/x/Fav", "/Volumes/Disk"])
     }
 
     func testRoundTripsAndRejectsBadData() throws {
         let store = Store(defaults)
-        let workspace = Workspace(left: PaneState(path: "/a"), right: PaneState(path: "/b", sortColumn: .kind), dual: false)
-        store.workspace = workspace
-        XCTAssertEqual(store.workspace, workspace)
-        let written = try XCTUnwrap(defaults.data(forKey: "workspace.v1"))
-        let keys = try XCTUnwrap(JSONSerialization.jsonObject(with: written) as? [String: Any])["left"] as? [String: Any]
-        XCTAssertEqual(Set((keys ?? [:]).keys), ["path", "sortColumn", "ascending", "includeHidden"])
-        store.workspace = Workspace(left: PaneState(path: "relative"), right: PaneState(path: "/b"), dual: false)
-        XCTAssertNil(store.workspace)
-        defaults.set(Data(#"{"dual":true,"left":{"ascending":true,"includeHidden":false,"path":"/a","sortColumn":"color"}}"#.utf8), forKey: "workspace.v1")
-        XCTAssertNil(store.workspace)
+        let tab = { (path: String) in Workspace(left: PaneState(path: path), right: PaneState(path: "/b", sortColumn: .kind), dual: false) }
+        let windows = [WindowState(frame: CGRect(x: 10, y: 20, width: 900, height: 600), tabs: [tab("/a"), tab("/c")], selected: 1),
+                       WindowState(tabs: [tab("/d")])]
+        store.windows = windows
+        XCTAssertEqual(store.windows, windows)
+        store.windows = [WindowState(tabs: [tab("relative"), tab("/a")], selected: 7), WindowState(tabs: [tab("relative")])]
+        XCTAssertEqual(store.windows, [WindowState(tabs: [tab("/a")], selected: 0)])
+        defaults.set(Data(#"[{"tabs":[{"dual":true}],"selected":0}]"#.utf8), forKey: "windows.v1")
+        XCTAssertEqual(store.windows, [])
     }
 
     func testFavoritesAreLocalAbsoluteAndUnique() {

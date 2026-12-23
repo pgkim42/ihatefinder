@@ -156,11 +156,11 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         if let row { outline.selectRowIndexes([row], byExtendingSelection: false) } else { outline.deselectAll(nil) }
     }
 
-    /// The folder under the clicked row if it has `role`, for the sidebar menu.
-    func clickedFolder(_ role: TreeNode.Role) -> URL? {
+    /// The folder under the clicked row, if it has `role` when one is given, for the sidebar menu.
+    func clickedFolder(_ role: TreeNode.Role? = nil) -> URL? {
         let row = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
-        guard case .folder(let url, _, role, _)? = (outline.item(atRow: row) as? TreeNode)?.kind else { return nil }
-        return url
+        guard case .folder(let url, _, let found, _)? = (outline.item(atRow: row) as? TreeNode)?.kind else { return nil }
+        return role == nil || role == found ? url : nil
     }
 
     @objc private func ejectClicked(_ sender: NSButton) {

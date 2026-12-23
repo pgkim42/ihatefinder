@@ -32,9 +32,20 @@ enum OpenRequest: Equatable {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let clipboard = FileClipboard()
-    private(set) var browsers: [BrowserWindowController] = []
+    let clipboard: FileClipboard
+    let store: Store
+    let ops: FileOps
+    var browsers: [BrowserWindowController] = []
+    /// The windows last written to the store.
+    var saved: [WindowState] = []
+    var savePending = false
     private var waiting: [OpenRequest] = []
+
+    init(clipboard: FileClipboard = FileClipboard(), store: Store = Store(), ops: FileOps = FileOps(clone: true)) {
+        self.clipboard = clipboard
+        self.store = store
+        self.ops = ops
+    }
 
     var active: BrowserWindowController? {
         browsers.first { $0.window == NSApp.keyWindow } ?? browsers.first { $0.window == NSApp.mainWindow } ?? browsers.last
@@ -48,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.mainMenu(target: self)
-        newWindow(nil)
+        restoreWindows()
         waiting.forEach { active?.handle($0) }
         waiting = []
         NSApp.activate()
@@ -69,24 +80,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let active { active.handle(request) } else { waiting.append(request) }
     }
 
-    @objc func newWindow(_ sender: Any?) {
-        let browser = BrowserWindowController(clipboard: clipboard)
-        browser.onClose = { [weak self, weak browser] in self?.browsers.removeAll { $0 === browser } }
-        browsers.append(browser)
-        browser.showWindow(nil)
-    }
-
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let busy = browsers.first(where: \.busy) else { return .terminateNow }
         busy.window?.makeKeyAndOrderFront(nil)
-        busy.alert("파일 작업이 진행 중입니다. 작업을 완료하거나 취소한 뒤 다시 종료하십시오.")
+        busy.alert("파일 작업이 남아 있습니다. 작업을 완료하거나 취소한 뒤 다시 종료하십시오.")
         return .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        active?.saveWorkspace()
+        save()
     }
 
     static func mainMenu(target: AppDelegate) -> NSMenu {
@@ -94,9 +98,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let up = "\u{F700}"
         let menus: [(String, [(String, Selector?, String, NSEvent.ModifierFlags)])] = [
             ("IHateFinder", [("IHateFinder 종료", #selector(NSApplication.terminate(_:)), "q", .command)]),
-            ("파일", [("새 창", #selector(newWindow(_:)), "n", .command), ("새 폴더", #selector(Browser.newFolder), "n", [.command, .shift]),
+            ("파일", [("새 창", #selector(newWindow(_:)), "n", .command),
+                     ("새 탭", #selector(NSResponder.newWindowForTab(_:)), "t", .command), ("새 폴더", #selector(Browser.newFolder), "n", [.command, .shift]),
                      ("새 텍스트 파일", #selector(Browser.newTextFile), "n", [.command, .option]),
-                     ("현재 폴더를 즐겨찾기에 추가", #selector(Browser.addFavorite), "", [])]),
+                     ("현재 폴더를 즐겨찾기에 추가", #selector(Browser.addFavorite), "", []), ("", nil, "", []),
+                     ("휴지통 비우기…", #selector(Browser.emptyTrash), "\u{8}", [.command, .shift])]),
             ("편집", [("실행 취소", Selector(("undo:")), "z", .command), ("다시 실행", Selector(("redo:")), "z", [.command, .shift]), ("", nil, "", []),
                      ("잘라두기", #selector(Browser.cut(_:)), "x", .command), ("복사", #selector(Browser.copy(_:)), "c", .command),
                      ("붙여넣기", #selector(Browser.paste(_:)), "v", .command), ("", nil, "", []),
@@ -109,7 +115,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("보기", [("미리보기 (Space)", #selector(Browser.preview), "y", .command), ("새로 고침", #selector(Browser.refresh), "r", .command),
                      ("숨김 파일", #selector(Browser.toggleHidden), ".", [.command, .shift]), ("양쪽 창", #selector(Browser.toggleDual), "", []),
                      ("미리보기 패널", #selector(Browser.toggleInspector), "", []), ("축소판 보기", #selector(Browser.toggleThumbnails), "", [])]),
-            ("창", [("닫기", #selector(NSWindow.performClose(_:)), "w", .command)]),
+            ("창", [("탭 닫기", #selector(Browser.closeTab(_:)), "w", .command),
+                   ("창 닫기", #selector(Browser.closeWindow(_:)), "w", [.command, .shift]), ("", nil, "", []),
+                   ("다음 탭", #selector(NSWindow.selectNextTab(_:)), "]", [.command, .shift]),
+                   ("이전 탭", #selector(NSWindow.selectPreviousTab(_:)), "[", [.command, .shift]),
+                   ("탭을 새 창으로 옮기기", #selector(NSWindow.moveTabToNewWindow(_:)), "", []),
+                   ("모든 창 합치기", #selector(NSWindow.mergeAllWindows(_:)), "", [])]),
         ]
         let bar = NSMenu()
         for (title, items) in menus {

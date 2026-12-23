@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What one pane restores at the next launch. The key names are the stored format.
@@ -27,7 +28,21 @@ public struct Workspace: Codable, Equatable, Sendable {
     }
 }
 
-/// Saved workspace and favorite places, as JSON in user defaults.
+/// A window as it was last seen: where it was, its tabs in order, and the tab in front.
+public struct WindowState: Codable, Equatable, Sendable {
+    /// Nil opens the window in the middle of the screen.
+    public var frame: CGRect?
+    public var tabs: [Workspace]
+    public var selected: Int
+
+    public init(frame: CGRect? = nil, tabs: [Workspace], selected: Int = 0) {
+        self.frame = frame
+        self.tabs = tabs
+        self.selected = selected
+    }
+}
+
+/// Saved windows and favorite places, as JSON in user defaults.
 public struct Store: @unchecked Sendable {
     public static let favoritesChanged = Notification.Name("IHateFinder.favoritePlacesDidChange")
     private let defaults: UserDefaults
@@ -36,13 +51,17 @@ public struct Store: @unchecked Sendable {
         self.defaults = defaults
     }
 
-    /// Nil when nothing valid was saved.
-    public var workspace: Workspace? {
+    /// Front window first; empty when nothing valid was saved. Versions without tabs saved a single workspace.
+    public var windows: [WindowState] {
         get {
-            let saved = decode(Workspace.self, "workspace.v1")
-            return saved.flatMap { [$0.left.path, $0.right.path].allSatisfy(Self.isAbsolute) ? $0 : nil }
+            let saved = decode([WindowState].self, "windows.v1") ?? decode(Workspace.self, "workspace.v1").map { [WindowState(tabs: [$0])] } ?? []
+            return saved.compactMap { window in
+                let tabs = window.tabs.filter { [$0.left.path, $0.right.path].allSatisfy(Self.isAbsolute) }
+                guard !tabs.isEmpty else { return nil }
+                return WindowState(frame: window.frame, tabs: tabs, selected: min(max(0, window.selected), tabs.count - 1))
+            }
         }
-        nonmutating set { encode(newValue, "workspace.v1") }
+        nonmutating set { encode(newValue, "windows.v1") }
     }
 
     /// Absolute local folders, each once, in the user's order.

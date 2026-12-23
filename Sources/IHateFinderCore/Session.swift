@@ -74,6 +74,8 @@ public final class BrowserSession {
     }
 
     public var isLoading: Bool { pending != nil }
+    /// On the way to another place. Reading the same folder again leaves what is shown valid.
+    public var isNavigating: Bool { pending.map { $0.step != .reload } ?? false }
     public var canGoBack: Bool { !backStack.isEmpty }
     public var canGoForward: Bool { !forwardStack.isEmpty }
 

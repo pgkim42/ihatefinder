@@ -41,12 +41,14 @@ extension BrowserWindowController {
         progress.isHidden = true
         cancelButton.target = self
         cancelButton.isHidden = true
+        operationsButton.target = self
+        operationsButton.isHidden = true
         footer.lineBreakMode = .byTruncatingTail
         footer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         footer.maximumNumberOfLines = 1
         shortcutHint.lineBreakMode = .byTruncatingMiddle
         shortcutHint.widthAnchor.constraint(lessThanOrEqualToConstant: 225).isActive = true
-        return Studio.row([footer, progress.size(width: 140), cancelButton, NSView(), shortcutHint, copyAcross, moveAcross], inset: 20)
+        return Studio.row([footer, progress.size(width: 140), cancelButton, operationsButton, NSView(), shortcutHint, copyAcross, moveAcross], inset: 20)
     }
 
     func workspaceView(header: NSStackView, panes: NSView) -> NSView {
@@ -69,6 +71,11 @@ extension BrowserWindowController {
 
     func windowDidResize(_ notification: Notification) {
         updateInspector()
+        onChange?()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        onChange?()
     }
 
     @objc func toggleInspector() {

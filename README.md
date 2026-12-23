@@ -99,13 +99,15 @@ Search follows the hidden-item setting. If the starting folder is reached throug
 
 Press Return in either field to return focus to the list. Press Esc to clear the filter or leave the search. A new query replaces the previous search; leaving the search cancels it. Back and Forward restore the search query and selection. Sorting results preserves the selection without searching the file system again. Changes in the folder do not restart a search; Refresh searches again. If a subfolder cannot be read, accessible results remain visible with the skipped locations and reasons.
 
-### Two lists and separate windows
+### Two lists, tabs, and windows
 
 Choose **양쪽 창** in the View menu or use the toolbar button to show a second list. Each list has its own folder and navigation history. F5 copies the selection to the other list; F6 moves it.
 
-Press Command-N to open a separate window. Each window has its own lists, selection, and file undo history. The clipboard and favorites are shared across windows.
+Press Command-T or Control-T to open a tab in the same window, or Command-N to open a separate window. Both start in the current folder. Right-click a folder in a list or the sidebar and choose **새 탭에서 열기** to open it in a tab. Control-Tab and Control-Shift-Tab switch tabs. Drag a tab out to make it a window.
 
-Command-W closes the current window. Closing the last window quits the app. Finish or cancel file operations before closing their window or quitting.
+Each tab has its own lists, selection, file operations, and undo history. The clipboard and favorites are shared.
+
+Command-W closes the current tab. The red button or Command-Shift-W closes the window with all its tabs. Closing the last window quits the app. Finish or cancel file operations before closing their tab or quitting.
 
 ### Favorites
 
@@ -178,23 +180,29 @@ The conflict dialog shows both paths, types, sizes, and modification times. Repl
 
 During a transfer, the app shows the current item and item count. It shows byte progress when the amount of data is known.
 
+You can keep working during a transfer. Copies, moves, compression, emptying the Trash, and undo run one at a time in each tab, in the order you started them. New items, renaming, and moving to the Trash do not wait. Items that a running or waiting operation uses cannot be moved, renamed, or trashed until it ends.
+
+When there is more than one operation, click **작업 N개** in the status bar to see and cancel each of them. When an operation ends, its results are selected only if you have not gone elsewhere or selected something else.
+
 Click **취소** to cancel. Completed items stay complete. Unfinished copies are cleaned up without replacing the original files. If cleanup or recovery fails, the result shows the remaining file locations.
 
 Cross-volume moves check the source before and after copying. If the source or its descendants changed, or cannot be verified, the original stays in place and the result explains the preserved locations. Copying or moving a folder into itself is rejected even through a symbolic link.
 
 Moving to another volume is stopped if the source disk does not provide stable file identifiers, as with macOS FAT/exFAT volumes. Use Copy, check the copied files, then remove the originals yourself.
 
-The result distinguishes completed, skipped, failed, cancelled, and unprocessed items. The app stops processing further items after a failure or cancellation.
+The result distinguishes completed, skipped, failed, cancelled, and unprocessed items. After a failure or cancellation, the app stops that operation and goes on with the next one.
 
 Where supported, copies on the same APFS volume use clones. These copies initially share data blocks; later edits can require more disk space.
 
 ### Trash and undo
 
-Press Command-Delete or fn-Delete to move the selection to the Trash. Backspace alone goes back. The app does not permanently delete files. If a disk does not support Trash, the app reports the problem instead.
+Press Command-Delete or fn-Delete to move the selection to the Trash. Backspace alone goes back. Emptying the Trash is the only way the app deletes files permanently. If a disk does not support Trash, the app reports the problem instead.
 
-Click **휴지통** in the sidebar to see what is in the Trash, including the Trash of connected disks. Drag items there to send them to the Trash. To take an item out, cut and paste it or drag it to a folder. The app cannot empty the Trash.
+Click **휴지통** in the sidebar to see what is in the Trash, including the Trash of connected disks. Drag items there to send them to the Trash. To take an item out, cut and paste it or drag it to a folder.
 
-Command-Z or Control-Z undoes the last file operation in the current window. Supported operations are Trash, rename, move, copy, create, and compress. Each window keeps up to 50 operations. Closing that window discards its history.
+Choose **휴지통 비우기** in the File menu, press Command-Shift-Delete, or click **비우기** while viewing the Trash to delete its contents. The app shows how many items will be deleted, including hidden ones and those on connected disks, and asks first. It deletes only the items it counted. You cannot undo this.
+
+Command-Z or Control-Z undoes the last file operation in the current tab. Supported operations are Trash, rename, move, copy, create, and compress. Each tab keeps up to 50 operations. Closing that tab discards its history. Undo waits until running operations end.
 
 Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the undo history. Resolve the problem, then press Command-Z again. Items already restored are not repeated.
 
@@ -224,7 +232,7 @@ In a text field, Command and Control both support C, X, V, A, and Z. Add Shift t
 
 Folder reads run in the background. Changes made by other apps refresh the list. Existing selections remain on the same files; deleted files leave the selection.
 
-On restart, the app restores one saved workspace, not every open window. It keeps the two folder paths, sort settings, hidden-item settings, and two-list setting from the active workspace.
+On restart, the app reopens every window and tab that was open when you quit, with their positions and sizes. Each tab keeps its two folder paths, sort settings, hidden-item settings, and two-list setting. If a window's screen is no longer connected, it opens in the middle.
 
 If a saved folder is unavailable, the app tries your home folder, then the temporary folder. It shows the failed path and the reason. Cut state, transfer jobs, and file undo history are not restored.
 
@@ -276,10 +284,9 @@ Remove only matching IHateFinder entries. If there is more than one, remove them
 
 ## Current limits
 
-- No tabs, icon grid, or column view.
+- No icon grid or column view.
 - No Redo for file operations.
-- No permanent-delete command.
-- No restoration of all open windows after restart.
+- No permanent deletion except by emptying the Trash.
 
 ## Developer checks
 

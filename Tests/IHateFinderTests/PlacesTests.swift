@@ -103,24 +103,49 @@ final class PlacesTests: BrowserTestCase {
         XCTAssertEqual(browser.left.session.load, .idle)
     }
 
-    func testEjectingAsksOnceAndExplainsAFailure() throws {
+    func testEjectingAsksOnceAndExplainsAFailure() async throws {
         var asked: [URL] = []
         var finish: ((String?) -> Void)?
         browser.unmount = { asked.append($0); finish = $1 }
-        browser.busy = true
+        let gate = hold()
         browser.eject(right)
         XCTAssertEqual(asked, [], "a disk stays while files are moving")
-        browser.busy = false
-        browser.window?.attachedSheet.map { browser.window?.endSheet($0) }
+        XCTAssertTrue(dismissAlert())
+        await settle { gate.signal() }
         browser.eject(right)
         browser.eject(right)
         XCTAssertEqual(asked, [right])
-        XCTAssertNil(browser.window?.attachedSheet)
+        XCTAssertFalse(dismissAlert())
         finish?("사용 중")
-        XCTAssertNotNil(browser.window?.attachedSheet)
-        browser.window?.attachedSheet.map { browser.window?.endSheet($0) }
+        XCTAssertTrue(dismissAlert())
         browser.eject(right)
         XCTAssertEqual(asked, [right, right], "it can be tried again")
+    }
+
+    func testEmptyingTheTrashNeedsAYesAndKeepsWhatCameLater() async throws {
+        try file("bin/old.txt")
+        try file("bin/.hidden")
+        var asked: [Confirmation] = []
+        let declined = expectation(description: "declined")
+        browser.confirm = { asked.append($0); declined.fulfill(); return false }
+        browser.emptyTrash()
+        await fulfillment(of: [declined], timeout: 5)
+        XCTAssertEqual(asked, [.emptyTrash(2)], "hidden items are counted")
+        XCTAssertFalse(browser.busy)
+        XCTAssertEqual(names(bin), [".hidden", "old.txt"])
+        browser.confirm = { [self] _ in (try? file("bin/late.txt")) != nil }
+        await settle { [self] in browser.emptyTrash() }
+        XCTAssertEqual(names(bin), ["late.txt"])
+        XCTAssertNil(browser.undoTitle)
+        XCTAssertFalse(dismissAlert())
+    }
+
+    func testReturnNeverEmptiesTheTrash() {
+        let dialog = Confirmation.emptyTrash(3).dialog()
+        XCTAssertTrue(dialog.messageText.contains("3개"))
+        XCTAssertEqual(dialog.buttons.map(\.keyEquivalent), ["", "\u{1b}"])
+        XCTAssertTrue(dialog.buttons[0].hasDestructiveAction)
+        XCTAssertEqual(Confirmation.openFiles(30).dialog().buttons[0].keyEquivalent, "\r")
     }
 
     func testClickingTheEjectButtonEjectsThatDiskWithoutOpeningIt() async throws {
