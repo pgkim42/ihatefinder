@@ -300,4 +300,6 @@ Remove only matching IHateFinder entries. If there is more than one, remove them
 
 `make lint` runs SwiftLint in strict mode with the rules in `.swiftlint.yml`: capped complexity and length, no force unwrapping, and no inline rule exceptions. The build treats compiler warnings as errors.
 
+Run `make hooks` once per clone to run both before every `git push`; a failure stops the push. GitHub Actions runs them only for version tags and when started by hand.
+
 See [the behavior reference](docs/behavior.md) for the detailed interaction rules.

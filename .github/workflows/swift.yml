@@ -1,11 +1,9 @@
 name: Swift CI
 
+# Everyday pushes are checked on the developer's Mac by .githooks/pre-push.
 on:
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

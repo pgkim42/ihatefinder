@@ -8,7 +8,7 @@ VERSION ?= $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString
 BUILD ?= 1
 DMG = $(DIST)/IHateFinder-$(VERSION).dmg
 
-.PHONY: test lint build run release-app dmg
+.PHONY: test lint check hooks build run release-app dmg
 
 test:
 	swift test
@@ -16,6 +16,12 @@ test:
 # Strict: warnings fail, and inline `swiftlint:disable` is itself an error.
 lint:
 	swiftlint lint --strict --quiet
+
+check: test lint
+
+# Run `make check` before every push from this clone.
+hooks:
+	git config core.hooksPath .githooks
 
 build:
 	swift build
