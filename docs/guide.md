@@ -14,7 +14,7 @@ How the commands, shortcuts, and settings work. Menu names are shown in Korean, 
 
 ## Install from a DMG
 
-`make dmg` creates `dist/IHateFinder-<version>.dmg`. The app in it runs on macOS 14 or later, on Apple silicon and Intel Macs.
+Download the DMG from the [latest release](https://github.com/pgkim42/ihatefinder/releases/latest), or create one with `make dmg`. The app in it runs on macOS 14 or later, on Apple silicon and Intel Macs.
 
 1. Open the DMG and drag `IHateFinder.app` to `Applications`.
 2. Open the app. macOS blocks it the first time because the app has no Apple Developer ID signature.

@@ -14,7 +14,7 @@
 
 ## DMG로 설치하기
 
-`make dmg`를 실행하면 `dist/IHateFinder-<버전>.dmg`가 생깁니다. 안에 든 앱은 macOS 14 이상의 Apple silicon 맥과 Intel 맥에서 실행됩니다.
+[최신 릴리스](https://github.com/pgkim42/ihatefinder/releases/latest)에서 DMG를 내려받거나 `make dmg`로 직접 만듭니다. 안에 든 앱은 macOS 14 이상의 Apple silicon 맥과 Intel 맥에서 실행됩니다.
 
 1. DMG를 열고 `IHateFinder.app`을 `Applications`로 끌어다 놓습니다.
 2. 앱을 엽니다. 앱에 Apple Developer ID 서명이 없어서 처음에는 macOS가 실행을 막습니다.

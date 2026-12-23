@@ -8,7 +8,7 @@
 
 ![macOS 14 이상](https://img.shields.io/badge/macOS-14%2B-5B4BC4?style=flat-square) ![Swift 6](https://img.shields.io/badge/Swift-6-5B4BC4?style=flat-square) ![AppKit](https://img.shields.io/badge/UI-AppKit-5B4BC4?style=flat-square) ![외부 의존성 없음](https://img.shields.io/badge/dependencies-0-5B4BC4?style=flat-square)
 
-[English](README.md) | [사용 안내서](docs/guide.ko.md) | [써 보기](#써-보기)
+[English](README.md) | [사용 안내서](docs/guide.ko.md) | [내려받기](#내려받기)
 
 </div>
 
@@ -79,22 +79,13 @@
 
 탭, 다시 켜도 복원되는 창, 끌어다 놓기, 디스크 꺼내기, iCloud Drive, AirDrop도 됩니다. 자세한 내용은 [사용 안내서](docs/guide.ko.md)에 있습니다.
 
-## 써 보기
+## 내려받기
 
-아직 내려받을 수 있는 파일이 없어서 직접 빌드해야 합니다. macOS 14 이상과 Xcode가 필요합니다.
+**[최신 버전 내려받기](https://github.com/pgkim42/ihatefinder/releases/latest)** (macOS 14 이상, Apple silicon과 Intel 맥)
 
-```bash
-git clone https://github.com/pgkim42/ihatefinder.git
-cd ihatefinder
-make run
-```
-
-계속 쓰려면 배포용으로 빌드해 응용 프로그램 폴더에 넣습니다.
-
-```bash
-make release-app
-ditto dist/IHateFinder.app /Applications/IHateFinder.app
-```
+1. DMG를 열고 `IHateFinder.app`을 `Applications`로 끌어다 놓습니다.
+2. 앱을 엽니다. Apple Developer ID 서명이 없어서 처음에는 macOS가 실행을 막습니다.
+3. **시스템 설정 > 개인정보 보호 및 보안**을 열고 IHateFinder 옆의 **그래도 열기**를 선택한 뒤 확인합니다.
 
 데스크탑이나 다운로드 같은 폴더를 처음 열 때 macOS가 접근 권한을 묻습니다. 휴지통과 iCloud Drive에는 [권한이 하나 더](docs/guide.ko.md#폴더-접근-허용하기) 필요할 수 있습니다.
 
@@ -105,6 +96,14 @@ ditto dist/IHateFinder.app /Applications/IHateFinder.app
 - 데스크탑과 열기, 저장 창은 계속 Finder와 macOS가 맡습니다. 대신 [IHateFinder를 기본 파일 뷰어로](docs/guide.ko.md#기본-파일-뷰어로-쓰기) 쓸 수 있습니다.
 
 ## 개발하기
+
+macOS 14 이상과 Xcode가 필요합니다. `make run`이 앱을 빌드해서 엽니다.
+
+```bash
+git clone https://github.com/pgkim42/ihatefinder.git
+cd ihatefinder
+make run
+```
 
 | 명령 | 하는 일 |
 |---|---|

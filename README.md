@@ -8,7 +8,7 @@
 
 ![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-5B4BC4?style=flat-square) ![Swift 6](https://img.shields.io/badge/Swift-6-5B4BC4?style=flat-square) ![AppKit](https://img.shields.io/badge/UI-AppKit-5B4BC4?style=flat-square) ![No dependencies](https://img.shields.io/badge/dependencies-0-5B4BC4?style=flat-square)
 
-[한국어](README.ko.md) | [User guide](docs/guide.md) | [Try it](#try-it)
+[한국어](README.ko.md) | [User guide](docs/guide.md) | [Download](#download)
 
 </div>
 
@@ -79,22 +79,13 @@ Switch any list to a grid. Selecting, renaming, and dragging work the same way i
 
 You also get tabs, windows that come back after a restart, drag and drop, disk ejecting, iCloud Drive, and AirDrop. The [user guide](docs/guide.md) covers all of it.
 
-## Try it
+## Download
 
-There is no download yet, so you build the app yourself. You need macOS 14 or later and Xcode.
+**[Download the latest version](https://github.com/pgkim42/ihatefinder/releases/latest)** for macOS 14 or later, on Apple silicon or Intel.
 
-```bash
-git clone https://github.com/pgkim42/ihatefinder.git
-cd ihatefinder
-make run
-```
-
-To keep it, build the release version and copy it to your Applications folder:
-
-```bash
-make release-app
-ditto dist/IHateFinder.app /Applications/IHateFinder.app
-```
+1. Open the DMG and drag `IHateFinder.app` to `Applications`.
+2. Open the app. macOS blocks it the first time, because it has no Apple Developer ID signature.
+3. Open **System Settings > Privacy & Security**, choose **Open Anyway** next to IHateFinder, and confirm.
 
 macOS asks before the app reads folders such as Desktop and Downloads. The Trash and iCloud Drive can need [one more permission](docs/guide.md#allow-access-to-folders).
 
@@ -105,6 +96,14 @@ macOS asks before the app reads folders such as Desktop and Downloads. The Trash
 - Finder still runs the Desktop, and the system Open and Save dialogs do not change. You can still [make IHateFinder the default file viewer](docs/guide.md#use-as-the-default-file-viewer).
 
 ## Work on it
+
+You need macOS 14 or later and Xcode. `make run` builds the app and opens it.
+
+```bash
+git clone https://github.com/pgkim42/ihatefinder.git
+cd ihatefinder
+make run
+```
 
 | Command | What it does |
 |---|---|
