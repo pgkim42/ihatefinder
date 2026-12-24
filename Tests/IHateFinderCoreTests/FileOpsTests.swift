@@ -59,6 +59,23 @@ final class FileOpsTests: TempTestCase {
     }
 
     /// What is trashed in iCloud Drive or a folder of another service does not go to the Trash of the home folder.
+    func testTheTrashListsWhatCloudServicesKeep() throws {
+        let kept = ["Mobile Documents/.Trash/cloud.txt", "CloudStorage/OneDrive-Personal/.Trash/one.txt"]
+        for path in kept + ["CloudStorage/Dropbox/a.txt", "Mobile Documents/com~apple~CloudDocs/b.txt"] { try file("Library/" + path) }
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        var ops = ops()
+        ops.otherTrashes = { FileOps.cloudTrashes(in: library) }
+        XCTAssertEqual(try ops.list(bin, includeHidden: false).map(\.name).sorted(), ["cloud.txt", "one.txt"])
+        for path in kept { XCTAssertTrue(ops.isInTrash(library.appendingPathComponent(path)), path) }
+        // Someone may keep a copy of an old home folder.
+        for path in ["CloudStorage/Dropbox/a.txt", "CloudStorage/Dropbox/old/.Trash/a.txt", "Mobile Documents/com~apple~CloudDocs/b.txt", ".Trash/a.txt"] {
+            XCTAssertFalse(ops.isInTrash(library.appendingPathComponent(path)), path)
+        }
+        XCTAssertEqual(ops.deleteTrashed(try ops.trashedItems(), job: FileJob()).map(\.label), ["완료", "완료"])
+        XCTAssertEqual(try fm.subpathsOfDirectory(atPath: library.path).filter { $0.hasSuffix(".txt") }.sorted(),
+                       ["CloudStorage/Dropbox/a.txt", "Mobile Documents/com~apple~CloudDocs/b.txt"])
+    }
+
     func testEmptyingDeletesExactlyWhatWasListed() throws {
         let (kept, link) = (try file("kept/precious.txt"), root.appendingPathComponent(".bin/link"))
         for path in [".bin/a.txt", ".bin/.hidden", ".bin/folder/deep/b.txt", ".bin/swapped", ".bin/.DS_Store", "disk/c.txt"] { try file(path) }

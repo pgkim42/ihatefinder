@@ -68,7 +68,7 @@ Back and Forward restore the selection, scroll position, and filter for each vis
 
 Opening one folder enters it. Files open in their default apps. When you open several selected items at once, each folder among them opens in a tab behind. The app asks before opening more than 20 files or 10 folders. A symbolic link or Finder alias to a folder opens that folder in the same list. To look inside a package such as an app, choose **패키지 내용 보기** (Show Package Contents).
 
-If the folder you are viewing is renamed or moved, the list follows it.
+If the folder you are viewing is renamed or moved, the list follows it. If you move it to the Trash here, the list goes to the closest folder above it that is left.
 
 ### Address bar
 
@@ -236,7 +236,7 @@ If one item fails, the others go on. The operation stops when the disk is full o
 
 Moves to another disk check the original before and after copying, then send it to the Trash. While it is there, its disk gains no free space. If the original or anything in it changed or cannot be verified, or if its disk has no Trash, the original stays in place and the result says where the files are and why. Copying or moving a folder into itself is rejected even through a symbolic link.
 
-Before it moves or renames a locked item or sends it to the Trash, the app asks whether to unlock it. Emptying the Trash also deletes locked items, without this question.
+Before it moves or renames a locked item or sends it to the Trash, the app asks whether to unlock it. Emptying the Trash and deleting items there for good also delete locked items, without this question.
 
 Where supported, copies on the same APFS volume use clones. These copies initially share data blocks; later edits can require more disk space.
 
@@ -244,16 +244,20 @@ Where supported, copies on the same APFS volume use clones. These copies initial
 
 Press Command-Delete, fn-Delete, or Control-D to move the selection to the Trash. The Delete key of a Mac keyboard is Backspace, so on its own it goes back. If a disk does not support the Trash, the app reports the problem and deletes nothing.
 
-Click **휴지통** (Trash) in the sidebar to see what is in the Trash, including the Trash of connected disks, with the latest items first. Drag items there to send them to the Trash. To take an item out, cut and paste it or drag it to a folder.
+Click **휴지통** (Trash) in the sidebar to see what is in the Trash, including the Trash of connected disks and of iCloud Drive, with the latest items first. Drag items there to send them to the Trash.
 
-Choose **휴지통 비우기…** (Empty Trash) in the **파일** menu, press Command-Shift-Delete, or click **비우기** (Empty) while viewing the Trash to delete its contents. The app shows how many items will be deleted, including hidden ones and those of connected disks, and asks first. It deletes only the items it counted. You cannot undo this. There is no command that deletes items outside the Trash for good.
+- To put an item back, right-click it and choose **원래 위치로 되돌리기** (Put Back). This also works for items that other apps threw away, if the Trash has a record of where they were.
+- To take an item out to another folder, cut and paste it or drag it there.
+- To delete only what you selected, press Command-Delete, fn-Delete, or Control-D, or choose **영구히 지우기…** (Delete Forever). The app asks first. You cannot undo this.
+
+Choose **휴지통 비우기…** (Empty Trash) in the **파일** menu, press Command-Shift-Delete, or click **비우기** (Empty) while viewing the Trash to delete its contents. The app shows how many items will be deleted, including hidden ones and those of connected disks and iCloud Drive, and asks first. It deletes only the items it counted. You cannot undo this. There is no command that deletes items outside the Trash for good.
 
 | Shortcut | Action |
 |---|---|
 | Command-Z or Control-Z | Undo the last file operation. |
 | Command-Shift-Z or Control-Y | Redo what you undid. |
 
-You can undo moving to the Trash, renaming, moving, copying, creating items, and compressing. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
+You can undo moving to the Trash, putting back, renaming, moving, copying, creating items, and compressing. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
 
 Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the history. Resolve the problem and press Command-Z again, or discard that entry in the result dialog.
 

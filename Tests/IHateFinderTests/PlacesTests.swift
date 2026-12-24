@@ -75,8 +75,11 @@ final class PlacesTests: BrowserTestCase {
         browser.setDual(true)
         select("old.txt")
         browser.clipboard.write([right.appendingPathComponent("new.txt")], cut: false)
-        for action in [#selector(Browser.trash), #selector(Browser.compress), #selector(Browser.newFolder(_:)), #selector(Browser.paste(_:))] {
+        for action in [#selector(Browser.compress), #selector(Browser.newFolder(_:)), #selector(Browser.paste(_:))] {
             XCTAssertFalse(browser.canPerform(action), action.description)
+        }
+        for action in [#selector(Browser.trash), #selector(Browser.deleteForever), #selector(Browser.putBack)] {
+            XCTAssertTrue(browser.canPerform(action), action.description)
         }
         XCTAssertTrue(browser.canPerform(#selector(Browser.cut(_:))), "cutting takes an item out")
         browser.focus(browser.right)

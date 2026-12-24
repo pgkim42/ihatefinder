@@ -37,4 +37,7 @@ final class History {
     }
 
     func drop(_ id: Int, _ direction: Direction) { entries[direction]?.removeAll { $0.id == id } }
+
+    /// What the operations of this session did, which says where the items they moved came from.
+    var steps: [UndoStep] { (entries[.undo] ?? []).flatMap(\.steps) }
 }

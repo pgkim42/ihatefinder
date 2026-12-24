@@ -130,6 +130,8 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var folderName: String { session.ops.name(of: shown.url) }
     private var showsTrash: Bool { shown.url.path == session.ops.trashFolder.path }
     var isInTrash: Bool { session.ops.isInTrash(session.url) }
+    /// Showing the Trash and not a folder inside it. Only what lies there directly can be put back or deleted.
+    var isTrashItself: Bool { showsTrash && !isSearching }
     /// Asks the list for its window: `view` would load itself again when this is asked while loading.
     var isRenaming: Bool { ((list.window?.firstResponder as? NSTextView)?.delegate as? NSView).map { row(of: $0) >= 0 } == true }
     /// The view that shows the rows now and takes the keyboard.

@@ -28,18 +28,34 @@ public enum CloudStatus: Equatable, Sendable {
 
 extension FileOps {
     private static let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library", isDirectory: true)
+    /// Apps keep files in iCloud here as well, next to iCloud Drive.
+    private static let (mobile, drive, storage) = ("Mobile Documents", "com~apple~CloudDocs", "CloudStorage")
 
     /// The user's iCloud Drive; nil when this Mac has none.
     public static let systemCloudDrive: URL? = {
-        let folder = library.appendingPathComponent("Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+        let folder = library.appendingPathComponent(mobile).appendingPathComponent(drive, isDirectory: true)
         return FileManager.default.fileExists(atPath: folder.path) ? folder : nil
     }()
 
     /// Where services such as OneDrive, Google Drive and Dropbox keep their files.
     private static func services(in library: URL) -> [URL] {
-        let folder = library.appendingPathComponent("CloudStorage", isDirectory: true)
+        let folder = library.appendingPathComponent(storage, isDirectory: true)
         let services = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
         return (services ?? []).filter(\.hasDirectoryPath).sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// What is trashed in iCloud or in the folder of a service goes to a Trash of its own there.
+    static func cloudTrashes(in library: URL = library) -> [URL] {
+        let mobile = library.appendingPathComponent(mobile, isDirectory: true)
+        // Older systems have it in iCloud Drive itself.
+        return ([mobile, mobile.appendingPathComponent(drive, isDirectory: true)] + services(in: library))
+            .map { $0.appendingPathComponent(".Trash", isDirectory: true) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Whether a path leads to one of those folders that have such a Trash.
+    static func isCloud(_ parts: ArraySlice<String>) -> Bool {
+        parts.last == mobile || parts.suffix(2) == [mobile, drive] || parts.dropLast().last == storage
     }
 
     /// Asks the system to download items, or to drop their local copies while they stay in iCloud.

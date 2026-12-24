@@ -57,7 +57,10 @@ extension BrowserWindowController {
 
     // MARK: Trash and names
 
-    @objc func trash() { moveToTrash(focused.selectedURLs) }
+    /// In the Trash itself there is only one thing deleting can mean.
+    @objc func trash() {
+        if focused.isTrashItself { deleteForever() } else { moveToTrash(focused.selectedURLs) }
+    }
 
     func moveToTrash(_ urls: [URL]) {
         let operation = FileOperation("\(FileOperation.name(urls)) 휴지통으로 보내기", undo: "휴지통으로 보내기") { ops, _, questions in

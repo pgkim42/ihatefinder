@@ -78,7 +78,8 @@ Switch any list to a grid and turn the wheel with Control held down to resize th
 - **Undo covers file operations.** Moves, copies, renames, new items, ZIP archives, and trips to the Trash can be undone and redone, up to the last 50.
 - **Replaced files go to the Trash.** When names clash, you see both files and choose to replace, skip, or keep both. Folders can be merged.
 - **A cancelled copy cleans up after itself.** Your original files stay as they were.
-- **Only emptying the Trash deletes for good.** The app counts the items and asks first.
+- **What you threw away finds its way back.** Items in the Trash can return to the folder they came from.
+- **Only what is in the Trash can be deleted for good.** The app shows the name or the number of items and asks first.
 
 You also get tabs, windows that come back after a restart, disk ejecting, iCloud Drive, and AirDrop. The [user guide](docs/guide.md) covers all of it.
 

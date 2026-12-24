@@ -58,7 +58,8 @@ final class MenuTests: BrowserTestCase {
         try file("bin/old.txt")
         await open(bin, until: { self.browser.left.rows.count == 1 })
         select("old.txt")
-        XCTAssertFalse(titles().contains("휴지통으로 옮기기 (Delete)"))
+        XCTAssertTrue(titles().contains("원래 위치로 되돌리기"))
+        XCTAssertFalse(titles().contains { $0.hasPrefix("이름 바꾸기") })
         XCTAssertEqual(titles(onItems: false), ["보기", "정렬 기준", "새로 고침", "휴지통 비우기…"])
     }
 

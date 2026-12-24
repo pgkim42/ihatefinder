@@ -1,8 +1,89 @@
 import XCTest
 @testable import IHateFinderCore
 
-/// Measuring what is in folders.
+/// Putting back, grouping, linking and measuring.
 final class FolderToolsTests: TempTestCase {
+    // MARK: Putting back
+
+    /// The smallest `.DS_Store` that says where trashed items were: one block with every record in it.
+    private func records(_ items: [(name: String, folder: String, original: String)]) -> Data {
+        func number(_ value: Int) -> Data { Data((0..<4).map { UInt8(value >> (24 - $0 * 8) & 0xFF) }) }
+        func text(_ value: String) -> Data { number(value.utf16.count) + Data(value.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] }) }
+        var node = number(0) + number(items.count * 3)
+        for item in items {
+            node += text(item.name) + Data("Ilocblob".utf8) + number(16) + Data(count: 16)
+            node += text(item.name) + Data("ptbLustr".utf8) + text(item.folder)
+            node += text(item.name) + Data("ptbNustr".utf8) + text(item.original)
+        }
+        // Blocks start at multiples of 32, counted after the first four bytes.
+        let (table, tree, leaf) = (4096, 32, 8192)
+        var root = number(3) + number(0) + [table | 11, tree | 5, leaf | 13].map(number).reduce(Data(), +) + Data(count: 253 * 4)
+        root += number(1) + Data([4]) + Data("DSDB".utf8) + number(1)
+        var file = number(1) + Data("Bud1".utf8) + number(table) + number(2048) + number(table) + Data(count: 16)
+        file += number(2) + number(0) + number(items.count * 3) + number(1) + number(4096)
+        file += Data(count: table + 4 - file.count) + root
+        return file + Data(count: leaf + 4 - file.count) + node
+    }
+
+    private func putBack(_ items: [URL], known: [UndoStep] = [], _ answer: Answer = Answer(.skip)) -> [Outcome] {
+        ops().putBack(items, known: known, job: FileJob(), resolve: answer.resolve)
+    }
+
+    func testTrashedItemsGoBackWhereTheRecordSays() throws {
+        let (a, b, c) = (try file(".bin/a 12-30-00.txt", "A"), try file(".bin/보고서.txt", "B"), try file(".bin/unknown.txt"))
+        let home = root.path.hasPrefix("/") ? root.path : ""
+        try records([("a 12-30-00.txt", home + "/gone/deeper/", "a.txt"), ("보고서.txt".decomposedStringWithCanonicalMapping, home + "/", "보고서.txt")])
+            .write(to: bin.appendingPathComponent(".DS_Store"))
+        try file("보고서.txt", "newer")
+        let outcomes = putBack([a, b, c], Answer(.keepBoth))
+        XCTAssertEqual(outcomes.map(\.label), ["완료", "완료", "건너뜀"])
+        XCTAssertEqual(text(root.appendingPathComponent("gone/deeper/a.txt")), "A", "a folder that is gone is made again")
+        XCTAssertEqual([text(root.appendingPathComponent("보고서.txt")), text(root.appendingPathComponent("보고서 (1).txt"))], ["newer", "B"])
+        XCTAssertTrue(fm.fileExists(atPath: c.path))
+        XCTAssertEqual(ops().undo(outcomes.flatMap(\.undo)).map(\.label), ["완료", "완료"], "undoing puts them into the Trash again")
+        XCTAssertEqual(names(root), ["gone", "보고서.txt"])
+    }
+
+    func testWhatThisAppTrashedNeedsNoRecord() throws {
+        let item = try file("here/a.txt", "A")
+        let trashed = try XCTUnwrap(ops().trash([item]).first?.destination)
+        XCTAssertEqual(putBack([trashed]).map(\.label), ["건너뜀"])
+        let back = putBack([trashed], known: [.move(Mark(trashed), back: item)])
+        XCTAssertEqual(back.map(\.label), ["완료"])
+        XCTAssertEqual(text(item), "A")
+        guard case let .trash(mark, _, _)? = back.first?.undo.first else { return XCTFail("only the system can put something into the Trash") }
+        XCTAssertEqual(mark.url, item)
+    }
+
+    /// The system writes down where a replaced item lay when it was thrown away, which was a hidden folder.
+    func testAReplacedItemGoesBackToTheFolderItWasIn() throws {
+        let item = try file(".bin/a.txt", "old")
+        try records([("a.txt", root.path + "/dest/.ihatefinder-transfer-1/old/", "a.txt")]).write(to: bin.appendingPathComponent(".DS_Store"))
+        try file("dest/a.txt", "new")
+        let answer = Answer(.keepBoth)
+        XCTAssertEqual(putBack([item], answer).map(\.label), ["완료"])
+        XCTAssertEqual(answer.asked, ["a.txt"])
+        XCTAssertEqual(names(root.appendingPathComponent("dest")), ["a (1).txt", "a.txt"])
+    }
+
+    func testAnotherItemOfThatNameIsNotTakenForTheOneThisAppTrashed() throws {
+        let item = try file("here/a.txt", "A")
+        let trashed = try XCTUnwrap(ops().trash([item]).first?.destination)
+        let known: [UndoStep] = [.move(Mark(trashed), back: item)]
+        try fm.removeItem(at: trashed)
+        try Data("B".utf8).write(to: trashed)
+        XCTAssertEqual(putBack([trashed], known: known).map(\.label), ["건너뜀"], "nothing says where this one was")
+    }
+
+    func testDamagedRecordsAreIgnored() throws {
+        let good = records([("a", "/x/", "a")])
+        XCTAssertEqual(try FolderRecords(good).places, ["a": "/x/a"])
+        for count in [0, 3, 8, 40, 4100, good.count - 1] { XCTAssertThrowsError(try FolderRecords(good.prefix(count)), "\(count) bytes") }
+        var loop = good
+        loop.replaceSubrange(8196..<8200, with: [0, 0, 0, 2])
+        XCTAssertThrowsError(try FolderRecords(loop), "a block that leads to itself")
+    }
+
     // MARK: Measuring
 
     func testMeasuringCountsEverythingOnceWithoutFollowingLinks() throws {

@@ -76,6 +76,13 @@ struct Stage {
         do { return try !FolderWalk.read(closet(in: place).path).isEmpty } catch { return (try? Stat(closet(in: place).path)) != nil }
     }
 
+    /// Where an item that went to the Trash out of a stage belongs. The system notes the hidden folder it lay in at that moment.
+    static func home(of place: URL) -> URL {
+        let parts = place.pathComponents
+        guard let index = parts.firstIndex(where: isStage), parts.count > index + 2, parts[index + 1] == "old" else { return place }
+        return URL(fileURLWithPath: NSString.path(withComponents: Array(parts[..<index] + parts[(index + 2)...])))
+    }
+
     /// Throws away a copy to make another one.
     func empty() { Self.remove(incoming) }
 

@@ -219,6 +219,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         center.addObserver(self, selector: #selector(redrawLists), name: NSApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(favoritesChanged), name: Store.favoritesChanged, object: nil)
         center.addObserver(self, selector: #selector(settingsChanged), name: Settings.changed, object: shared.settings)
+        center.addObserver(self, selector: #selector(leaveTrashed(_:)), name: Shared.trashed, object: shared)
     }
 
     func focus(_ pane: FilePaneController) {

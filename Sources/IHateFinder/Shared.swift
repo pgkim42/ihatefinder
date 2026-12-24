@@ -32,6 +32,8 @@ final class Settings {
 /// What all windows and tabs have in common, besides the clipboard.
 @MainActor
 final class Shared {
+    /// Says which paths went to the Trash.
+    static let trashed = Notification.Name("IHateFinder.itemsWereTrashed")
     let settings: Settings
     let history = History()
     /// When a key was last pressed, in whichever window.

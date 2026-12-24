@@ -7,6 +7,7 @@ enum Confirmation: Equatable {
     case openTabs(Int)
     case fullDiskAccess(String)
     case emptyTrash(Int)
+    case deleteForever(String)
     case unlock(String)
     case changeType(from: String, to: String)
 
@@ -18,7 +19,8 @@ enum Confirmation: Equatable {
             ("\(place)을(를) 볼 권한이 없습니다.",
              "시스템 설정의 ‘전체 디스크 접근 권한’에서 IHateFinder를 켜고 앱을 다시 실행하십시오. 지금 설정을 여시겠습니까?", "설정 열기")
         case .emptyTrash(let count):
-            ("휴지통에 있는 항목 \(count)개를 영구히 지우시겠습니까?", "숨김 항목을 포함한 개수입니다. 지운 항목은 되돌릴 수 없습니다.", "비우기")
+            ("휴지통에 있는 항목 \(count)개를 영구히 지우시겠습니까?", "숨김 항목과 다른 디스크, iCloud Drive에서 버린 항목을 포함한 개수입니다. 지운 항목은 되돌릴 수 없습니다.", "비우기")
+        case .deleteForever(let name): ("\(name)을(를) 영구히 지우시겠습니까?", "지운 항목은 되돌릴 수 없습니다.", "영구히 지우기")
         case .unlock(let name): ("\(name)은(는) 잠긴 항목입니다. 잠금을 풀고 계속하시겠습니까?", "", "잠금 풀고 계속")
         case let .changeType(old, new):
             ("확장자를 \(Self.quoted(old))에서 \(Self.quoted(new))(으)로 바꾸시겠습니까?", "바꾸면 파일이 다른 앱에서 열리거나 열리지 않을 수 있습니다.", "바꾸기")
@@ -27,14 +29,22 @@ enum Confirmation: Equatable {
 
     private static func quoted(_ type: String) -> String { type.isEmpty ? "‘없음’" : "‘.\(type)’" }
 
-    /// Return accepts, except when that would delete for good. Esc always declines.
+    /// Deleted items are gone for good, so Return does not stand for that.
+    private var deletes: Bool {
+        switch self {
+        case .emptyTrash, .deleteForever: true
+        default: false
+        }
+    }
+
+    /// Return accepts, except when that would delete. Esc always declines.
     @MainActor
     func dialog() -> NSAlert {
         let alert = NSAlert()
         (alert.messageText, alert.informativeText) = (question.message, question.info)
         let accept = alert.addButton(withTitle: question.action)
         alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
-        if case .emptyTrash = self {
+        if deletes {
             alert.alertStyle = .critical
             accept.hasDestructiveAction = true
             accept.keyEquivalent = ""

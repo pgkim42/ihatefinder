@@ -226,6 +226,7 @@ extension BrowserWindowController {
         [left, right].forEach { $0.follow(outcomes) }
         updateSelection(after: operation, outcomes)
         operation.finish(outcomes)
+        tellTrashed(outcomes)
         reload(with: operation.changesItems || operation.selectsResults ? outcomes : [])
         if let report = report(outcomes) {
             alert("파일 작업 결과 · \(report.summary)", details: report.details, since: operation.asked, offer: operation.offer(outcomes))
@@ -250,6 +251,20 @@ extension BrowserWindowController {
             } else if let next = place.next, !place.selection.isDisjoint(with: gone) {
                 place.pane.selectAfterReload([next])
             }
+        }
+    }
+
+    private func tellTrashed(_ outcomes: [Outcome]) {
+        let ops = focused.session.ops
+        let trashed = Set(outcomes.filter { $0.destination.map(ops.isInTrash) == true }.map(\.source.standardizedFileURL.path))
+        if !trashed.isEmpty { NotificationCenter.default.post(name: Shared.trashed, object: shared, userInfo: ["paths": trashed]) }
+    }
+
+    /// No pane stays in a folder that was just thrown away, in whichever window that was.
+    @objc func leaveTrashed(_ notification: Notification) {
+        guard let trashed = notification.userInfo?["paths"] as? Set<String> else { return }
+        for pane in [left, right] where FileOperation.isInside(pane.session.url, trashed) {
+            pane.navigate(to: BrowserSession.nearestFolder(above: pane.session.url))
         }
     }
 

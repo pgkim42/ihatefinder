@@ -86,7 +86,8 @@ extension BrowserWindowController {
 
     private func trashedMenu() -> [[NSMenuItem]] {
         [[Self.item("열기", #selector(openSelection)), Self.item("미리보기 (Space)", #selector(preview))],
-         [Self.item("이름 바꾸기 (F2)", #selector(beginRename)), Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:)))],
+         [Self.item("원래 위치로 되돌리기", #selector(putBack)), Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:)))],
+         [Self.item("영구히 지우기… (Delete)", #selector(deleteForever))],
          [Self.item("경로 복사", #selector(copyPath(_:))), Self.item("정보 보기", #selector(showInfo))]]
     }
 

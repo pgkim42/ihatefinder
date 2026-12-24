@@ -12,7 +12,7 @@ extension BrowserWindowController {
         static let forward = Need(rawValue: 1 << 9), notRoot = Need(rawValue: 1 << 10), pasteable = Need(rawValue: 1 << 11)
         static let newFavorite = Need(rawValue: 1 << 12), undoable = Need(rawValue: 1 << 13), redoable = Need(rawValue: 1 << 14)
         static let outsideTrash = Need(rawValue: 1 << 15), foldersOnly = Need(rawValue: 1 << 16), remote = Need(rawValue: 1 << 17)
-        static let downloaded = Need(rawValue: 1 << 18)
+        static let downloaded = Need(rawValue: 1 << 18), trashed = Need(rawValue: 1 << 20)
         static let elsewhere = Need(rawValue: 1 << 21), package = Need(rawValue: 1 << 22), rows = Need(rawValue: 1 << 23)
         /// Free to change files in the shown folder.
         static let ready: Need = [.notEditing, .listed, .notNavigating]
@@ -23,8 +23,9 @@ extension BrowserWindowController {
         #selector(goBack): [.back, .notEditing], #selector(goForward): [.forward, .notEditing], #selector(goUp): [.notRoot, .notEditing],
         #selector(refresh): [.notNavigating, .notEditing], #selector(newFolder(_:)): [.ready, .folder], #selector(newTextFile(_:)): [.ready, .folder],
         #selector(paste(_:)): [.ready, .folder, .pasteable], #selector(cut(_:)): [.ready, .selection], #selector(copy(_:)): [.ready, .selection],
-        #selector(trash): [.ready, .selection, .outsideTrash],
-        #selector(beginRename): [.ready, .single], #selector(compress): [.ready, .single, .outsideTrash],
+        #selector(trash): [.ready, .selection], #selector(deleteForever): [.ready, .trashed], #selector(putBack): [.ready, .trashed],
+        // Under another name an item in the Trash would not find its way back.
+        #selector(beginRename): [.ready, .single, .outsideTrash], #selector(compress): [.ready, .single, .outsideTrash],
         #selector(copyToOther): [.ready, .dual, .selection], #selector(moveToOther): [.ready, .dual, .selection],
         #selector(openSelection): .selection, #selector(openWith(_:)): .selection, #selector(chooseApp): .selection, #selector(alwaysOpenWith(_:)): .selection,
         #selector(preview): [.notEditing, .selection], #selector(revealOriginal): [.elsewhere, .single], #selector(showContents): .package,
@@ -43,7 +44,7 @@ extension BrowserWindowController {
         let count = selection.count
         let holding: [(Need, Bool)] = [
             (.notEditing, !pane.isRenaming), (.listed, pane.session.state != nil), (.notNavigating, !pane.session.isNavigating),
-            (.folder, !pane.isSearching && !pane.isInTrash), (.outsideTrash, !pane.isInTrash),
+            (.folder, !pane.isSearching && !pane.isInTrash), (.outsideTrash, !pane.isInTrash), (.trashed, count > 0 && pane.isTrashItself),
             (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual), (.rows, !pane.rows.isEmpty),
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
             (.pasteable, clipboard.hasFiles), (.newFavorite, pane.session.state != nil && !newFavorites(nil).isEmpty),
@@ -68,6 +69,8 @@ extension BrowserWindowController {
             // Only a move into the Trash means something, and not for items already there.
             if other.isInTrash, action == #selector(copyToOther) || focused.isInTrash { return false }
         }
+        // Things deep inside the Trash can only go together with what they are in.
+        if action == #selector(trash), focused.isInTrash, !focused.isTrashItself { return false }
         return state.isSuperset(of: Self.needs[action] ?? [])
     }
 
@@ -97,6 +100,8 @@ extension BrowserWindowController {
         if action == #selector(addFavorite(_:)), item.title.hasSuffix(" 폴더를 즐겨찾기에 추가") {
             item.title = (focused.selection.contains(where: \.isDirectory) ? "선택한" : "현재") + " 폴더를 즐겨찾기에 추가"
         }
+        // Its key deletes for good there, which has an item of its own.
+        if action == #selector(trash), focused.isTrashItself { return false }
         return place(of: item).map { canPerform(action, at: $0) } ?? canPerform(action)
     }
 

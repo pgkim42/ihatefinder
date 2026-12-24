@@ -53,8 +53,8 @@ extension AppDelegate {
         .init("현재 폴더를 즐겨찾기에 추가", #selector(Browser.addFavorite(_:))), .init("공유…", #selector(Browser.share)),
         .init("AirDrop으로 보내기", #selector(Browser.airDrop)), .init("지금 내려받기", #selector(Browser.download)),
         .init("내려받은 항목 제거", #selector(Browser.evict)), .line,
-        .init("휴지통으로 옮기기 (Delete)", #selector(Browser.trash)),
-        .init("휴지통 비우기…", #selector(Browser.emptyTrash), "\u{8}", [.command, .shift]),
+        .init("휴지통으로 옮기기 (Delete)", #selector(Browser.trash)), .init("원래 위치로 되돌리기", #selector(Browser.putBack)),
+        .init("영구히 지우기… (Delete)", #selector(Browser.deleteForever)), .init("휴지통 비우기…", #selector(Browser.emptyTrash), "\u{8}", [.command, .shift]),
     ]
 
     private static let editEntries: [Entry] = [

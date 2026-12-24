@@ -14,9 +14,9 @@ public struct FileOps: Sendable {
     /// Every trip to the Trash goes through this seam. Returns where the item went.
     public var trash: @Sendable (URL) throws -> URL
     public var sameVolume: @Sendable (URL, URL) -> Bool
-    /// The user's Trash, and the folders where other disks keep their trashed items.
+    /// The user's Trash, and the folders where other disks and cloud services keep their trashed items.
     public var trashFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
-    public var otherTrashes: @Sendable () -> [URL] = { FileOps.mountedTrashes() }
+    public var otherTrashes: @Sendable () -> [URL] = { FileOps.mountedTrashes() + FileOps.cloudTrashes() }
     public var cloudDrive = FileOps.systemCloudDrive
     public var freeSpace: @Sendable (URL) -> Int64 = { Volume($0).free }
     public var download: @Sendable (URL) throws -> Void = { try FileManager.default.startDownloadingUbiquitousItem(at: $0) }
@@ -55,7 +55,7 @@ public struct FileOps: Sendable {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    /// A folder's items. As in Finder, Applications includes the apps macOS keeps apart, and the Trash includes that of other disks.
+    /// A folder's items. As in Finder, Applications includes the apps macOS keeps apart, and the Trash includes that of other disks and of clouds.
     public func list(_ folder: URL, includeHidden: Bool) throws -> [FileEntry] {
         // Asking every file about iCloud is only worth it where iCloud is.
         let inCloud = (try? folder.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
@@ -98,7 +98,8 @@ public struct FileOps: Sendable {
     /// Whether an item is a Trash folder or lies in one. Its path alone tells.
     public func isInTrash(_ url: URL) -> Bool {
         if url.path == trashFolder.path || url.path.hasPrefix(trashFolder.path + "/") { return true }
-        return url.pathComponents.contains(".Trashes")
+        let parts = url.pathComponents
+        return parts.contains(".Trashes") || parts.indices.contains { parts[$0] == ".Trash" && Self.isCloud(parts[..<$0]) }
     }
 
     /// `새 폴더` or `새 텍스트 문서.txt`, numbered from (2) when taken.
@@ -182,6 +183,9 @@ public struct FileOps: Sendable {
         let read = { (folder: URL) in try names(in: folder).filter { $0 != ".DS_Store" }.map { Mark(folder.appendingPathComponent($0)) } }
         return try read(trashFolder) + otherTrashes().flatMap { (try? read($0)) ?? [] }
     }
+
+    /// Items of the Trash that someone picked, each with its identity.
+    public func trashedItems(_ urls: [URL]) -> [Mark] { urls.map(Mark.init) }
 
     /// The only place that deletes for good. Takes exactly the items that were listed: something else that has
     /// taken a name since then stays. Goes on after a failure, since the items do not depend on each other.
