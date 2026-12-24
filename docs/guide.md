@@ -220,7 +220,7 @@ Right-click the list for **새로 만들기** (New), which creates items in the 
 
 Finder and IHateFinder use the system file clipboard. Files copied from another app are pasted as copies, not moves. A screenshot or a picture copied from the web is pasted as a PNG file. To paste into a folder of the list, right-click it.
 
-Drag items onto a folder, the other list, the sidebar, or a folder in the toolbar. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
+Drag items onto a folder, the other list, the sidebar, or a folder in the toolbar. On the same disk, the default action is a move. Across disks, it is a copy. Hold Control or Option to copy, or Shift or Command to move. Dragging from this app to another one always copies. You can also drag in attachments from Mail and pictures from Photos.
 
 Copying an item into its own folder makes a numbered duplicate without asking. If a name is already in use in another folder, choose one option:
 
@@ -267,7 +267,7 @@ Choose **휴지통 비우기…** (Empty Trash) in the **파일** menu, press Co
 | Command-Z or Control-Z | Undo the last file operation. |
 | Command-Shift-Z or Control-Y | Redo what you undid. |
 
-You can undo moving to the Trash, putting back, renaming, moving, copying, duplicating, making links, creating items, grouping items into a new folder, pasting a picture, and compressing. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
+You can undo moving to the Trash, putting back, renaming, moving, copying, duplicating, making links, creating items, grouping items into a new folder, pasting a picture, taking in attachments, and compressing. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
 
 Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the history. Resolve the problem and press Command-Z again, or discard that entry in the result dialog.
 

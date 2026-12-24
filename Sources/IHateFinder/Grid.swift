@@ -23,9 +23,9 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
         allowsMultipleSelection = true
         dataSource = pane
         delegate = pane
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(DragReader.types)
         setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        setDraggingSourceOperationMask(.copy, forLocal: false)
+        setDraggingSourceOperationMask(FileTableView.elsewhere, forLocal: false)
     }
 
     func show(pictureSize size: Double) {
@@ -128,6 +128,12 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
     override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
         startedDrag = true
         return super.beginDraggingSession(with: items, event: event, source: source)
+    }
+
+    override func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
+
+    override func draggingUpdated(_ info: any NSDraggingInfo) -> NSDragOperation {
+        pane?.drag.hasNews() == true ? super.draggingEntered(info) : super.draggingUpdated(info)
     }
 
     /// The list's menu, for the item under the pointer. Control-click picks items instead, as in the list.
@@ -343,13 +349,17 @@ extension FilePaneController: NSCollectionViewDataSource, NSCollectionViewDelega
     func collectionView(_ collectionView: NSCollectionView, validateDrop info: any NSDraggingInfo,
                         proposedIndexPath path: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
                         dropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
-        let row = path.pointee.item
-        let onFolder = dropOperation.pointee == .on && rows.indices.contains(row) && rows[row].isDirectory
-        if !onFolder {
+        let drop = drop(info, row: dropOperation.pointee == .on ? path.pointee.item : -1)
+        if drop?.isInside != true {
             path.pointee = NSIndexPath(forItem: rows.count, inSection: 0)
             dropOperation.pointee = .before
         }
-        return drop(info, row: onFolder ? row : -1)?.operation ?? []
+        return drop?.operation ?? []
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, endedAt point: NSPoint,
+                        dragOperation operation: NSDragOperation) {
+        dragEnded(session, operation)
     }
 
     func collectionView(_ collectionView: NSCollectionView, acceptDrop info: any NSDraggingInfo, indexPath: IndexPath,

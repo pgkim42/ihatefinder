@@ -33,6 +33,7 @@ final class PlacesTests: BrowserTestCase {
         XCTAssertEqual(names(left), ["b.txt"])
         XCTAssertEqual(names(right), ["a.txt", "b.txt"])
         XCTAssertEqual(browser.undoTitle, "복사")
+        XCTAssertEqual(drop(FakeDrag([b], everything), on: target, at: 0), [], "between two of the folders in it is not in it")
     }
 
     func testDroppingOnTheTrashTrashesAndNeverCopies() async throws {
@@ -40,6 +41,9 @@ final class PlacesTests: BrowserTestCase {
         let trash = try node(bin)
         XCTAssertEqual(drop(FakeDrag([a], .copy), on: trash), [])
         XCTAssertEqual(drop(FakeDrag([try file("bin/old.txt")], everything), on: trash), [], "it is already there")
+        let own = FakeDrag([a], everything)
+        own.draggingSource = browser.left.table
+        XCTAssertEqual(browser.tree.drag.operation(own, onto: bin, ops: browser.tree.ops, keys: .option), [], "whoever holds that key wants to keep the file")
         await settle { [self] in XCTAssertEqual(drop(FakeDrag([a], everything), on: trash), .move) }
         XCTAssertEqual(names(left), [])
         XCTAssertEqual(browser.undoTitle, "휴지통으로 보내기")
@@ -194,10 +198,12 @@ final class FakeDrag: NSObject, NSDraggingInfo {
     let draggingSourceOperationMask: NSDragOperation
     let draggingSequenceNumber: Int
     let draggingDestinationWindow: NSWindow? = nil
-    let draggingLocation = NSPoint.zero
+    /// In the window.
+    var draggingLocation = NSPoint.zero
     let draggedImageLocation = NSPoint.zero
     let draggedImage: NSImage? = nil
-    let draggingSource: Any? = nil
+    /// Nothing when it comes from another app.
+    var draggingSource: Any?
     let springLoadingHighlight = NSSpringLoadingHighlight.none
     var draggingFormation = NSDraggingFormation.default
     var animatesToDestination = false

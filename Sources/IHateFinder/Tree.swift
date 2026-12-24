@@ -96,7 +96,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outline.target = self
         outline.action = #selector(clicked)
         outline.onOpen = { [weak self] in self?.openSelected() }
-        outline.registerForDraggedTypes([.fileURL, Self.favoriteType])
+        outline.hasNews = { [weak self] in self?.drag.hasNews() == true }
+        outline.registerForDraggedTypes(DragReader.types + [Self.favoriteType])
         let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.hasVerticalScroller = true

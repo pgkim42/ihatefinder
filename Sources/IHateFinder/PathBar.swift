@@ -71,7 +71,7 @@ final class PathBar: NSPathControl, NSMenuDelegate {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         guard let pane, let plan = plan(sender) else { return false }
-        pane.browser?.transfer(pane.drag.files(sender), to: plan.folder, move: plan.operation == .move)
+        pane.browser?.receive(sender, pane.drag, into: plan.folder, move: plan.operation == .move)
         return true
     }
 }

@@ -25,6 +25,7 @@ extension BrowserWindowController: NSMenuDelegate {
             guard let self else { return }
             switch drop {
             case let .files(urls, folder, move): transfer(urls, to: folder, move: move)
+            case let .promises(info, folder): receive(info, tree.drag, into: folder, move: false)
             case let .favorites(urls, index): placeFavorites(urls, at: index)
             }
         }

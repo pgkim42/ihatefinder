@@ -4,6 +4,8 @@ import IHateFinderCore
 /// The sidebar's tree. Return opens the selected folder, letters find one, and Tab or Esc gives the keyboard back to the files.
 final class SidebarView: NSOutlineView {
     var onOpen: (() -> Void)?
+    /// Whether a drag over it has to be looked at again.
+    var hasNews: (() -> Bool)?
     private var typing = TypeSelection()
 
     override func becomeFirstResponder() -> Bool {
@@ -14,6 +16,10 @@ final class SidebarView: NSOutlineView {
     override func resignFirstResponder() -> Bool {
         redrawSelection()
         return super.resignFirstResponder()
+    }
+
+    override func draggingUpdated(_ info: any NSDraggingInfo) -> NSDragOperation {
+        hasNews?() == true ? super.draggingEntered(info) : super.draggingUpdated(info)
     }
 
     override func keyDown(with event: NSEvent) {

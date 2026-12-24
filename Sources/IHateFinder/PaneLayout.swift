@@ -44,7 +44,7 @@ extension FilePaneController {
         pathControl.target = self
         pathControl.action = #selector(openPathComponent)
         pathControl.setDraggingSourceOperationMask([], forLocal: true)
-        pathControl.registerForDraggedTypes([.fileURL])
+        pathControl.registerForDraggedTypes(DragReader.types)
         root.pin(listLayout())
         (emptyMessage.font, emptyMessage.textColor, emptyMessage.alignment) = (Studio.nameFont, Studio.muted, .center)
         emptyMessage.translatesAutoresizingMaskIntoConstraints = false

@@ -95,26 +95,46 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
-        let onFolder = rows.indices.contains(row) && rows[row].isDirectory
-        tableView.setDropRow(onFolder ? row : -1, dropOperation: onFolder ? .on : .above)
-        return drop(info, row: onFolder ? row : -1)?.operation ?? []
+        // Near the edge of a row AppKit means the place between two, which a folder does not have.
+        let row = operation == .on ? row : tableView.row(at: tableView.convert(info.draggingLocation, from: nil))
+        let drop = drop(info, row: row)
+        tableView.setDropRow(drop?.isInside == true ? row : -1, dropOperation: drop?.isInside == true ? .on : .above)
+        return drop?.operation ?? []
     }
 
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
         accept(info, row: dropOperation == .on ? row : -1)
     }
 
+    /// The Trash in the Dock leaves it to this app to throw away what was dropped there.
+    func dragEnded(_ session: NSDraggingSession, _ operation: NSDragOperation) {
+        guard operation == .delete else { return }
+        let urls = session.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let ops = self.session.ops
+        if !urls.isEmpty, !urls.contains(where: ops.isInTrash) { browser?.moveToTrash(urls) }
+    }
+
     func accept(_ info: NSDraggingInfo, row: Int) -> Bool {
         guard let drop = drop(info, row: row) else { return false }
-        browser?.transfer(drag.files(info), to: drop.folder, move: drop.operation == .move)
+        browser?.receive(info, drag, into: drop.folder, move: drop.operation == .move)
         return true
     }
 
-    /// One decision for the cursor and the action.
-    func drop(_ info: NSDraggingInfo, row: Int) -> (folder: URL, operation: NSDragOperation)? {
-        let folder = rows.indices.contains(row) && rows[row].isDirectory ? rows[row].url : session.url
+    /// Where files go that are let go on a row, or on empty space, and how. One decision for the pointer and the action.
+    func drop(_ info: NSDraggingInfo, row: Int) -> (folder: URL, isInside: Bool, operation: NSDragOperation)? {
+        let entry = rows.indices.contains(row) ? rows[row] : nil
+        // Letting go on one of the dragged items takes the drag back.
+        if let entry, drag.carries(entry.url, info) { return nil }
+        let landing = entry.map { drag.landing(on: $0, info) } ?? .beside
+        let folder: URL? = switch landing {
+        case .inside(let folder): folder
+        // Results of a search are not all in one folder.
+        case .beside: isSearching ? nil : session.url
+        case .unknown: nil
+        }
+        guard let folder else { return nil }
         let operation = drag.operation(info, onto: folder, ops: session.ops)
-        return operation.isEmpty ? nil : (folder, operation)
+        return operation.isEmpty ? nil : (folder, landing != .beside, operation)
     }
 
     // MARK: Context menu
@@ -268,9 +288,9 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
         rowHeight = 32
         intercellSpacing = .zero
         columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(DragReader.types)
         setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        setDraggingSourceOperationMask(.copy, forLocal: false)
+        setDraggingSourceOperationMask(Self.elsewhere, forLocal: false)
         menu = NSMenu()
         menu?.delegate = pane
         showColumns(pane.settings.current, inTrash: false, searching: false)
@@ -358,6 +378,22 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
     override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
         startedDrag = true
         return super.beginDraggingSession(with: items, event: event, source: source)
+    }
+
+    /// Which keys copy and which move is decided where the files are dropped.
+    override func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
+
+    /// What other apps may do with files from here: copy them, and the Dock throw them away. They do not see the keys, so Finder would move
+    /// a file that someone wants to copy.
+    static let elsewhere: NSDragOperation = [.copy, .delete]
+
+    override func draggingUpdated(_ info: any NSDraggingInfo) -> NSDragOperation {
+        pane?.drag.hasNews() == true ? super.draggingEntered(info) : super.draggingUpdated(info)
+    }
+
+    override func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+        super.draggingSession(session, endedAt: point, operation: operation)
+        pane?.dragEnded(session, operation)
     }
 
     override func scrollWheel(with event: NSEvent) {

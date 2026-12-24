@@ -35,7 +35,7 @@ final class Restraints {
 }
 
 /// Takes off everything that keeps an item and what is in it from being removed by their owner.
-func loosen(_ item: URL) {
+public func loosen(_ item: URL) {
     _ = Restraints(takenOff: item)
     guard (try? Stat(item.path))?.isDirectory == true else { return }
     for child in (try? FolderWalk.read(item.path)) ?? [] { loosen(item.appendingPathComponent(child.name)) }
