@@ -69,7 +69,7 @@ extension BrowserWindowController {
 
     private func aboutItems() -> [NSMenuItem] {
         let state = facts
-        var items = [Self.item("경로 복사", #selector(copyPath(_:))), Self.item("정보 보기", #selector(showInfo))]
+        var items = [Self.item("경로 복사", #selector(copyPath(_:))), Self.item("정보 보기", #selector(showInfo(_:)))]
         if state.isSuperset(of: [.elsewhere, .single]) {
             items.append(Self.item(focused.isSearching ? "원래 폴더에서 보기" : "원본 위치 보기", #selector(revealOriginal)))
         }
@@ -89,7 +89,7 @@ extension BrowserWindowController {
         [[Self.item("열기", #selector(openSelection)), Self.item("미리보기 (Space)", #selector(preview))],
          [Self.item("원래 위치로 되돌리기", #selector(putBack)), Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:)))],
          [Self.item("영구히 지우기… (Delete)", #selector(deleteForever))],
-         [Self.item("경로 복사", #selector(copyPath(_:))), Self.item("정보 보기", #selector(showInfo))]]
+         [Self.item("경로 복사", #selector(copyPath(_:))), Self.item("정보 보기", #selector(showInfo(_:)))]]
     }
 
     private func folderMenu() -> [[NSMenuItem]] {
@@ -97,7 +97,7 @@ extension BrowserWindowController {
         guard !focused.isInTrash else { return [looks, [Self.item("휴지통 비우기…", #selector(emptyTrash))]] }
         return [
             looks, [Self.item("붙여넣기", #selector(paste(_:)))], [makingItem],
-            [Self.item("터미널에서 열기", #selector(openInTerminal(_:))), Self.item("경로 복사", #selector(copyPath(_:))),
+            [Self.item("터미널에서 열기", #selector(openInTerminal(_:))), Self.item("경로 복사", #selector(copyPath(_:))), Self.item("정보 보기", #selector(showInfo(_:))),
              Self.item("현재 폴더를 즐겨찾기에 추가", #selector(addFavorite(_:)))],
         ]
     }
@@ -136,7 +136,7 @@ extension BrowserWindowController {
         }
         let opening = [("새 탭에서 열기", #selector(openInNewTab(_:))), ("새 창에서 열기", #selector(openInNewWindow(_:)))]
         let using = [("‘\(folder.lastPathComponent)’에 붙여넣기", #selector(paste(_:))), ("새 폴더", #selector(newFolder(_:)))]
-        let about = [("터미널에서 열기", #selector(openInTerminal(_:))), ("경로 복사", #selector(copyPath(_:)))]
+        let about = [("터미널에서 열기", #selector(openInTerminal(_:))), ("경로 복사", #selector(copyPath(_:))), ("정보 보기", #selector(showInfo(_:)))]
         return [[open]] + [opening, using, about, own].map { $0.map { Self.item($0.0, $0.1, folder) } }
     }
 

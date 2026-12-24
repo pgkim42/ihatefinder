@@ -210,7 +210,7 @@ public struct FileOps: Sendable {
             } catch {
                 let lacksTrash = [.featureUnsupported, .fileWriteVolumeReadOnly].contains((error as? CocoaError)?.code)
                 let hint = lacksTrash ? "\n이 디스크는 휴지통을 지원하지 않을 수 있습니다."
-                    : locked([url]).isEmpty ? "" : "\n잠긴 항목입니다. Finder에서 잠금을 푼 뒤 다시 시도하십시오."
+                    : locked([url]).isEmpty ? "" : "\n잠긴 항목입니다. 정보 보기에서 잠금을 푼 뒤 다시 시도하십시오."
                 throw Problem("‘\(url.lastPathComponent)’을(를) 휴지통으로 보내지 못했습니다. 아무것도 지우지 않았습니다. (\(error.localizedDescription))\(hint)", endsAll: lacksTrash)
             }
         }

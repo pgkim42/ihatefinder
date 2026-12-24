@@ -93,7 +93,7 @@ extension FileOps {
     func put(_ source: URL, at target: URL, move: Bool, replace: Bool, job: FileJob) throws -> Outcome {
         let local = sameVolume(source, target.deletingLastPathComponent())
         if let item = locked((move ? [source] : []) + (replace ? [target] : [])).first {
-            throw Problem("‘\(item.lastPathComponent)’은(는) 잠긴 항목입니다. Finder에서 잠금을 푼 뒤 다시 시도하십시오.")
+            throw Problem("‘\(item.lastPathComponent)’은(는) 잠긴 항목입니다. 정보 보기에서 잠금을 푼 뒤 다시 시도하십시오.")
         }
         if move, local, !replace {
             job.phase(.committing)

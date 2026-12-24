@@ -128,6 +128,11 @@ final class ModelTests: XCTestCase {
         let fileRows = Dictionary(uniqueKeysWithValues: infoRows(file))
         XCTAssertEqual(fileRows["권한"], "rw-r----- (640)")
         XCTAssertEqual(fileRows["크기"], sizeText(5))
+        XCTAssertNil(fileRows["전체 공간"])
+        XCTAssertTrue(Set(["전체 공간", "사용 가능", "형식"]).isSubset(of: infoRows(URL(fileURLWithPath: "/")).map(\.0)), "a disk says what fits")
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        XCTAssertEqual(infoRows(link).first { $0.0 == "원본" }?.1.hasSuffix("/a.txt"), true)
         XCTAssertEqual(infoRows(folder.appendingPathComponent("missing")).last?.1, "정보를 읽지 못했습니다.")
     }
 

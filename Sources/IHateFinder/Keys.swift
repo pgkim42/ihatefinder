@@ -55,7 +55,7 @@ struct KeyBinding {
         .init(51, .command, .list, #selector(Browser.trash)), .init(117, [], .list, #selector(Browser.trash)),
         .init("d", .control, .list, #selector(Browser.trash)), .init(36, [], .list, #selector(Browser.openSelection)),
         .init(76, [], .list, #selector(Browser.openSelection)), .init(125, .command, .list, #selector(Browser.openSelection)),
-        .init(36, .option, .list, #selector(Browser.showInfo)), .init(36, .command, .list, #selector(Browser.openBehind)),
+        .init(36, .option, .list, #selector(Browser.showInfo(_:))), .init(36, .command, .list, #selector(Browser.openBehind)),
         .init(36, .control, .list, #selector(Browser.openBehind)), .init("c", [.control, .shift], .outsideText, #selector(Browser.copyPath(_:))),
         .init("c", [.command, .option], .outsideText, #selector(Browser.copyPath(_:))),
         .init(109, .shift, .list, #selector(Browser.showMenu)), .init(110, [], .list, #selector(Browser.showMenu)),

@@ -174,13 +174,13 @@ Closing the last window quits the app. Finish or cancel file operations before c
 |---|---|
 | Space or Command-Y | Open or close Quick Look for the selection. In the menu it is **미리보기 (Space)** (Preview). |
 | Option-P | Show or hide the preview panel. |
-| Option-Return | Show information about one selected item. |
+| Option-Return or Command-I | Show information about the selection. |
 
 While Quick Look is open, the arrow keys go on to the next item, and you can open items, rename them, or move them to the Trash. While you page through several selected items, shortcuts apply only to the one on screen, even Command-C and Command-X. Esc closes Quick Look.
 
 The preview panel appears on the right while one list is shown. It stays hidden in a narrow or low window.
 
-The info sheet shows the name, kind, dates, path, and permissions. It also shows a file's size or a folder's immediate item count. It does not calculate the total size of a folder or change permissions. App and other package sizes come from Spotlight; `—` or a missing size means Spotlight has no record.
+The info sheet shows the name, kind, size, dates, path, and permissions. A folder's contents are added up for its size. With several items selected it shows their total size, and with none selected it describes the current folder. **잠금** (Locked) protects an item from being changed or deleted.
 
 In the list, the sizes of apps and other packages come from Spotlight; `—` means Spotlight has no record.
 

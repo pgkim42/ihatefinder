@@ -104,25 +104,6 @@ extension BrowserWindowController {
     @objc func sortAscending() { focused.sort(ascending: true) }
     @objc func sortDescending() { focused.sort(ascending: false) }
 
-    @objc func showInfo() {
-        guard let url = focused.selectedURLs.first else { return }
-        let alert = NSAlert()
-        alert.messageText = url.lastPathComponent
-        alert.icon = NSWorkspace.shared.icon(forFile: url.path)
-        alert.addButton(withTitle: "닫기")
-        let rows = Studio.column([Studio.label("읽는 중…")]).size(width: 460)
-        alert.accessoryView = rows
-        background({ infoRows(url) }, then: { result in
-            rows.setViews((try? result.get())?.map { label, value in
-                let detail = Studio.label(value, color: Studio.ink)
-                detail.isSelectable = true
-                detail.lineBreakMode = .byCharWrapping
-                return Studio.row([Studio.label(label, font: Studio.headerFont).size(width: 72), detail], spacing: 12)
-            } ?? [], in: .top)
-        })
-        if let window { alert.beginSheetModal(for: window) }
-    }
-
     @objc func preview() {
         window?.makeFirstResponder(focused.list)
         focused.toggleQuickLook()

@@ -31,7 +31,6 @@ extension BrowserWindowController {
         #selector(copyToOther): [.ready, .dual, .selection], #selector(moveToOther): [.ready, .dual, .selection],
         #selector(openSelection): .selection, #selector(openWith(_:)): .selection, #selector(chooseApp): .selection, #selector(alwaysOpenWith(_:)): .selection,
         #selector(preview): [.notEditing, .selection], #selector(revealOriginal): [.elsewhere, .single], #selector(showContents): .package,
-        #selector(showInfo): .single,
         #selector(addFavorite(_:)): .newFavorite,
         #selector(undoFileOperation): [.undoable, .notEditing], #selector(redoFileOperation): [.redoable, .notEditing],
         #selector(openInNewTab(_:)): .foldersOnly, #selector(openInNewWindow(_:)): .foldersOnly,

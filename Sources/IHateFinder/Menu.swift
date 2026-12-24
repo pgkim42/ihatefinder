@@ -50,7 +50,7 @@ extension AppDelegate {
         .init("새 탭에서 열기", #selector(Browser.openInNewTab(_:))), .init("새 창에서 열기", #selector(Browser.openInNewWindow(_:))),
         .init("패키지 내용 보기", #selector(Browser.showContents)), .init("터미널에서 열기", #selector(Browser.openInTerminal(_:))),
         .init("Finder에서 열기", #selector(Browser.openInFinder(_:))), .line,
-        .init("이름 바꾸기 (F2)", #selector(Browser.beginRename)),
+        .init("정보 보기", #selector(Browser.showInfo(_:)), "i"), .init("이름 바꾸기 (F2)", #selector(Browser.beginRename)),
         .init("복제", #selector(Browser.duplicate), "d"), .init("바로가기 만들기", #selector(Browser.makeLinks)),
         .init("압축", #selector(Browser.compress)), .line,
         .init("현재 폴더를 즐겨찾기에 추가", #selector(Browser.addFavorite(_:))), .init("공유…", #selector(Browser.share)),
