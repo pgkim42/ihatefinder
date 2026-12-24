@@ -4,6 +4,9 @@ BIN = $(APP)/Contents/MacOS
 DIST = dist
 RELEASE_APP = $(DIST)/$(APP)
 RELEASE_FLAGS = -c release --arch arm64 --arch x86_64
+# The system forgets what an app may read when its signature changes, as an ad-hoc one does with every build.
+# Name a certificate from your keychain to keep the permissions: make run SIGN="Apple Development"
+SIGN ?= -
 VERSION ?= $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Support/Info.plist)
 BUILD ?= 1
 DMG = $(DIST)/IHateFinder-$(VERSION).dmg
@@ -30,12 +33,12 @@ build:
 	cp .build/debug/IHateFinder $(BIN)/IHateFinder
 	cp Support/AppIcon.icns $(APP)/Contents/Resources/
 	cp Support/Info.plist $(APP)/Contents/Info.plist
-	codesign --force --deep --sign - $(APP)
+	codesign --force --deep --sign "$(SIGN)" $(APP)
 
 run: build
 	open $(APP)
 
-# Universal (Apple Silicon + Intel) build with an ad-hoc signature.
+# Universal (Apple Silicon + Intel) build.
 release-app:
 	swift build $(RELEASE_FLAGS)
 	rm -rf $(RELEASE_APP)
@@ -45,7 +48,7 @@ release-app:
 	cp Support/Info.plist $(RELEASE_APP)/Contents/Info.plist
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" $(RELEASE_APP)/Contents/Info.plist
 	plutil -replace CFBundleVersion -string "$(BUILD)" $(RELEASE_APP)/Contents/Info.plist
-	codesign --force --deep --sign - $(RELEASE_APP)
+	codesign --force --deep --sign "$(SIGN)" $(RELEASE_APP)
 
 dmg: release-app
 	rm -rf $(DIST)/dmg $(DMG)

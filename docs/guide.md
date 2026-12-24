@@ -32,7 +32,7 @@ After you install a new version, macOS can ask again for access to your folders.
 
 macOS can ask for access to Desktop, Documents, Downloads, or connected disks. Choose **Allow** to browse those locations. If access is denied, the app shows an error and keeps the previous folder open.
 
-The Trash and iCloud Drive can need **Full Disk Access**. When you open one of them without that access, the app offers to open **System Settings > Privacy & Security > Full Disk Access**. Turn on IHateFinder there and reopen the app. A new build of this ad-hoc signed app can need the access again.
+The Trash and iCloud Drive can need **Full Disk Access**. When you open one of them without that access, the app offers to open **System Settings > Privacy & Security > Full Disk Access**. Turn on IHateFinder there and reopen the app. A new build of this ad-hoc signed app can need the access again. If you build it yourself, you can keep the access by signing with a certificate from your keychain, as in `make run SIGN="Apple Development"`.
 
 ## Browse folders
 
