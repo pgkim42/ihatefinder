@@ -177,11 +177,17 @@ final class BrowserTests: BrowserTestCase {
 
     func testAnOpenRequestRevealsAFileInItsFolder() async throws {
         let target = try file("other/pick.txt")
-        let request = try XCTUnwrap(OpenRequest([root.appendingPathComponent("missing"), target]))
-        XCTAssertEqual(request, .reveal(target))
-        await loaded(browser.left, until: { self.browser.left.selectedURLs == [target] }, after: { [self] in browser.handle(request) })
-        guard case .failure = OpenRequest([root.appendingPathComponent("missing")]) else { return XCTFail("expected a failure") }
-        XCTAssertEqual(OpenRequest([left]), .folder(left))
+        let missing = root.appendingPathComponent("missing")
+        XCTAssertEqual(OpenRequest.all([missing, target]), [.reveal([target])])
+        await loaded(browser.left, until: { self.browser.left.selectedURLs == [target] }, after: { [self] in browser.handle(.reveal([target])) })
+        guard case .failure? = OpenRequest.all([missing]).first else { return XCTFail("expected a failure") }
+        XCTAssertEqual(OpenRequest.all([left]), [.folder(left)])
+        XCTAssertEqual(OpenRequest.all([left], entersFolders: false), [.reveal([left])], "showing a folder means where it is")
+    }
+
+    func testAnOpenRequestTakesTheItemsOfEachFolderTogether() throws {
+        let (a, b, c) = (try file("other/a.txt"), try file("other/b.txt"), try file("left/c.txt"))
+        XCTAssertEqual(OpenRequest.all([a, c, right, b]), [.folder(right), .reveal([a, b]), .reveal([c])])
     }
 
     func testDropMovesWithinAVolumeAndCopiesAcross() {

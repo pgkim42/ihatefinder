@@ -113,10 +113,12 @@ extension AppDelegate {
         return browser
     }
 
+    /// After the last tab, or next to the one of `browser`.
     @discardableResult
-    private func addTab(_ workspace: Workspace, to browser: BrowserWindowController) -> BrowserWindowController {
+    func addTab(_ workspace: Workspace, to browser: BrowserWindowController, isNext: Bool = false) -> BrowserWindowController {
         let tab = makeBrowser(workspace)
-        if let last = browser.window?.tabGroup?.windows.last ?? browser.window, let window = tab.window { last.addTabbedWindow(window, ordered: .above) }
+        let neighbor = isNext ? browser.window : browser.window?.tabGroup?.windows.last ?? browser.window
+        if let neighbor, let window = tab.window { neighbor.addTabbedWindow(window, ordered: .above) }
         return tab
     }
 

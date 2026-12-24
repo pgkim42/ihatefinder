@@ -147,7 +147,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         paneChanged(focused)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.window?.makeFirstResponder(self.left.list)
+            // Another app may have asked for something in the other list by now.
+            self.window?.makeFirstResponder(self.focused.list)
             self.showSidebar()
             self.setDual(self.dual)
         }

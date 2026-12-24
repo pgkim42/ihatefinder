@@ -27,13 +27,14 @@ extension AppDelegate {
         static let line = Entry()
     }
 
+    static let services = "서비스"
     private static let menus: [(title: String, entries: [Entry])] = [
         ("IHateFinder", appEntries), ("파일", fileEntries), ("편집", editEntries), ("이동", goEntries), ("보기", viewEntries), ("창", windowEntries),
     ]
 
     private static let appEntries: [Entry] = [
         .init("IHateFinder에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .line,
-        .init(submenu: "터미널로 쓸 앱"), .line,
+        .init(submenu: "터미널로 쓸 앱"), .init(submenu: services), .line,
         .init("IHateFinder 가리기", #selector(NSApplication.hide(_:)), "h"),
         .init("다른 앱 가리기", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
         .init("모두 보기", #selector(NSApplication.unhideAllApplications(_:))), .line,
@@ -119,7 +120,7 @@ extension AppDelegate {
         if entry.action.map([#selector(newWindow(_:)), #selector(reopenTab(_:))].contains) == true { item.target = target }
         if let submenu = entry.submenu {
             let menu = NSMenu(title: submenu)
-            menu.delegate = target
+            if submenu != services { menu.delegate = target }
             item.submenu = menu
         }
         return item

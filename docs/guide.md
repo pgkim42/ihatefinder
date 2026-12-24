@@ -338,7 +338,9 @@ Apps that explicitly target Finder still open Finder.
 
 4. Quit and reopen apps that were already running.
 
-A request for a folder opens it in the focused list. A request for a file opens its parent folder and selects the file.
+A request to show an item opens its folder and selects the item. It uses the tab that already shows that folder, or opens a new one next to the current tab, and leaves the folder you were in alone.
+
+Without this setup you can still open folders here: choose **IHateFinder에서 열기** (Open in IHateFinder) in the Services menu of another app, drop a folder or file on the IHateFinder icon in the Dock, or run `open -a IHateFinder .` in Terminal.
 
 ### Open folders too, before macOS 26.4
 

@@ -12,23 +12,6 @@ enum IHateFinderApp {
     }
 }
 
-/// What another app asked to show, with links resolved. A folder opens; a file or package is selected in its folder.
-enum OpenRequest: Equatable {
-    case folder(URL)
-    case reveal(URL)
-    case failure(String)
-
-    /// The first item that exists decides; when none does, the first one is reported missing.
-    init?(_ urls: [URL]) {
-        guard let first = urls.first else { return nil }
-        guard let url = urls.lazy.map({ $0.resolvingSymlinksInPath() }).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
-            self = .failure("‘\(first.lastPathComponent)’을(를) 찾을 수 없습니다.\n\(first.path)")
-            return
-        }
-        self = leadsToFolder(url) ? .folder(url) : .reveal(url)
-    }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let clipboard: FileClipboard
@@ -41,7 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The windows last written to the store.
     var saved: [WindowState] = []
     var savePending = false
-    private var waiting: [OpenRequest] = []
+    /// What other apps asked for before the windows were back.
+    var waiting: [OpenRequest] = []
+    private(set) var isReady = false
     /// Test seam: a dialog that belongs to no window.
     var ask: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
 
@@ -55,24 +40,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shared = Shared(store)
     }
 
+    /// The window in use. None of them has the keyboard while another app is in front; then it is the one that lies in front of the others.
     var active: BrowserWindowController? {
-        browsers.first { $0.window == NSApp.keyWindow } ?? browsers.first { $0.window == NSApp.mainWindow } ?? browsers.last
+        let windows = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
+        return windows.lazy.compactMap { window in self.browsers.first { $0.window === window } }.first ?? browsers.last
     }
 
     /// Registered early so a cold launch by "Show in Finder" is not lost.
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleReveal(_:reply:)),
                                                      forEventClass: AEEventClass(kAEMiscStandards), andEventID: AEEventID(kAEMakeObjectsVisible))
+        NSApp.registerServicesMenuSendTypes(BrowserWindowController.serviceTypes, returnTypes: [])
         let menu = Self.mainMenu(target: self)
         NSApp.mainMenu = menu
-        // The system lists the open windows in it.
+        // The system fills one with what other apps offer and lists the open windows in the other.
+        NSApp.servicesMenu = menu.items.first?.submenu?.item(withTitle: Self.services)?.submenu
         NSApp.windowsMenu = menu.items.last?.submenu
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         restoreWindows()
-        waiting.forEach { active?.handle($0) }
+        isReady = true
+        receive(waiting)
         waiting = []
+        NSApp.servicesProvider = self
         NSApp.activate()
         cleanUp()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(cleanUp), name: NSWorkspace.didMountNotification, object: nil)
@@ -80,21 +71,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.dayChanged() }
         }
-    }
-
-    func application(_ application: NSApplication, open urls: [URL]) {
-        receive(urls)
-    }
-
-    @objc func handleReveal(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-        guard let list = event.paramDescriptor(forKeyword: keyDirectObject) else { return }
-        let items = list.descriptorType == typeAEList ? (1...max(1, list.numberOfItems)).compactMap(list.atIndex) : [list]
-        receive(items.compactMap { $0.fileURLValue ?? $0.coerce(toDescriptorType: typeFileURL)?.fileURLValue })
-    }
-
-    private func receive(_ urls: [URL]) {
-        guard let request = OpenRequest(urls) else { return }
-        if let active { active.handle(request) } else { waiting.append(request) }
     }
 
     /// What was changed today was changed yesterday now.

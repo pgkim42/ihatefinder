@@ -159,8 +159,8 @@ extension BrowserWindowController {
         switch request {
         case .failure(let message): alert(message)
         case .folder(let url): open(url)
-        case .reveal(let url):
-            focused.show([url])
+        case .reveal(let urls):
+            focused.show(urls)
             window?.makeFirstResponder(focused.list)
         }
     }
