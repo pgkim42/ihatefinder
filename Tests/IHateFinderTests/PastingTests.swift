@@ -3,7 +3,7 @@ import XCTest
 import IHateFinderCore
 @testable import IHateFinder
 
-/// Copying paths, and keys whose meaning depends on what is open.
+/// Copying paths and pictures, and keys whose meaning depends on what is open.
 @MainActor
 final class PastingTests: BrowserTestCase {
     private typealias Browser = BrowserWindowController
@@ -18,6 +18,30 @@ final class PastingTests: BrowserTestCase {
         let decomposed = left.appendingPathComponent("한글.txt".decomposedStringWithCanonicalMapping)
         tab.copyPath(Browser.item("", nil, decomposed))
         XCTAssertEqual(board.string(forType: .string)?.utf16.count, (left.path + "/한글.txt").utf16.count)
+    }
+
+    func testAPictureBecomesAFile() async throws {
+        let board = NSPasteboard(name: .init("ihf-picture-\(UUID())"))
+        let clipboard = FileClipboard(board)
+        let picture = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { rect in
+            NSColor.red.setFill()
+            rect.fill()
+            return true
+        }
+        board.clearContents()
+        board.writeObjects([picture])
+        XCTAssertTrue(clipboard.hasPicture)
+        let png = try XCTUnwrap(clipboard.picture)
+        XCTAssertNotNil(NSBitmapImageRep(data: png))
+        let tab = Browser(clipboard: clipboard, store: nil, ops: browser.left.session.ops, workspace: browser.workspace)
+        defer { tab.window?.close() }
+        await loaded(tab.left)
+        XCTAssertTrue(tab.canPerform(#selector(Browser.paste(_:))))
+        let settled = expectation(description: "operation")
+        tab.onSettled = { settled.fulfill() }
+        tab.paste(nil)
+        await fulfillment(of: [settled], timeout: 5)
+        XCTAssertEqual(names(left).filter { $0.hasSuffix(".png") }, ["클립보드 이미지.png"])
     }
 
     func testPastingACutWhereItIsOnlyEndsTheCut() async throws {

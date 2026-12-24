@@ -54,6 +54,18 @@ final class FileClipboard {
         return filesCount == count
     }
 
+    private static let pictures: [NSPasteboard.PasteboardType] = [.png, .tiff]
+
+    /// A picture without a file of its own, such as a screenshot.
+    var hasPicture: Bool { !hasFiles && pasteboard.availableType(from: Self.pictures) != nil }
+
+    /// The picture as a PNG file.
+    var picture: Data? {
+        guard hasPicture else { return nil }
+        if let data = pasteboard.data(forType: .png) { return data }
+        return pasteboard.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+    }
+
     func isCut(_ url: URL) -> Bool {
         cut?.changeCount == pasteboard.changeCount && cut?.paths.contains(url.standardizedFileURL.path) == true
     }

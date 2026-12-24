@@ -24,12 +24,22 @@ extension BrowserWindowController {
 
     @objc func paste(_ sender: Any?) {
         let folder = place(of: sender) ?? focused.session.url
-        guard let contents = clipboard.read() else { return }
+        guard let contents = clipboard.read() else { return pastePicture(into: folder) }
         transfer(contents.urls, to: folder, move: contents.isCut) { [clipboard] outcomes in
             // Where the files are already, pasting only ends the cut. Nothing happens when they are locked and stay so.
             if !outcomes.isEmpty, outcomes.allSatisfy({ $0.destination == $0.source }) { return clipboard.release(contents) }
             clipboard.consume(outcomes.compactMap { $0.destination == nil ? nil : $0.source }, from: contents)
         }
+    }
+
+    /// A screenshot or a picture copied in another app becomes a file.
+    private func pastePicture(into folder: URL) {
+        guard let picture = clipboard.picture else { return }
+        let operation = FileOperation("클립보드 이미지 붙여넣기", undo: "이미지 붙여넣기") { ops, _, _ in
+            [ops.create("클립보드 이미지.png", containing: picture, in: folder)]
+        }
+        (operation.items, operation.isQuick, operation.selectsResults) = ([folder], true, true)
+        run(operation)
     }
 
     @objc func copyToOther() { transfer(focused.selectedURLs, to: other.session.url, move: false) }
@@ -43,15 +53,49 @@ extension BrowserWindowController {
 
     // MARK: Making new items
 
-    @objc func newFolder(_ sender: Any? = nil) { create(folder: true, in: place(of: sender)) }
-    @objc func newTextFile(_ sender: Any? = nil) { create(folder: false, in: place(of: sender)) }
+    @objc func newFolder(_ sender: Any? = nil) { create(in: place(of: sender)) { ops, parent, _ in ops.create(folder: true, in: parent) } }
+    @objc func newTextFile(_ sender: Any? = nil) { create(in: place(of: sender)) { ops, parent, _ in ops.create(folder: false, in: parent) } }
+
+    @objc func newFromTemplate(_ sender: NSMenuItem) {
+        guard let template = place(of: sender) else { return }
+        create { ops, parent, job in ops.create(from: template, in: parent, job: job) }
+    }
 
     /// Starts renaming what was made. A folder that is not on screen is opened for that.
-    private func create(folder: Bool, in place: URL?) {
-        let (pane, parent, moment) = (focused, place ?? focused.session.url, focused.moment)
-        let operation = FileOperation("새로 만들기", undo: "새로 만들기") { ops, _, _ in [ops.create(folder: folder, in: parent)] }
+    private func create(in folder: URL? = nil, _ make: @escaping @Sendable (FileOps, URL, FileJob) -> Outcome) {
+        let (pane, parent, moment) = (focused, folder ?? focused.session.url, focused.moment)
+        let operation = FileOperation("새로 만들기", undo: "새로 만들기") { ops, job, _ in [make(ops, parent, job)] }
         (operation.items, operation.isQuick) = ([parent], true)
         operation.finish = { outcomes in outcomes.first?.destination.map { pane.name($0, since: moment) } }
+        run(operation)
+    }
+
+    /// Puts the selected items into a new folder next to them.
+    @objc func groupSelection() {
+        let (pane, parent, urls, moment) = (focused, focused.session.url, focused.selectedURLs, focused.moment)
+        let operation = FileOperation("\(FileOperation.name(urls)) 새 폴더에 넣기", undo: "새 폴더에 넣기") { ops, job, questions in
+            questions.mayChange(urls, ops) ? ops.group(urls, in: parent, job: job) : []
+        }
+        (operation.items, operation.changesItems, operation.isQuick) = (urls, true, true)
+        operation.finish = { outcomes in outcomes.first?.destination.map { pane.name($0, since: moment) } }
+        run(operation)
+    }
+
+    /// Copies each item next to itself.
+    @objc func duplicate() {
+        let urls = focused.selectedURLs
+        let folders = Dictionary(grouping: urls) { $0.deletingLastPathComponent() }.sorted { $0.key.path < $1.key.path }
+        let operation = FileOperation("\(FileOperation.name(urls)) 복제", undo: "복제") { ops, job, questions in
+            folders.flatMap { ops.transfer($0.value, to: $0.key, move: false, job: job, resolve: questions.resolve) }
+        }
+        (operation.items, operation.destination, operation.selectsResults) = (urls, folders.first?.key, true)
+        run(operation)
+    }
+
+    @objc func makeLinks() {
+        let urls = focused.selectedURLs
+        let operation = FileOperation("\(FileOperation.name(urls)) 바로가기 만들기", undo: "바로가기 만들기") { ops, _, _ in ops.link(urls) }
+        (operation.items, operation.isQuick, operation.selectsResults) = (urls, true, true)
         run(operation)
     }
 

@@ -11,8 +11,7 @@ final class UndoSafetyTests: TempTestCase {
 
     func testANewFolderStaysWhileSomethingIsInIt() throws {
         let (items, folder) = (try ["a.txt", "b.txt"].map { try file("g/\($0)") }, root.appendingPathComponent("g"))
-        let made = ops().create(folder: true, in: folder)
-        let grouped = [made] + transfer(items, to: try XCTUnwrap(made.destination), move: true, ops())
+        let grouped = ops().group(items, in: folder, job: FileJob())
         // An editor saves by putting another file in the place of the old one.
         let edited = folder.appendingPathComponent("새 폴더/a.txt")
         try Data("edited".utf8).write(to: edited, options: .atomic)
@@ -70,6 +69,18 @@ final class UndoSafetyTests: TempTestCase {
         try file("src/a.txt")
         XCTAssertEqual(ops().undo(moved.flatMap(\.undo)).map(\.label), ["완료"])
         XCTAssertEqual([names(dest), names(item.deletingLastPathComponent())], [[], ["a.txt"]])
+    }
+
+    func testATemplateThatCannotBeReadWholeSaysWhatIsMissing() throws {
+        let (template, closed) = (try file("틀/프로젝트/a.txt").deletingLastPathComponent(), try file("틀/프로젝트/closed.txt"))
+        try setMode(0, closed)
+        defer { try? setMode(0o644, closed) }
+        let here = try folder("here")
+        let made = ops().create(from: template, in: here, job: FileJob())
+        XCTAssertTrue(report([made])?.details.contains("closed.txt") == true)
+        XCTAssertEqual(made.destination.map(names), ["a.txt"])
+        XCTAssertEqual(ops().undo(made.undo).map(\.label), ["완료"])
+        XCTAssertEqual(names(here), [])
     }
 
     func testAFolderThatCannotBeWrittenToDoesNotStopAMerge() throws {

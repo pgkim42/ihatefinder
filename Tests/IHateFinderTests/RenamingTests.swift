@@ -247,15 +247,17 @@ final class RenamingTests: BrowserTestCase {
     }
 
     func testANewItemLeavesAnotherChoiceAlone() async throws {
-        select("a.txt")
-        await settle {
-            self.browser.newFolder()
-            self.select("b.txt")
+        for act in [{ self.browser.newFolder() }, { self.browser.groupSelection() }] {
+            select("a.txt")
+            await settle {
+                act()
+                self.select("b.txt")
+            }
+            await look { self.pane.rows.contains { $0.isDirectory } }
+            for _ in 0..<20 { await drainMainQueue() }
+            XCTAssertEqual(picked, ["b.txt"])
+            XCTAssertFalse(pane.isRenaming)
         }
-        await look { self.pane.rows.contains { $0.isDirectory } }
-        for _ in 0..<20 { await drainMainQueue() }
-        XCTAssertEqual(picked, ["b.txt"])
-        XCTAssertFalse(pane.isRenaming)
     }
 
     /// Whatever was done just before that can end meanwhile, and leave something else selected.

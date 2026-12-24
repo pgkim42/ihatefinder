@@ -106,8 +106,23 @@ public struct FileOps: Sendable {
 
     /// `새 폴더` or `새 텍스트 문서.txt`, numbered from (2) when taken.
     public func create(folder: Bool, in parent: URL) -> Outcome {
-        guard folder else { return make("새 텍스트 문서.txt", in: parent) { try Data().write(to: $0, options: .withoutOverwriting) } }
+        guard folder else { return create("새 텍스트 문서.txt", containing: Data(), in: parent) }
         return make("새 폴더", in: parent) { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: false) }
+    }
+
+    /// A new file, such as a picture from the clipboard.
+    public func create(_ name: String, containing data: Data, in parent: URL) -> Outcome {
+        make(name, in: parent) { try data.write(to: $0, options: .withoutOverwriting) }
+    }
+
+    /// A copy of a file or folder someone keeps as a template.
+    public func create(from template: URL, in parent: URL, job: FileJob) -> Outcome {
+        attempt(parent) {
+            let target = freeName(template.lastPathComponent, in: parent, from: 2, isFolder: isPlainFolder(template))
+            let outcome = try put(template, at: target, move: false, replace: false, job: job)
+            guard case let .done(_, _, steps, warning) = outcome else { return outcome }
+            return .done(parent, to: target, undo: steps, warning: warning)
+        }
     }
 
     private func make(_ name: String, in parent: URL, _ body: (URL) throws -> Void) -> Outcome {
@@ -150,6 +165,26 @@ public struct FileOps: Sendable {
               !items.contains(where: { exists(folder.appendingPathComponent($0.lastPathComponent)) }) else { return nil }
         let text = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
         return Problem("디스크 공간이 부족해 시작하지 않았습니다. 필요한 공간 \(text(sum.bytes)), 남은 공간 \(text(free))", endsAll: true)
+    }
+
+    /// Moves items into a new folder next to them.
+    public func group(_ urls: [URL], in parent: URL, job: FileJob) -> [Outcome] {
+        let made = create(folder: true, in: parent)
+        guard let folder = made.destination else { return [made] }
+        return [made] + transfer(urls, to: folder, move: true, job: job, resolve: { _, _ in .keepBoth })
+    }
+
+    /// Makes a symbolic link next to each item, which opens the item from wherever the link is taken.
+    public func link(_ urls: [URL]) -> [Outcome] {
+        each(urls) { _, url in
+            guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
+            let (name, type) = (url.lastPathComponent, isPlainFolder(url) ? "" : url.lastPathComponent.fileExtension)
+            let link = freeName(type.isEmpty ? "\(name) 바로가기" : "\((name as NSString).deletingPathExtension) 바로가기.\(type)",
+                                in: url.deletingLastPathComponent(), from: 2, isFolder: type.isEmpty)
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: url.path)
+            compose(link)
+            return [.done(url, to: link, undo: [.trash(Mark(link))])]
+        }
     }
 
     /// Leaves out items inside another one of them, which go wherever that goes. Search results can hold both.

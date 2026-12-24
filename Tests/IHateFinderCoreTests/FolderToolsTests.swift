@@ -84,7 +84,25 @@ final class FolderToolsTests: TempTestCase {
         XCTAssertThrowsError(try FolderRecords(loop), "a block that leads to itself")
     }
 
-    // MARK: Measuring
+    // MARK: Grouping, linking and measuring
+
+    func testGroupingMovesItemsIntoANewFolder() throws {
+        let items = try ["a", "b"].map { try file("g/\($0)") }
+        let folder = root.appendingPathComponent("g")
+        let outcomes = ops().group(items, in: folder, job: FileJob())
+        XCTAssertEqual(names(folder), ["새 폴더"])
+        XCTAssertEqual(names(folder.appendingPathComponent("새 폴더")), ["a", "b"])
+        XCTAssertEqual(Set(ops().undo(outcomes.flatMap(\.undo)).map(\.label)), ["완료"])
+        XCTAssertEqual(names(folder), ["a", "b"])
+    }
+
+    func testLinksLeadToTheirItem() throws {
+        let item = try file("l/문서.txt", "content")
+        let made = (0..<2).flatMap { _ in ops().link([item]) }.compactMap(\.destination)
+        XCTAssertEqual(made.map(\.lastPathComponent), ["문서 바로가기.txt", "문서 바로가기 (2).txt"])
+        XCTAssertEqual(made.map(text), ["content", "content"])
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: made[0].path), item.path)
+    }
 
     func testMeasuringCountsEverythingOnceWithoutFollowingLinks() throws {
         let folder = try folder("m")

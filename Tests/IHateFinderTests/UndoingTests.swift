@@ -98,7 +98,7 @@ final class UndoingTests: BrowserTestCase {
         select("a.txt")
         await settle { self.browser.trash() }
         select("b.txt")
-        await settle { self.browser.transfer(self.browser.left.selectedURLs, to: self.left, move: false) }
+        await settle { self.browser.duplicate() }
         await settle { self.browser.undoFileOperation() }
         try file("left/a.txt", "newer")
         await settle { self.browser.undoFileOperation() }

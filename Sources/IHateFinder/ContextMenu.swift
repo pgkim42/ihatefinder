@@ -62,7 +62,8 @@ extension BrowserWindowController {
         return [
             [Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:))), paste] + (state.contains(.dual) ? across : []),
             [Self.item("이름 바꾸기 (F2)", #selector(beginRename)), Self.item("휴지통으로 옮기기 (Delete)", #selector(trash))],
-            [Self.item("압축", #selector(compress))],
+            [Self.item("복제", #selector(duplicate)), Self.item("바로가기 만들기", #selector(makeLinks)), Self.item("선택 항목으로 새 폴더", #selector(groupSelection))]
+                + [Self.item("압축", #selector(compress))],
         ]
     }
 
@@ -106,6 +107,8 @@ extension BrowserWindowController {
     private var makingItem: NSMenuItem {
         Self.submenu("새로 만들기", [
             [Self.item("폴더", #selector(newFolder(_:))), Self.item("텍스트 파일", #selector(newTextFile(_:)))],
+            Self.templates().map { Self.item($0.deletingPathExtension().lastPathComponent, #selector(newFromTemplate(_:)), $0) },
+            [Self.item("템플릿 폴더 열기", #selector(openTemplates))],
         ])
     }
 
@@ -138,6 +141,26 @@ extension BrowserWindowController {
     }
 
     @objc func openPlace(_ sender: NSMenuItem) { place(of: sender).map { tree.onNavigate?($0) } }
+
+    // MARK: Templates
+
+    /// Files and folders kept here are offered as new ones.
+    static let templateFolder = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/IHateFinder/Templates", isDirectory: true)
+
+    static func templates() -> [URL] {
+        let files = try? FileManager.default.contentsOfDirectory(at: templateFolder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        return (files ?? []).sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    @objc func openTemplates() {
+        do {
+            try FileManager.default.createDirectory(at: Self.templateFolder, withIntermediateDirectories: true)
+            open(Self.templateFolder)
+        } catch {
+            alert("템플릿 폴더를 만들지 못했습니다.\n\(error.localizedDescription)")
+        }
+    }
 }
 
 extension SortColumn {

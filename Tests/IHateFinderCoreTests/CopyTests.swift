@@ -25,12 +25,12 @@ final class CopyTests: TempTestCase {
         XCTAssertFalse(try isComposed(try file("원본/보고서.txt").deletingLastPathComponent()), "Foundation takes them apart")
         let source = root.appendingPathComponent("원본/보고서.txt")
         let created = ops().create(folder: true, in: made)
-        let outcomes = transfer([source], to: made, ops()) + ops().create(folder: false, in: made).asList
+        let outcomes = transfer([source], to: made, ops()) + ops().create(folder: false, in: made).asList + ops().link([made.appendingPathComponent("보고서.txt")])
             + ops().rename(try XCTUnwrap(created.destination), to: "이름", resolve: Answer(.skip).resolve) + ops().compress(source, job: FileJob()).asList
         XCTAssertEqual(Set(outcomes.map(\.label)), ["완료"])
         XCTAssertEqual(transfer([try XCTUnwrap(outcomes.last?.destination)], to: made, move: true, ops()).map(\.label), ["완료"])
         XCTAssertEqual(names(made).map(\.precomposedStringWithCanonicalMapping),
-                       ["보고서.txt", "보고서.txt.zip", "새 텍스트 문서.txt", "이름"].sorted())
+                       ["보고서 바로가기.txt", "보고서.txt", "보고서.txt.zip", "새 텍스트 문서.txt", "이름"].sorted())
         XCTAssertTrue(try isComposed(made))
         for sameVolume in [true, false] { _ = transfer([made.appendingPathComponent("보고서.txt")], to: dest, move: true, ops(sameVolume: sameVolume)) }
         XCTAssertTrue(try isComposed(dest))
@@ -170,6 +170,15 @@ final class CopyTests: TempTestCase {
         let outcomes = transfer([a, b], to: dest, move: true, full)
         XCTAssertEqual(outcomes.map(\.label), ["실패", "미처리"])
         XCTAssertTrue(report(outcomes)?.details.contains("디스크 공간이 부족해 시작하지 않았습니다.") == true)
+        XCTAssertEqual(names(dest), [])
+    }
+
+    func testNewFilesComeFromDataAndTemplates() throws {
+        let (template, dest) = (try file("틀/회의록.md", "# "), try folder("dest"))
+        let made = (0..<2).map { _ in ops().create(from: template, in: dest, job: FileJob()) } + [ops().create("그림.png", containing: Data([1]), in: dest)]
+        XCTAssertEqual(made.compactMap(\.destination?.lastPathComponent), ["회의록.md", "회의록 (2).md", "그림.png"])
+        XCTAssertEqual(text(dest.appendingPathComponent("회의록 (2).md")), "# ")
+        XCTAssertEqual(ops().undo(made.flatMap(\.undo)).map(\.label), ["완료", "완료", "완료"])
         XCTAssertEqual(names(dest), [])
     }
 }

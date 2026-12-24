@@ -200,10 +200,12 @@ In the list, the sizes of apps and other packages come from Spotlight; `—` mea
 | F2 or Shift-Return | Rename the selected item. |
 | Command-Shift-N or Control-Shift-N | Create a folder and start editing its name. |
 | Command-Option-N or Control-Option-N | Create an empty text file and start editing its name. |
+| Control-Command-N | Put the selected items into a new folder. |
+| Command-D | Duplicate the selection. |
 
 Control-click changes the selection; it does not open the menu. When you start to rename a file, its name is selected without the extension. Press Tab to accept the name and go on to the next item. The app asks before it changes an extension.
 
-Right-click the list for **새로 만들기** (New), which creates items in the current folder.
+Right-click the list for **새로 만들기** (New), which creates items in the current folder. Documents you use often can be templates there: choose **템플릿 폴더 열기** (Open Template Folder) and put files in that folder.
 
 ### Copy, move, and drag
 
@@ -216,7 +218,7 @@ Right-click the list for **새로 만들기** (New), which creates items in the 
 | F5 or Option-5 | With two lists, copy to the other list. |
 | F6 or Option-6 | With two lists, move to the other list. |
 
-Finder and IHateFinder use the system file clipboard. Files copied from another app are pasted as copies, not moves. To paste into a folder of the list, right-click it.
+Finder and IHateFinder use the system file clipboard. Files copied from another app are pasted as copies, not moves. A screenshot or a picture copied from the web is pasted as a PNG file. To paste into a folder of the list, right-click it.
 
 Drag items onto a folder, the other list, the sidebar, or a folder in the toolbar. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
 
@@ -265,7 +267,7 @@ Choose **휴지통 비우기…** (Empty Trash) in the **파일** menu, press Co
 | Command-Z or Control-Z | Undo the last file operation. |
 | Command-Shift-Z or Control-Y | Redo what you undid. |
 
-You can undo moving to the Trash, putting back, renaming, moving, copying, creating items, and compressing. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
+You can undo moving to the Trash, putting back, renaming, moving, copying, duplicating, making links, creating items, grouping items into a new folder, pasting a picture, and compressing. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
 
 Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the history. Resolve the problem and press Command-Z again, or discard that entry in the result dialog.
 
@@ -276,7 +278,7 @@ Undoing a move across disks keeps edits made after the move. If the app cannot v
 The right-click menu also provides:
 
 - **다른 앱으로 열기** (Open With): choose an app that can open the selected items. **항상 이 앱으로 열기** (Always Open With) changes the default app for that type.
-- **원본 위치 보기** (Show Original): go to the folder a link leads to.
+- **바로가기 만들기** (Make Link): make a symbolic link in the same folder. To go to where a link leads, right-click it and choose **원본 위치 보기** (Show Original).
 - **공유…** (Share) and **AirDrop으로 보내기** (Send with AirDrop): send the selected items with the macOS share menu or AirDrop. Both are also in the **파일** menu.
 - **압축** (Compress): create a ZIP archive from one selected item without overwriting an existing archive. You can cancel the operation or undo it afterward.
 - **경로 복사** (Copy Path): copy full paths as text. This replaces the clipboard contents and cancels any cut state.

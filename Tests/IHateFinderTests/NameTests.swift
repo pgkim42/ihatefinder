@@ -3,7 +3,7 @@ import XCTest
 import IHateFinderCore
 @testable import IHateFinder
 
-/// Renaming, one after the other.
+/// Renaming, one after the other, and making things next to others.
 @MainActor
 final class NameTests: BrowserTestCase {
     override var initialFiles: [String] { ["left/a.txt", "left/b.txt", "left/c.txt"] }
@@ -71,4 +71,28 @@ final class NameTests: BrowserTestCase {
         XCTAssertEqual(asked.count, 1, "capital letters are the same extension")
     }
 
+    func testCopiesAndLinksAreMadeNextToTheItem() async throws {
+        select("a.txt")
+        await settle { self.browser.duplicate() }
+        XCTAssertEqual(names(left), ["a (1).txt", "a.txt", "b.txt", "c.txt"])
+        XCTAssertEqual(pane.selection.map(\.name), ["a (1).txt"])
+        select("b.txt")
+        await settle { self.browser.makeLinks() }
+        let link = try XCTUnwrap(pane.selection.first)
+        XCTAssertEqual(link.name, "b 바로가기.txt")
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link.url.path), left.appendingPathComponent("b.txt").path)
+        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.revealOriginal)))
+    }
+
+    func testAGroupGetsAFolderAndTheFolderAName() async throws {
+        select("a.txt", "b.txt")
+        await settle { self.browser.groupSelection() }
+        await drainMainQueue()
+        XCTAssertEqual(names(left), ["c.txt", "새 폴더"])
+        XCTAssertEqual(names(left.appendingPathComponent("새 폴더")), ["a.txt", "b.txt"])
+        XCTAssertEqual(editor?.string, "새 폴더")
+        editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        await settle { self.browser.undoFileOperation() }
+        XCTAssertEqual(names(left), ["a.txt", "b.txt", "c.txt"])
+    }
 }

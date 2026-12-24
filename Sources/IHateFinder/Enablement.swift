@@ -22,6 +22,8 @@ extension BrowserWindowController {
     static let needs: [Selector: Need] = [
         #selector(goBack): [.back, .notEditing], #selector(goForward): [.forward, .notEditing], #selector(goUp): [.notRoot, .notEditing],
         #selector(refresh): [.notNavigating, .notEditing], #selector(newFolder(_:)): [.ready, .folder], #selector(newTextFile(_:)): [.ready, .folder],
+        #selector(newFromTemplate(_:)): [.ready, .folder], #selector(groupSelection): [.ready, .folder, .selection],
+        #selector(duplicate): [.ready, .selection, .outsideTrash], #selector(makeLinks): [.ready, .selection, .outsideTrash],
         #selector(paste(_:)): [.ready, .folder, .pasteable], #selector(cut(_:)): [.ready, .selection], #selector(copy(_:)): [.ready, .selection],
         #selector(trash): [.ready, .selection], #selector(deleteForever): [.ready, .trashed], #selector(putBack): [.ready, .trashed],
         // Under another name an item in the Trash would not find its way back.
@@ -47,7 +49,7 @@ extension BrowserWindowController {
             (.folder, !pane.isSearching && !pane.isInTrash), (.outsideTrash, !pane.isInTrash), (.trashed, count > 0 && pane.isTrashItself),
             (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual), (.rows, !pane.rows.isEmpty),
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
-            (.pasteable, clipboard.hasFiles), (.newFavorite, pane.session.state != nil && !newFavorites(nil).isEmpty),
+            (.pasteable, clipboard.hasFiles || clipboard.hasPicture), (.newFavorite, pane.session.state != nil && !newFavorites(nil).isEmpty),
             (.undoable, shared.entry(.undo) != nil), (.redoable, shared.entry(.redo) != nil),
             (.foldersOnly, count > 0 && selection.allSatisfy(\.isDirectory)),
             (.elsewhere, pane.isSearching || selection.first?.isLink == true), (.package, count == 1 && selection[0].isPackage),
@@ -77,12 +79,12 @@ extension BrowserWindowController {
     /// Whether a command can run on the folder its menu was opened for.
     private func canPerform(_ action: Selector, at folder: URL) -> Bool {
         switch action {
-        case #selector(paste(_:)): clipboard.hasFiles && !tree.ops.isInTrash(folder)
+        case #selector(paste(_:)): (clipboard.hasFiles || clipboard.hasPicture) && !tree.ops.isInTrash(folder)
         case #selector(newFolder(_:)), #selector(newTextFile(_:)): !tree.ops.isInTrash(folder)
         case #selector(moveFavoriteUp): favorites.firstIndex(of: folder).map { $0 > 0 } == true
         case #selector(moveFavoriteDown): favorites.firstIndex(of: folder).map { $0 + 1 < favorites.count } == true
         case #selector(addFavorite(_:)): !favorites.contains(folder)
-        case #selector(openWith(_:)), #selector(alwaysOpenWith(_:)): canPerform(action)
+        case #selector(newFromTemplate(_:)), #selector(openWith(_:)), #selector(alwaysOpenWith(_:)): canPerform(action)
         default: true
         }
     }
