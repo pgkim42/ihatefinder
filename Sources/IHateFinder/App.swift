@@ -36,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let ops: FileOps
     let shared: Shared
     var browsers: [BrowserWindowController] = []
+    /// Tabs that were closed, the last one at the end.
+    var closed: [Workspace] = []
     /// The windows last written to the store.
     var saved: [WindowState] = []
     var savePending = false
@@ -117,7 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
         busy.window?.makeKeyAndOrderFront(nil)
-        busy.alert("파일 작업이 남아 있습니다. 작업을 완료하거나 취소한 뒤 다시 종료하십시오.")
+        // A question that is open there says as much.
+        if busy.window?.attachedSheet == nil { busy.refuse("파일 작업이 남아 있습니다. 작업을 완료하거나 취소한 뒤 다시 종료하십시오.") }
         return .terminateCancel
     }
 

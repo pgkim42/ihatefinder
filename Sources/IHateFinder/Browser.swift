@@ -34,6 +34,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Something that is restored at the next launch may have changed.
     var onChange: (() -> Void)?
     var onNewTab: ((Workspace) -> Void)?
+    /// Like `onNewTab`, for a tab that stays behind this one.
+    var onBackgroundTab: ((Workspace) -> Void)?
+    var onNewWindow: ((Workspace) -> Void)?
     let footer = Studio.label("")
     let shortcutHint = Studio.label("미리보기  Space")
     lazy var copyAcross = button("F5 복사", nil, #selector(copyToOther))
@@ -54,9 +57,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var monitors: [Any] = []
     /// What this tab opened with, for a pane whose folder has not been read yet.
     private let opened: Workspace
+    private(set) var isBuilt = false
     private(set) var isClosed = false
+    /// The window's frame from before it filled the screen.
+    var ordinaryFrame: NSRect?
 
-    init(clipboard: FileClipboard, store: Store?, ops: FileOps, workspace: Workspace, shared: Shared? = nil) {
+    /// A tab that is not looked at yet can stay empty until `build()`.
+    init(clipboard: FileClipboard, store: Store?, ops: FileOps, workspace: Workspace, shared: Shared? = nil, builds: Bool = true) {
         let shared = shared ?? Shared(store)
         let start = { (state: PaneState) in
             let fallbacks = [FileManager.default.homeDirectoryForCurrentUser, FileManager.default.temporaryDirectory]
@@ -88,8 +95,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         closeButton?.action = #selector(closeWindow(_:))
         left.browser = self
         right.browser = self
-        layout()
+        window.title = left.folderName
         observe()
+        if builds { build() }
     }
 
     @available(*, unavailable)
@@ -112,6 +120,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             button("추가 작업", "ellipsis.circle", #selector(showActions(_:))),
             StudioCanvas(Studio.hairline).size(width: 1, height: 16), dualButton, inspectorButton,
         ], spacing: 5, inset: 16)
+    }
+
+    /// Fills the window with what it shows, and reads the folders.
+    func build() {
+        guard !isBuilt else { return }
+        isBuilt = true
+        layout()
     }
 
     private func layout() {
@@ -245,6 +260,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     func setDual(_ on: Bool) {
+        build()
         dual = on
         copyAcross.isHidden = !on
         moveAcross.isHidden = !on
@@ -284,6 +300,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     /// Another window may have changed a preference.
     @objc private func settingsChanged() {
+        guard isBuilt else { return }
         [left, right].forEach { $0.settingsChanged() }
         updateInspector()
         updateButtons()
@@ -310,10 +327,21 @@ extension BrowserWindowController {
         return false
     }
 
+    override func showWindow(_ sender: Any?) {
+        build()
+        super.showWindow(sender)
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
+        build()
         tree.updateStorage()
         redrawLists()
         onChange?()
+    }
+
+    /// Someone can look at a tab without giving it the keyboard.
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        if window?.occlusionState.contains(.visible) == true { build() }
     }
 
     @objc func redrawLists() {

@@ -44,7 +44,10 @@ extension BrowserWindowController {
     private func openingItems() -> [[NSMenuItem]] {
         let state = facts
         var items = [Self.item("열기", #selector(openSelection))]
-        if state.contains(.foldersOnly) { items.append(Self.item("새 탭에서 열기", #selector(openInNewTab(_:)))) }
+        if state.contains(.foldersOnly) {
+            items += [Self.item("새 탭에서 열기", #selector(openInNewTab(_:))), Self.item("새 창에서 열기", #selector(openInNewWindow(_:)))]
+            if state.isSuperset(of: [.dual, .single]) { items.append(Self.item("반대쪽 창에서 열기", #selector(openInOther))) }
+        }
         if state.contains(.package) { items.append(Self.item("패키지 내용 보기", #selector(showContents))) }
         let openWith = Self.submenu("다른 앱으로 열기", [])
         openWith.submenu?.delegate = focused
@@ -127,7 +130,7 @@ extension BrowserWindowController {
         case .ejectable: [("즐겨찾기에 추가", #selector(addFavorite(_:))), ("꺼내기", #selector(ejectDisk(_:)))]
         case .folder: [("즐겨찾기에 추가", #selector(addFavorite(_:)))]
         }
-        let opening = [("새 탭에서 열기", #selector(openInNewTab(_:)))]
+        let opening = [("새 탭에서 열기", #selector(openInNewTab(_:))), ("새 창에서 열기", #selector(openInNewWindow(_:)))]
         let using = [("‘\(folder.lastPathComponent)’에 붙여넣기", #selector(paste(_:))), ("새 폴더", #selector(newFolder(_:)))]
         let about = [("터미널에서 열기", #selector(openInTerminal(_:))), ("경로 복사", #selector(copyPath(_:)))]
         return [[open]] + [opening, using, about, own].map { $0.map { Self.item($0.0, $0.1, folder) } }

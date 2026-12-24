@@ -45,7 +45,7 @@ extension AppDelegate {
         .init("새 폴더", #selector(Browser.newFolder(_:)), "n", [.command, .shift]),
         .init("새 텍스트 파일", #selector(Browser.newTextFile(_:)), "n", [.command, .option]), .line,
         .init("열기", #selector(Browser.openSelection), "o"), .init(submenu: "다른 앱으로 열기"),
-        .init("새 탭에서 열기", #selector(Browser.openInNewTab(_:))),
+        .init("새 탭에서 열기", #selector(Browser.openInNewTab(_:))), .init("새 창에서 열기", #selector(Browser.openInNewWindow(_:))),
         .init("패키지 내용 보기", #selector(Browser.showContents)), .init("터미널에서 열기", #selector(Browser.openInTerminal(_:))),
         .init("Finder에서 열기", #selector(Browser.openInFinder(_:))), .line,
         .init("이름 바꾸기 (F2)", #selector(Browser.beginRename)),
@@ -89,7 +89,8 @@ extension AppDelegate {
 
     private static let windowEntries: [Entry] = [
         .init("최소화", #selector(NSWindow.performMiniaturize(_:)), "m"), .init("확대/축소", #selector(NSWindow.performZoom(_:))), .line,
-        .init("탭 닫기", #selector(Browser.closeTab(_:)), "w"), .init("창 닫기", #selector(Browser.closeWindow(_:)), "w", [.command, .shift]), .line,
+        .init("탭 닫기", #selector(Browser.closeTab(_:)), "w"), .init("창 닫기", #selector(Browser.closeWindow(_:)), "w", [.command, .shift]),
+        .init("닫은 탭 다시 열기", #selector(reopenTab(_:)), "t", [.command, .shift]), .line,
         .init("다음 탭", #selector(NSWindow.selectNextTab(_:)), "]", [.command, .shift]),
         .init("이전 탭", #selector(NSWindow.selectPreviousTab(_:)), "[", [.command, .shift]),
         .init("탭을 새 창으로 옮기기", #selector(NSWindow.moveTabToNewWindow(_:))), .init("모든 창 합치기", #selector(NSWindow.mergeAllWindows(_:))),
@@ -109,7 +110,8 @@ extension AppDelegate {
         guard !entry.title.isEmpty else { return .separator() }
         let item = NSMenuItem(title: entry.title, action: entry.action, keyEquivalent: entry.key)
         item.keyEquivalentModifierMask = entry.modifiers
-        if entry.action == #selector(newWindow(_:)) { item.target = target }
+        // These work without a window too.
+        if entry.action.map([#selector(newWindow(_:)), #selector(reopenTab(_:))].contains) == true { item.target = target }
         if let submenu = entry.submenu {
             let menu = NSMenu(title: submenu)
             menu.delegate = target

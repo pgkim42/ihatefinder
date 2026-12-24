@@ -295,8 +295,19 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.windows.first?.tabs.first.map { [$0.left.grid, $0.right.grid] }, [true, false])
         store.windows = [WindowState(tabs: [tab("relative"), tab("/a")], selected: 7), WindowState(tabs: [tab("relative")])]
         XCTAssertEqual(store.windows, [WindowState(tabs: [tab("/a")], selected: 0)])
+        store.windows = [WindowState(tabs: [tab("/a")], fullScreen: true)]
+        XCTAssertEqual(store.windows.map(\.fullScreen), [true])
         defaults.set(Data(#"[{"tabs":[{"dual":true}],"selected":0}]"#.utf8), forKey: "windows.v1")
         XCTAssertEqual(store.windows, [])
+    }
+
+    /// Before windows could come back filling the screen.
+    func testReadsWindowsOfTheReleaseBefore() {
+        let old = #"[{"tabs":[{"dual":false,"left":{"ascending":true,"includeHidden":false,"path":"\/a","sortColumn":"name","grid":false},"#
+            + #""right":{"ascending":true,"includeHidden":false,"path":"\/b","sortColumn":"name","grid":true}}],"selected":0,"frame":[[1,2],[900,600]]}]"#
+        defaults.set(Data(old.utf8), forKey: "windows.v1")
+        let tab = Workspace(left: PaneState(path: "/a"), right: PaneState(path: "/b", grid: true), dual: false)
+        XCTAssertEqual(Store(defaults).windows, [WindowState(frame: CGRect(x: 1, y: 2, width: 900, height: 600), tabs: [tab])])
     }
 
     func testPreferencesKeepWhatTheyCanRead() {

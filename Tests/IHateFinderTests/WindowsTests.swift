@@ -179,6 +179,55 @@ final class WindowsTests: BrowserTestCase {
         XCTAssertTrue(app.shared.reports.isEmpty)
     }
 
+    func testAnAppAtWorkDoesNotEndAndSaysWhy() async throws {
+        let (browser, gate) = (try await restoreOne(), DispatchSemaphore(value: 0))
+        browser.run(FileOperation("오래 걸리는 작업", undo: nil) { _, _, _ in
+            gate.wait()
+            return []
+        })
+        try file("left/a.txt")
+        await loaded(browser.left, until: { browser.left.rows.count == 1 })
+        browser.left.pick(0)
+        browser.beginRename()
+        XCTAssertTrue(browser.left.isRenaming)
+        for _ in 0..<2 { XCTAssertEqual(app.applicationShouldTerminate(.shared), .terminateCancel) }
+        let sheet = try XCTUnwrap(browser.window?.attachedSheet)
+        XCTAssertFalse(browser.left.isRenaming)
+        browser.window?.endSheet(sheet)
+        gate.signal()
+        await look { !browser.busy }
+        XCTAssertNil(browser.window?.attachedSheet, "once is enough")
+        XCTAssertEqual(app.applicationShouldTerminate(.shared), .terminateNow)
+    }
+
+    func testTabsReadTheirFoldersWhenSomeoneTurnsToThem() async throws {
+        app.store.windows = [WindowState(tabs: [tab(left), tab(bin), tab(right)], selected: 1)]
+        app.restoreWindows()
+        await drainMainQueue()
+        XCTAssertEqual(app.browsers.map(\.isBuilt), [false, true, false])
+        XCTAssertEqual(group(app.browsers[1]).map(\.title), ["left", "휴지통", "right"], "their names are known")
+        XCTAssertEqual(paths(app.windowStates), [["left", "bin", "right"]])
+        let last = app.browsers[2]
+        last.showWindow(nil)
+        XCTAssertTrue(last.isBuilt)
+        await loaded(last.left, until: { last.left.session.url == self.right })
+        XCTAssertEqual(app.browsers.map(\.isBuilt), [false, true, true])
+    }
+
+    func testAWindowThatFilledTheScreenIsRemembered() throws {
+        app.store.windows = [WindowState(tabs: [tab(left)])]
+        app.restoreWindows()
+        let browser = try XCTUnwrap(app.browsers.first)
+        let frame = try XCTUnwrap(browser.window?.frame)
+        browser.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification))
+        browser.window?.setFrame(frame.insetBy(dx: 10, dy: 10), display: false)
+        XCTAssertEqual(app.windowStates.map(\.fullScreen), [true])
+        XCTAssertEqual(app.windowStates.first?.frame, frame, "the frame is the one it goes back to")
+        browser.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification))
+        XCTAssertEqual(app.windowStates.map(\.fullScreen), [false])
+        XCTAssertEqual(app.windowStates.first?.frame, browser.window?.frame)
+    }
+
     func testAWindowOffEveryScreenIsBroughtBack() throws {
         app.store.windows = [WindowState(frame: CGRect(x: 90_000, y: 90_000, width: 900, height: 600), tabs: [tab(left)])]
         app.restoreWindows()

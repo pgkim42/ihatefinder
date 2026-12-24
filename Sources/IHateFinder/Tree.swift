@@ -163,6 +163,10 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         return (url, role)
     }
 
+    func folder(under event: NSEvent) -> URL? {
+        (outline.item(atRow: outline.row(at: outline.convert(event.locationInWindow, from: nil))) as? TreeNode)?.url
+    }
+
     @objc private func ejectClicked(_ sender: NSButton) {
         if let url = (outline.item(atRow: outline.row(for: sender)) as? TreeNode)?.url { onEject?(url) }
     }

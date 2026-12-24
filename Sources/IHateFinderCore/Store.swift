@@ -46,11 +46,23 @@ public struct WindowState: Codable, Equatable, Sendable {
     public var frame: CGRect?
     public var tabs: [Workspace]
     public var selected: Int
+    /// Filled the whole screen. The frame is then the one it goes back to.
+    public var fullScreen: Bool
 
-    public init(frame: CGRect? = nil, tabs: [Workspace], selected: Int = 0) {
+    public init(frame: CGRect? = nil, tabs: [Workspace], selected: Int = 0, fullScreen: Bool = false) {
         self.frame = frame
         self.tabs = tabs
         self.selected = selected
+        self.fullScreen = fullScreen
+    }
+
+    /// Older versions did not say whether a window filled the screen.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        frame = try values.decodeIfPresent(CGRect.self, forKey: .frame)
+        tabs = try values.decode([Workspace].self, forKey: .tabs)
+        selected = try values.decode(Int.self, forKey: .selected)
+        fullScreen = try values.decodeIfPresent(Bool.self, forKey: .fullScreen) ?? false
     }
 }
 
@@ -111,7 +123,7 @@ public struct Store: @unchecked Sendable {
             return saved.compactMap { window in
                 let tabs = window.tabs.filter { [$0.left.path, $0.right.path].allSatisfy(Self.isAbsolute) }
                 guard !tabs.isEmpty else { return nil }
-                return WindowState(frame: window.frame, tabs: tabs, selected: min(max(0, window.selected), tabs.count - 1))
+                return WindowState(frame: window.frame, tabs: tabs, selected: min(max(0, window.selected), tabs.count - 1), fullScreen: window.fullScreen)
             }
         }
         nonmutating set { encode(newValue, "windows.v1") }

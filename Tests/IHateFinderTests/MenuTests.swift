@@ -38,11 +38,22 @@ final class MenuTests: BrowserTestCase {
         }
     }
 
+    func testDigitsStandForTabs() {
+        XCTAssertEqual([18, 19, 20, 21, 23, 22, 26, 28, 25].map { KeyBinding.tabNumber(code: $0, flags: .command) }, Array(1...9))
+        XCTAssertEqual(KeyBinding.tabNumber(code: 18, flags: .control), 1)
+        XCTAssertNil(KeyBinding.tabNumber(code: 18, flags: [.control, .shift]), "with Shift they choose how the folder looks")
+        XCTAssertNil(KeyBinding.tabNumber(code: 18, flags: []))
+        XCTAssertNil(KeyBinding.tabNumber(code: 29, flags: .command))
+    }
+
     func testMenusOfferWhatFitsTheSelection() async throws {
         select("a.txt")
         XCTAssertFalse(titles().contains("새 탭에서 열기"))
         select("box")
-        XCTAssertTrue(Set(titles()).isSuperset(of: ["새 탭에서 열기", "‘box’에 붙여넣기", "즐겨찾기에 추가"]))
+        XCTAssertTrue(Set(titles()).isSuperset(of: ["새 탭에서 열기", "새 창에서 열기", "‘box’에 붙여넣기", "즐겨찾기에 추가"]))
+        XCTAssertFalse(titles().contains("반대쪽 창에서 열기"))
+        browser.setDual(true)
+        XCTAssertTrue(titles().contains("반대쪽 창에서 열기"))
         XCTAssertEqual(titles(onItems: false).prefix(4), ["보기", "정렬 기준", "새로 고침", "붙여넣기"])
         try file("bin/old.txt")
         await open(bin, until: { self.browser.left.rows.count == 1 })

@@ -45,13 +45,15 @@ final class ModelTests: XCTestCase {
         }
     }
 
-    func testOpenPlanOpensFilesEntersOneFolderAndRefusesSeveralFolders() {
+    func testOpenPlanEntersOneFolderAndOpensEverythingElse() {
+        let url = { (name: String) in URL(fileURLWithPath: "/x/\(name)") }
         XCTAssertNil(OpenPlan([]))
-        XCTAssertEqual(OpenPlan([entry("d", folder: true)]), .enter(URL(fileURLWithPath: "/x/d")))
-        XCTAssertEqual(OpenPlan([entry("d", folder: true), entry("f")]), .open([URL(fileURLWithPath: "/x/f")], confirm: false))
-        guard case .refuse = OpenPlan([entry("a", folder: true), entry("b", folder: true)]) else { return XCTFail("expected refusal") }
-        guard case .open(_, true) = OpenPlan((0...20).map { entry("f\($0)") }) else { return XCTFail("21 files need confirming") }
-        guard case .open(_, false) = OpenPlan((1...20).map { entry("f\($0)") }) else { return XCTFail("20 files open directly") }
+        XCTAssertEqual(OpenPlan([entry("d", folder: true)]), .enter(url("d")))
+        XCTAssertEqual(OpenPlan([entry("d", folder: true), entry("f")]), .open([url("f")], folders: [url("d")], confirm: false))
+        XCTAssertEqual(OpenPlan([entry("a", folder: true), entry("b", folder: true)]), .open([], folders: [url("a"), url("b")], confirm: false))
+        for (count, folder, asks) in [(20, false, false), (21, false, true), (10, true, false), (11, true, true)] {
+            guard case .open(_, _, asks) = OpenPlan((1...count).map { entry("i\($0)", folder: folder) }) else { return XCTFail("\(count) \(folder)") }
+        }
     }
 
     func testResultsCanBeSortedByTheirFolder() {

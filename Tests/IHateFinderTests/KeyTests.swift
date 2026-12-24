@@ -22,20 +22,42 @@ final class KeyTests: BrowserTestCase {
                                               characters: text, charactersIgnoringModifiers: text, isARepeat: isRepeat, keyCode: code))
     }
 
-    /// Following a link can take a while. The list only goes there when nobody has gone elsewhere, but files open all the same.
+    func testCommandReturnOpensFoldersForLater() async throws {
+        try fm.createSymbolicLink(at: left.appendingPathComponent("link"), withDestinationURL: box)
+        await reload()
+        var (behind, launched): ([String], [Browser.Launch]) = ([], [])
+        browser.onBackgroundTab = { behind.append($0.left.path) }
+        browser.onNewTab = { XCTFail("\($0.left.path) came to the front") }
+        browser.launch = { launched.append($0) }
+        for (index, name) in ["box", "link"].enumerated() {
+            select(name)
+            try press(36, "\r", flags: index == 0 ? .command : .control)
+            await look { behind.count == index + 1 }
+        }
+        select("a.txt", "box")
+        try press(36, "\r", flags: .command)
+        XCTAssertEqual(behind, [box.path, box.path, box.path])
+        XCTAssertEqual(launched, [.files([left.appendingPathComponent("a.txt")])])
+        XCTAssertEqual(browser.left.session.url, left, "the list stays where it is")
+    }
+
+    /// Following a link can take a while. The list only goes there when nobody has gone elsewhere, but files and tabs open all the same.
     func testALinkIsFollowedWhereverSomeoneIsByThen() async throws {
         for (name, target) in [("to a file", left.appendingPathComponent("a.txt")), ("to a folder", box)] {
             try fm.createSymbolicLink(at: left.appendingPathComponent(name), withDestinationURL: target)
         }
         await reload()
-        var launched: [Browser.Launch] = []
+        var (behind, launched): ([String], [Browser.Launch]) = ([], [])
+        browser.onBackgroundTab = { behind.append($0.left.path) }
         browser.launch = { launched.append($0) }
         select("to a folder")
+        browser.openBehind()
         browser.openSelection()
         select("to a file")
         browser.openSelection()
         await open(right)
-        await look { launched.count == 1 }
+        await look { behind.count == 1 && launched.count == 1 }
+        XCTAssertEqual(behind, [box.path])
         XCTAssertEqual(launched, [.files([left.appendingPathComponent("to a file")])])
         XCTAssertEqual(browser.left.session.url, right)
     }

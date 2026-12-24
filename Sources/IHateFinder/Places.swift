@@ -39,6 +39,7 @@ extension BrowserWindowController: NSMenuDelegate {
     }
 
     @objc func refreshPlaces() {
+        guard isBuilt else { return }
         var places: [Place] = Self.homePlaces(home).map { ($0.title, $0.url, $0.symbol, .folder) }
         // iCloud Drive comes right after the home folder.
         let cloud: [Place] = tree.ops.cloudDrive.map { [("iCloud Drive", $0, "icloud", .folder)] } ?? []

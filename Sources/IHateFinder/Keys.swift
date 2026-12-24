@@ -54,8 +54,8 @@ struct KeyBinding {
         .init(51, .command, .list, #selector(Browser.trash)), .init(117, [], .list, #selector(Browser.trash)),
         .init("d", .control, .list, #selector(Browser.trash)), .init(36, [], .list, #selector(Browser.openSelection)),
         .init(76, [], .list, #selector(Browser.openSelection)), .init(125, .command, .list, #selector(Browser.openSelection)),
-        .init(36, .option, .list, #selector(Browser.showInfo)),
-        .init("c", [.control, .shift], .outsideText, #selector(Browser.copyPath(_:))),
+        .init(36, .option, .list, #selector(Browser.showInfo)), .init(36, .command, .list, #selector(Browser.openBehind)),
+        .init(36, .control, .list, #selector(Browser.openBehind)), .init("c", [.control, .shift], .outsideText, #selector(Browser.copyPath(_:))),
         .init("c", [.command, .option], .outsideText, #selector(Browser.copyPath(_:))),
         .init(109, .shift, .list, #selector(Browser.showMenu)), .init(110, [], .list, #selector(Browser.showMenu)),
     ]
@@ -73,7 +73,7 @@ struct KeyBinding {
 
     private static let tabs: [KeyBinding] = [
         .init("n", .control, .outsideText, #selector(AppDelegate.newWindow(_:))), .init("t", .control, .anywhere, #selector(NSResponder.newWindowForTab(_:))),
-        .init("w", .control, .outsideText, #selector(Browser.closeTab(_:))),
+        .init("t", [.control, .shift], .anywhere, #selector(AppDelegate.reopenTab(_:))), .init("w", .control, .outsideText, #selector(Browser.closeTab(_:))),
         .init(118, .option, .anywhere, #selector(Browser.closeWindow(_:))), .init(118, .control, .anywhere, #selector(Browser.closeTab(_:))),
         .init(48, .control, .anywhere, #selector(NSWindow.selectNextTab(_:))),
         .init(48, [.control, .shift], .anywhere, #selector(NSWindow.selectPreviousTab(_:))),
@@ -119,6 +119,12 @@ struct KeyBinding {
                 && (binding.scope == .anywhere || (binding.scope == .outsideText && !inText) || (binding.scope == .list && inList))
         }?.action
     }
+
+    /// The digit keys from 1 to 9 with Command or Control stand for tabs.
+    static func tabNumber(code: UInt16, flags: NSEvent.ModifierFlags) -> Int? {
+        guard [.command, .control].contains(flags.intersection([.command, .control, .option, .shift])) else { return nil }
+        return [18, 19, 20, 21, 23, 22, 26, 28, 25].firstIndex(of: code).map { $0 + 1 }
+    }
 }
 
 /// Keys on their way to the commands.
@@ -140,6 +146,10 @@ extension BrowserWindowController {
 
     /// Runs the command of a key. False when it has none here.
     func perform(_ event: NSEvent, inText: Bool, inList: Bool) -> Bool {
+        if let number = KeyBinding.tabNumber(code: event.keyCode, flags: event.modifierFlags) {
+            selectTab(number)
+            return true
+        }
         guard let action = KeyBinding.action(code: event.keyCode, characters: event.charactersIgnoringModifiers ?? "", flags: event.modifierFlags,
                                              inText: inText, inList: inList) else {
             return event.isARepeat && KeyBinding.happensOnce(event, inText: inText)

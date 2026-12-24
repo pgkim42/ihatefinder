@@ -115,11 +115,13 @@ final class BrowserTests: BrowserTestCase {
         try file("left/folder/inner.txt")
         try file("left/a.txt")
         await reload()
-        var launched: [BrowserWindowController.Launch] = []
+        var (launched, behind): ([BrowserWindowController.Launch], [String]) = ([], [])
         browser.launch = { launched.append($0) }
+        browser.onBackgroundTab = { behind.append($0.left.path) }
         select("a.txt", "folder")
         browser.openSelection()
         XCTAssertEqual(launched, [.files([left.appendingPathComponent("a.txt")])])
+        XCTAssertEqual(behind, [left.appendingPathComponent("folder").path], "a folder beside a file is not forgotten")
         select("folder")
         await loaded(browser.left, until: { [left] in self.browser.left.session.url == left?.appendingPathComponent("folder") }, after: { [self] in
             browser.openSelection()

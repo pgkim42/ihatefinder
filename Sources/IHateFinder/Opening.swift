@@ -14,29 +14,35 @@ extension BrowserWindowController {
         case airDrop([URL])
     }
 
-    @objc func openSelection() {
+    @objc func openSelection() { openChosen(behind: false) }
+
+    /// `behind` leaves the pane where it is and opens a folder in a tab for later.
+    func openChosen(behind: Bool) {
         let (pane, selection) = (focused, focused.selection)
         // Words that led to something here were about this folder.
-        pane.way.end()
-        guard selection.contains(where: \.isLink) else { return carryOut(OpenPlan(selection), in: pane) }
+        if !behind { pane.way.end() }
+        guard selection.contains(where: \.isLink) else { return carryOut(OpenPlan(selection), in: pane, behind: behind) }
         // Following a link can wait on a slow disk. What opens somewhere else does so even when the pane is in another folder by then.
-        let arrive = pane.setOut()
+        let arrive = behind ? { $0() } : pane.setOut()
         background({ selection.map(\.followed) }, then: { [weak self] result in
             guard case .success(let entries) = result else { return }
             let plan = OpenPlan(entries)
-            if case .enter(let url) = plan { return arrive { pane.navigate(to: url) } }
+            if case .enter(let url) = plan, !behind { return arrive { pane.navigate(to: url) } }
             arrive {}
-            self?.carryOut(plan, in: pane)
+            self?.carryOut(plan, in: pane, behind: behind)
         })
     }
 
-    private func carryOut(_ plan: OpenPlan?, in pane: FilePaneController) {
-        switch plan {
-        case .enter(let url): pane.navigate(to: url)
-        case let .open(urls, ask): if !ask || confirm(.openFiles(urls.count)) { launch(.files(urls)) }
-        case .refuse(let message): alert(message)
-        case nil: break
+    /// Files open in their apps, and folders beside them get tabs.
+    private func carryOut(_ plan: OpenPlan?, in pane: FilePaneController, behind: Bool) {
+        guard case let .open(urls, folders, ask) = plan else {
+            guard case .enter(let url) = plan else { return }
+            return behind ? openTab(at: url, inFront: false) : pane.navigate(to: url)
         }
+        if ask, urls.count > 20, !confirm(.openFiles(urls.count)) { return }
+        if ask, folders.count > 10, !confirm(.openTabs(folders.count)) { return }
+        if !urls.isEmpty { launch(.files(urls)) }
+        folders.forEach { openTab(at: $0, inFront: false) }
     }
 
     @objc func openWith(_ sender: NSMenuItem) {

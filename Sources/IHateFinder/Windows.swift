@@ -10,10 +10,25 @@ extension BrowserWindowController {
     }
 
     /// The folder of the menu, or the folders selected in the list.
-    @objc func openInNewTab(_ sender: Any?) {
+    private func folders(_ sender: Any?) -> [URL] {
         let folders = place(of: sender).map { [$0] } ?? focused.selection.filter(\.isDirectory).map(\.url)
-        guard folders.count <= 10 || confirm(.openTabs(folders.count)) else { return }
-        folders.forEach { onNewTab?(workspace(showing: $0)) }
+        return folders.count <= 10 || confirm(.openTabs(folders.count)) ? folders : []
+    }
+
+    @objc func openInNewTab(_ sender: Any?) { folders(sender).forEach { openTab(at: $0, inFront: true) } }
+
+    /// Folders in tabs behind this one, to look at later. Files open as usual.
+    @objc func openBehind() { openChosen(behind: true) }
+
+    @objc func openInNewWindow(_ sender: Any?) { folders(sender).forEach { onNewWindow?(workspace(showing: $0)) } }
+    @objc func openInOther() { focused.selection.first.map { other.navigate(to: $0.url) } }
+
+    func openTab(at folder: URL, inFront: Bool) { (inFront ? onNewTab : onBackgroundTab)?(workspace(showing: folder)) }
+
+    /// The ninth is the last one, however many there are.
+    func selectTab(_ number: Int) {
+        guard let tabs = window?.tabGroup?.windows, tabs.count > 1, let tab = number == 9 ? tabs.last : tabs.dropFirst(number - 1).first else { return }
+        tab.makeKeyAndOrderFront(nil)
     }
 
     /// Command-W. Not `performClose`, which presses the red button and so would close every tab.
@@ -24,18 +39,23 @@ extension BrowserWindowController {
         window.close()
     }
 
+    /// All the tabs of this window, from the left.
+    var tabs: [BrowserWindowController] {
+        (window?.tabGroup?.windows ?? [window].compactMap { $0 }).compactMap { $0.windowController as? BrowserWindowController }
+    }
+
     /// The red button and Command-Shift-W: closes the window with all its tabs, or none of them while one is at work or asking something.
     @objc func closeWindow(_ sender: Any?) {
-        let windows = window?.tabGroup?.windows ?? [window].compactMap { $0 }
-        for case let tab as BrowserWindowController in windows.map(\.windowController) where tab.busy || tab.window?.attachedSheet != nil {
+        let tabs = tabs
+        if let tab = tabs.first(where: { $0.busy || $0.window?.attachedSheet != nil }) {
             tab.showWindow(nil)
             return tab.closeTab(sender)
         }
-        windows.forEach { $0.close() }
+        tabs.forEach { $0.window?.close() }
     }
 
     /// This tab as a starting point: the focused pane comes first, at `folder` when one is given.
-    private func workspace(showing folder: URL?) -> Workspace {
+    func workspace(showing folder: URL?) -> Workspace {
         var next = workspace
         if focused === right { swap(&next.left, &next.right) }
         if let folder { next.left.path = folder.path }
@@ -48,26 +68,47 @@ extension AppDelegate {
     @objc func newWindow(_ sender: Any?) {
         let home = PaneState(path: FileManager.default.homeDirectoryForCurrentUser.path)
         let behind = active
-        let browser = makeBrowser(behind?.workspace ?? Workspace(left: home, right: home, dual: false))
-        if let behind = behind?.window, let window = browser.window {
+        openWindow(behind?.workspace(showing: nil) ?? Workspace(left: home, right: home, dual: false), over: behind)
+    }
+
+    @discardableResult
+    func openWindow(_ workspace: Workspace, over behind: BrowserWindowController?) -> BrowserWindowController {
+        let browser = makeBrowser(workspace)
+        if let behind = behind?.window, let window = browser.window, !behind.styleMask.contains(.fullScreen) {
             window.setFrame(behind.frame, display: false)
             window.setFrameTopLeftPoint(NSPoint(x: behind.frame.minX + 24, y: behind.frame.maxY - 24))
         }
+        // The system setting "prefer tabs" must not turn a window someone asked for into a tab.
+        browser.window?.tabbingMode = .disallowed
         browser.showWindow(nil)
+        browser.window?.tabbingMode = .automatic
+        return browser
     }
 
-    private func makeBrowser(_ workspace: Workspace) -> BrowserWindowController {
-        let browser = BrowserWindowController(clipboard: clipboard, store: store, ops: ops, workspace: workspace, shared: shared)
+    /// The tab closed last comes back, in the window in front.
+    @objc func reopenTab(_ sender: Any?) {
+        guard let last = closed.popLast() else { return NSSound.beep() }
+        if let active { addTab(last, to: active).showWindow(nil) } else { openWindow(last, over: nil) }
+    }
+
+    private func makeBrowser(_ workspace: Workspace, builds: Bool = true) -> BrowserWindowController {
+        let browser = BrowserWindowController(clipboard: clipboard, store: store, ops: ops, workspace: workspace, shared: shared, builds: builds)
         browser.onChange = { [weak self] in self?.saveSoon() }
         browser.onClose = { [weak self, weak browser] in
-            guard let self else { return }
+            guard let self, let browser else { return }
             browsers.removeAll { $0 === browser }
+            closed = (closed + [browser.workspace]).suffix(20)
             saveSoon()
         }
         browser.onNewTab = { [weak self, weak browser] workspace in
             guard let self, let browser else { return }
             addTab(workspace, to: browser).showWindow(nil)
         }
+        browser.onBackgroundTab = { [weak self, weak browser] workspace in
+            guard let self, let browser else { return }
+            addTab(workspace, to: browser)
+        }
+        browser.onNewWindow = { [weak self, weak browser] workspace in self?.openWindow(workspace, over: browser) }
         browsers.append(browser)
         return browser
     }
@@ -92,7 +133,10 @@ extension AppDelegate {
             guard let first = tabs.first, seen.insert(ObjectIdentifier(first)).inserted else { return nil }
             let front = window.tabGroup?.selectedWindow ?? window
             let selected = tabs.firstIndex { $0.window === front } ?? 0
-            return (order.firstIndex(of: front) ?? order.count, WindowState(frame: front.frame, tabs: tabs.map(\.workspace), selected: selected))
+            let ordinary = tabs.lazy.compactMap(\.ordinaryFrame).first
+            let isFull = ordinary != nil || front.styleMask.contains(.fullScreen)
+            let state = WindowState(frame: isFull ? ordinary : front.frame, tabs: tabs.map(\.workspace), selected: selected, fullScreen: isFull)
+            return (order.firstIndex(of: front) ?? order.count, state)
         }
         return states.sorted { $0.depth < $1.depth }.map(\.state)
     }
@@ -117,18 +161,22 @@ extension AppDelegate {
     func restoreWindows() {
         let states = store.windows
         guard !states.isEmpty else { return newWindow(nil) }
-        for state in states.reversed() {
-            let tabs = state.tabs.map(makeBrowser)
-            guard let first = tabs.first, let window = first.window else { continue }
-            if let frame = state.frame, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { window.setFrame(frame, display: false) }
-            // The system setting "prefer tabs" must not merge windows that were apart.
-            window.tabbingMode = .disallowed
-            first.showWindow(nil)
-            window.tabbingMode = .automatic
-            for (previous, next) in zip(tabs, tabs.dropFirst()) {
-                if let after = previous.window, let window = next.window { after.addTabbedWindow(window, ordered: .above) }
-            }
-            tabs[state.selected].showWindow(nil)
-        }
+        states.reversed().forEach(restore)
+    }
+
+    /// Only the tab in front is filled. The others read their folders when someone turns to them.
+    private func restore(_ state: WindowState) {
+        let tabs = state.tabs.enumerated().map { makeBrowser($1, builds: $0 == state.selected) }
+        guard let window = tabs[state.selected].window else { return }
+        if let frame = state.frame, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { window.setFrame(frame, display: false) }
+        // The system setting "prefer tabs" must not merge windows that were apart.
+        window.tabbingMode = .disallowed
+        tabs[state.selected].showWindow(nil)
+        window.tabbingMode = .automatic
+        let (before, after) = (tabs[..<state.selected].compactMap(\.window), tabs[(state.selected + 1)...].compactMap(\.window))
+        for (left, right) in zip(before.reversed(), [window] + before.reversed()) { right.addTabbedWindow(left, ordered: .below) }
+        for (left, right) in zip([window] + after, after) { left.addTabbedWindow(right, ordered: .above) }
+        window.makeKeyAndOrderFront(nil)
+        if state.fullScreen { window.toggleFullScreen(nil) }
     }
 }

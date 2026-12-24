@@ -74,10 +74,7 @@ extension FilePaneController {
             if !adds, !flags.contains(.shift) { table.deselectAll(nil) }
             return view.lasso(event)
         }
-        if event.clickCount == 2, flags.isEmpty {
-            browser?.openSelection()
-            return
-        }
+        guard event.clickCount != 2 else { return doubleClick(row, behind: adds, flags: flags) }
         let wasSelected = table.selectedRowIndexes.contains(row)
         // On a selected item this may be the start of dragging them all, and the key may say to copy or to move them. A click takes effect at its end.
         if wasSelected, drags(event, in: view) { return }
@@ -97,6 +94,15 @@ extension FilePaneController {
     private func choose(_ row: Int, _ flags: NSEvent.ModifierFlags) {
         let adds = !flags.isDisjoint(with: [.command, .control])
         if flags.contains(.shift) { pick(row, extending: true, adding: adds) } else if adds { toggle(row) } else { pick(row) }
+    }
+
+    private func doubleClick(_ row: Int, behind: Bool, flags: NSEvent.ModifierFlags) {
+        if behind {
+            pick(row)
+            browser?.openBehind()
+        } else if flags.isEmpty {
+            browser?.openSelection()
+        }
     }
 
     // MARK: Keys

@@ -43,6 +43,7 @@ The **focused list** receives keyboard commands and file operations. Click a lis
 | Shortcut | Action |
 |---|---|
 | Return, Command-Down Arrow, or Command-O | Open the selection. |
+| Command-Return or Control-Return | Open the selected folders in tabs behind this one. A Command-double-click and a click with the wheel button do the same. |
 | Backspace (Delete on a Mac keyboard), Command-[, or Option-Left Arrow | Go back. |
 | Command-] or Option-Right Arrow | Go forward. |
 | Command-Up Arrow or Option-Up Arrow | Open the parent folder and select the folder you left. |
@@ -65,7 +66,7 @@ At first, macOS uses F11 to show the Desktop. To use it here, turn off **Show De
 
 Back and Forward restore the selection, scroll position, and filter for each visit. The back and forward buttons of a mouse and a sideways swipe on a trackpad work too. Right-click the toolbar's back or forward button for a list of the folders you visited. **최근 폴더** (Recent Folders) in the **이동** menu holds the last 20 folders you opened.
 
-Return opens one selected folder or all selected files. In a mixed selection, it opens only the files. The app asks before opening more than 20 files. It does not open multiple selected folders together. A symbolic link or Finder alias to a folder opens that folder in the same list. To look inside a package such as an app, choose **패키지 내용 보기** (Show Package Contents).
+Opening one folder enters it. Files open in their default apps. When you open several selected items at once, each folder among them opens in a tab behind. The app asks before opening more than 20 files or 10 folders. A symbolic link or Finder alias to a folder opens that folder in the same list. To look inside a package such as an app, choose **패키지 내용 보기** (Show Package Contents).
 
 If the folder you are viewing is renamed or moved, the list follows it.
 
@@ -146,12 +147,14 @@ Choose **양쪽 창** (Two Lists) in the **보기** menu or use the toolbar butt
 |---|---|
 | Command-T or Control-T | Open a tab. |
 | Command-N or Control-N | Open a window. |
+| Command-1–9 or Control-1–9 | Go to the tab with that number. 9 is the last tab. |
 | Control-Tab, Control-Shift-Tab | Go to the next or previous tab. |
 | Command-W, Control-W, or Control-F4 | Close the current tab. |
 | Command-Shift-W or Option-F4 | Close the window with all its tabs, like the red button. |
+| Command-Shift-T or Control-Shift-T | Reopen the tab you closed last. |
 | F11 or Control-Command-F | Turn full screen on or off. |
 
-New tabs and windows start in the current folder. You can also right-click a folder and choose **새 탭에서 열기** (Open in New Tab). Drag a tab out to make it a window.
+New tabs and windows start in the current folder. You can also right-click a folder and choose **새 탭에서 열기** (Open in New Tab) or **새 창에서 열기** (Open in New Window). Drag a tab out to make it a window.
 
 Each tab has its own lists, selection, and queue of file operations. All windows share the clipboard, favorites, and undo history. They also share the columns, the picture size, folders on top, and the preview panel. Sorting and the grid are set for each list, and hidden items for each tab.
 
@@ -274,8 +277,8 @@ If Open, Open With, or Open in Terminal fails, the app shows the affected path a
 
 When the list has focus, Control works with these keys:
 
-- C, X, V, A, Z, Y, D, L, F, E, N, T, W, R, Tab, F4
-- With Shift: Z, C, N, F, Tab, period, 1–6
+- C, X, V, A, Z, Y, D, L, F, E, N, T, W, R, the digits, Return, Tab, F4
+- With Shift: Z, C, N, F, T, Tab, period, 1–6
 - With Option: N, F
 
 Control-D moves the selection to the Trash. Control-Y and Control-Shift-Z redo.

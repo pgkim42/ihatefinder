@@ -202,19 +202,16 @@ extension Array where Element == FileEntry {
 
 /// What Enter or a double click does with the selection.
 public enum OpenPlan: Equatable, Sendable {
+    /// One folder alone is entered.
     case enter(URL)
-    case open([URL], confirm: Bool)
-    case refuse(String)
+    /// Files open in their apps, and folders next to them in tabs of their own.
+    case open([URL], folders: [URL], confirm: Bool)
 
-    /// Files open whenever any are selected; one folder alone is entered; several folders are refused.
     public init?(_ entries: [FileEntry]) {
-        let files = entries.filter { !$0.isDirectory }.map(\.url)
-        switch (files.isEmpty, entries.count) {
-        case (_, 0): return nil
-        case (false, _): self = .open(files, confirm: files.count > 20)
-        case (true, 1): self = .enter(entries[0].url)
-        case (true, _): self = .refuse("폴더는 한 번에 하나만 열 수 있습니다. 폴더를 하나만 고르십시오.")
-        }
+        let (folders, files) = (entries.filter(\.isDirectory).map(\.url), entries.filter { !$0.isDirectory }.map(\.url))
+        guard let first = entries.first else { return nil }
+        self = entries.count == 1 && first.isDirectory ? .enter(first.url)
+            : .open(files, folders: folders, confirm: files.count > 20 || folders.count > 10)
     }
 }
 

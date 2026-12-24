@@ -3,11 +3,15 @@ import IHateFinderCore
 
 /// The mouse beyond clicking and dragging: extra buttons, swipes, the wheel with a key held down, and the menus of 뒤로 and 앞으로.
 extension BrowserWindowController {
-    /// Buttons 4 and 5 go back and forward.
+    /// Buttons 4 and 5 go back and forward, and the wheel opens a folder in a tab behind this one.
     func handleExtraButton(_ event: NSEvent) -> Bool {
         guard event.window === window, let hit = window?.contentView?.superview?.hitTest(event.locationInWindow) else { return false }
         let pane = pane(at: hit)
         switch event.buttonNumber {
+        case 2:
+            if let link = link(under: event, hit, pane) { return openLink(link) }
+            guard let folder = folder(under: event, hit, pane) else { return false }
+            openTab(at: folder, inFront: false)
         case 3, 4:
             pane.map(giveKeyboard)
             go(back: event.buttonNumber == 3)
@@ -23,6 +27,30 @@ extension BrowserWindowController {
     /// Going back or forward in the other pane takes the keyboard there. The next key would act on one pane and seem to be about the other.
     func giveKeyboard(to pane: FilePaneController) {
         if pane !== focused { window?.makeFirstResponder(pane.list) }
+    }
+
+    private func folder(under event: NSEvent, _ hit: NSView, _ pane: FilePaneController?) -> URL? {
+        if hit.isDescendant(of: tree.outline) { return tree.folder(under: event) }
+        guard let pane else { return nil }
+        return entry(under: event, hit, pane).flatMap { $0.isDirectory ? $0.url : nil }
+    }
+
+    private func entry(under event: NSEvent, _ hit: NSView, _ pane: FilePaneController) -> FileEntry? {
+        let row = pane.isGrid ? pane.grid.row(under: event) : pane.table.row(under: event)
+        guard hit.isDescendant(of: pane.list), let row, pane.rows.indices.contains(row) else { return nil }
+        return pane.rows[row]
+    }
+
+    private func link(under event: NSEvent, _ hit: NSView, _ pane: FilePaneController?) -> FileEntry? {
+        pane.flatMap { entry(under: event, hit, $0) }.flatMap { $0.isLink ? $0 : nil }
+    }
+
+    /// Opens the folder a link leads to, once that is known.
+    private func openLink(_ link: FileEntry) -> Bool {
+        background({ link.followed }, then: { [weak self] result in
+            if case .success(let target) = result, target.isDirectory { self?.openTab(at: target.url, inFront: false) }
+        })
+        return true
     }
 
     /// A three-finger swipe, where the system gives those to apps.

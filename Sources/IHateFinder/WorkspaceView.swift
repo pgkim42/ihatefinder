@@ -2,6 +2,12 @@ import AppKit
 
 /// macOS 27 ignores double-clicks on a transparent title bar, so this window answers them itself.
 final class BrowserWindow: NSWindow {
+    /// What the tab bar sends to close one tab. AppKit would press the red button, which closes all of them here.
+    override func performClose(_ sender: Any?) {
+        guard let browser = windowController as? BrowserWindowController else { return super.performClose(sender) }
+        browser.closeTab(sender)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         guard [.leftMouseDown, .leftMouseUp].contains(event.type), event.clickCount == 2, let titleBar = contentView?.superview,
               titleBar.hitTest(event.locationInWindow) === titleBar, event.locationInWindow.y > contentLayoutRect.maxY else { return super.sendEvent(event) }
@@ -86,6 +92,21 @@ extension BrowserWindowController {
         inspector.bottomAnchor.constraint(equalTo: body.bottomAnchor).isActive = true
         return Studio.column([WindowTitleArea(header).size(height: 52), StudioCanvas(Studio.hairline).size(height: 1), body], spacing: 0)
     }
+
+    // MARK: Full screen
+
+    func windowWillEnterFullScreen(_ notification: Notification) { ordinaryFrame = window?.frame }
+    func windowDidEnterFullScreen(_ notification: Notification) { onChange?() }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { leftFullScreen() }
+    func windowDidExitFullScreen(_ notification: Notification) { leftFullScreen() }
+
+    /// Another tab may have been in front when the window filled the screen.
+    private func leftFullScreen() {
+        tabs.forEach { $0.ordinaryFrame = nil }
+        onChange?()
+    }
+
+    // MARK: Inspector
 
     // Preserve the user's choice while the list needs the space.
     var canShowInspector: Bool {
