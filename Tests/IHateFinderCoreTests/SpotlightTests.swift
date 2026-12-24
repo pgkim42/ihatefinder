@@ -26,23 +26,33 @@ final class SpotlightTests: TempTestCase {
                 XCTAssertTrue(accepts(SpotlightQuery("", kind: kind, age: age).expression), "\(kind) \(age)")
             }
         }
-        XCTAssertThrowsError(try FileOps.systemSpotlight("bad (", 1))
+        XCTAssertThrowsError(try FileOps.systemSpotlight("bad (", nil, 1))
+        XCTAssertEqual(try FileOps.systemSpotlight("kMDItemFSName == \"a*\"", root, 1), [], "nothing outside the folder is found")
     }
 
     func testResultsLeaveOutWhatIsGoneAndSayWhenThereIsMore() throws {
         let (a, b, hidden) = (try file("b.txt"), try file("a.txt"), try file(".secret"))
         var ops = ops()
         let gone = root.appendingPathComponent("gone")
-        ops.spotlight = { _, _ in [a, b, hidden, gone] }
-        let few = try ops.searchMac(SpotlightQuery("x"), includeHidden: false, sort: Sort(), job: FileJob())
+        let search = { [root] (ops: FileOps, query: SpotlightQuery, job: FileJob) in
+            try ops.searchMac(query, from: try XCTUnwrap(root), includeHidden: false, sort: Sort(), job: job)
+        }
+        ops.spotlight = { _, _, _ in [a, b, hidden, gone] }
+        let few = try search(ops, SpotlightQuery("x"), FileJob())
         XCTAssertEqual(few.entries.map(\.name), ["a.txt", "b.txt"])
         XCTAssertEqual(few.issues, [])
-        ops.spotlight = { _, limit in Array(repeating: a, count: limit) }
-        XCTAssertEqual(try ops.searchMac(SpotlightQuery("x"), includeHidden: false, sort: Sort(), job: FileJob()).issues.count, 1)
+        ops.spotlight = { _, folder, limit in folder == nil ? Array(repeating: a, count: limit) : [b] }
+        XCTAssertEqual(try search(ops, SpotlightQuery("x"), FileJob()).issues.count, 1)
+        XCTAssertEqual(try search(ops, SpotlightQuery("x", isInside: true), FileJob()).entries.map(\.name), ["a.txt"], "only in the open folder")
+        let closed = try file("closed/c.txt").deletingLastPathComponent()
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: closed.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path) }
+        ops.spotlight = { _, _, _ in [closed.appendingPathComponent("c.txt"), a] }
+        XCTAssertEqual(try search(ops, SpotlightQuery("x"), FileJob()).entries.map(\.name), ["b.txt"], "one that cannot be read does not cost the others")
         let cancelled = FileJob()
         cancelled.cancel()
-        ops.spotlight = { _, _ in XCTFail("an overtaken search never starts"); return [] }
-        XCTAssertThrowsError(try ops.searchMac(SpotlightQuery("x"), includeHidden: false, sort: Sort(), job: cancelled))
+        ops.spotlight = { _, _, _ in XCTFail("an overtaken search never starts"); return [] }
+        XCTAssertThrowsError(try search(ops, SpotlightQuery("x"), cancelled))
     }
 
     func testCloudCommandsGoOnAfterAFailure() {

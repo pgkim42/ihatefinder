@@ -1,39 +1,68 @@
 import Foundation
 
-/// Finds names containing `query` in `root` and its subfolders, without following links or entering packages.
+/// Finds names matching `query` in `root` and its subfolders, without following links or entering packages.
 /// Unreadable places are returned as issues next to the results; an unreadable root throws.
-public func search(_ root: URL, for query: String, includeHidden: Bool, sort: Sort,
-                   job: FileJob) throws -> (entries: [FileEntry], issues: [String]) {
+/// `soFar` gets the sorted results from time to time while the search goes on.
+public func search(_ root: URL, for query: String, includeHidden: Bool, sort: Sort, job: FileJob,
+                   soFar: @escaping @Sendable ([FileEntry]) -> Void = { _ in }) throws -> (entries: [FileEntry], issues: [String]) {
     // The chosen root may itself be a link, such as /tmp.
     let start = root.resolvingSymlinksInPath()
-    let found = try [start, FileOps.systemApplications(for: start)].compactMap { $0 }
-        .map { try walk($0, for: query, includeHidden: includeHidden, job: job) }
-    return (found.flatMap(\.entries).sorted(by: sort), found.flatMap(\.issues))
-}
-
-private func walk(_ start: URL, for query: String, includeHidden: Bool, job: FileJob) throws -> (entries: [FileEntry], issues: [String]) {
-    var rootFailure: Error?
-    var issues: [String] = []
-    let options: FileManager.DirectoryEnumerationOptions = includeHidden ? [.skipsPackageDescendants] : [.skipsPackageDescendants, .skipsHiddenFiles]
-    guard FileOps().isFolder(start), let walker = FileManager.default.enumerator(
-        at: start, includingPropertiesForKeys: Array(FileEntry.keys), options: options,
-        errorHandler: { url, error in
-            if url.resolvingSymlinksInPath().path == start.path { rootFailure = error } else { issues.append("\(url.path): \(error.localizedDescription)") }
-            return !job.isCancelled
-        }) else { throw Problem("폴더를 읽을 수 없습니다: \(start.path)") }
-    var entries: [FileEntry] = []
-    while !job.isCancelled, let url = walker.nextObject() as? URL {
-        guard url.lastPathComponent.localizedStandardContains(query) else { continue }
-        if url.lastPathComponent.hasPrefix("._"), isSidecar(url.path) { continue }
-        do {
-            if let entry = try FileEntry(url, includeHidden: includeHidden) { entries.append(entry) }
-        } catch {
-            issues.append("\(url.path): \(error.localizedDescription)")
-        }
+    let pattern = NamePattern(query)
+    let findings = Findings(sort: sort, soFar: soFar)
+    for place in [start, FileOps.systemApplications(for: start)].compactMap({ $0 }) {
+        guard FileOps().isFolder(place) else { throw Problem("폴더를 읽을 수 없습니다: \(place.path)") }
+        _ = try FolderWalk.read(place.path)
+        FolderWalk(includeHidden: includeHidden, entersPackages: false, job: job).run(place.path, visit: { folder, items in
+            let parent = URL(fileURLWithPath: folder, isDirectory: true)
+            // Apps and standard folders go by the name they are shown with, too.
+            for item in items where pattern.matches(item.name)
+                || (item.isFolder && translatedName(parent.appendingPathComponent(item.name)).map(pattern.matches) == true) {
+                let url = parent.appendingPathComponent(item.name, isDirectory: item.isFolder)
+                if item.name.hasPrefix("._"), isSidecar(url.path) { continue }
+                findings.add(Result { try FileEntry(url, includeHidden: includeHidden) }, at: url)
+            }
+        }, failed: { folder, error in
+            findings.add(.failure(error), at: URL(fileURLWithPath: folder, isDirectory: true))
+        })
     }
     try job.check()
-    if let rootFailure { throw rootFailure }
-    return (entries, issues)
+    return findings.all
+}
+
+/// Results that several threads add to.
+private final class Findings: @unchecked Sendable {
+    private let lock = NSLock()
+    private let sort: Sort
+    private let soFar: @Sendable ([FileEntry]) -> Void
+    private var entries: [FileEntry] = []
+    private var issues: [String] = []
+    private var lastShown = ProcessInfo.processInfo.systemUptime
+    private var isShowing = false
+
+    init(sort: Sort, soFar: @escaping @Sendable ([FileEntry]) -> Void) {
+        self.sort = sort
+        self.soFar = soFar
+    }
+
+    var all: (entries: [FileEntry], issues: [String]) {
+        lock.withLock { (entries.sorted(by: sort), issues.sorted()) }
+    }
+
+    func add(_ result: Result<FileEntry?, Error>, at url: URL) {
+        lock.lock()
+        switch result {
+        case .success(let entry): entry.map { entries.append($0) }
+        case .failure(let error): issues.append("\(url.path): \(error.localizedDescription)")
+        }
+        let isDue = !isShowing && ProcessInfo.processInfo.systemUptime - lastShown > 0.2
+        let found = isDue ? entries : []
+        isShowing = isShowing || isDue
+        lock.unlock()
+        guard isDue else { return }
+        // Sorting outside the lock lets the other threads go on.
+        soFar(found.sorted(by: sort))
+        lock.withLock { (isShowing, lastShown) = (false, ProcessInfo.processInfo.systemUptime) }
+    }
 }
 
 /// Subfolders of the folder `text` points into whose names start with its last component. `~` is home.
@@ -51,4 +80,28 @@ public func folderCompletions(_ text: String, base: URL, includeHidden: Bool) th
         .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
         .map(\.standardizedFileURL)
         .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+}
+
+extension FileOps {
+    /// Brings found items up to date after a file operation, without searching again. What went to the Trash leaves, what moved is
+    /// shown where it is now, and what `belongs` here joins. `moved` tells where items of the list went, by where they were.
+    public func update(_ found: [FileEntry], after outcomes: [Outcome], sort: Sort, belongs: (URL) -> Bool) -> (entries: [FileEntry], moved: [URL: URL]) {
+        var moves = Moves()
+        // What leaves the Trash has no way back. Anything else without one was copied, even when it went away after that.
+        moves.add(outcomes) { isInTrash($0) && !exists($0) }
+        var moved: [URL: URL] = [:]
+        var entries = found.compactMap { entry -> FileEntry? in
+            guard let place = moves.place(of: entry.url) else { return entry }
+            guard !isInTrash(place) else { return nil }
+            moved[entry.url] = place
+            return try? FileEntry(place, includeHidden: true)
+        }
+        // A search that ran meanwhile can have found an item both where it was and where it is now.
+        var known = Set<String>()
+        entries = entries.filter { known.insert($0.url.path).inserted }
+        for place in outcomes.compactMap(\.destination) where !isInTrash(place) && belongs(place) && known.insert(place.standardizedFileURL.path).inserted {
+            if let entry = try? FileEntry(place, includeHidden: true) { entries.append(entry) }
+        }
+        return (entries.sorted(by: sort), moved)
+    }
 }

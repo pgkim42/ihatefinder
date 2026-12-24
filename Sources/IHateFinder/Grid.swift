@@ -126,13 +126,7 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard let pane, !pane.handleListKey(event) else { return }
-        if event.characters?.isTyped == true, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
-            pane.table.keyDown(with: event)
-            pane.showSelection()
-        } else {
-            super.keyDown(with: event)
-        }
+        if pane?.handleListKey(event) != true { super.keyDown(with: event) }
     }
 
     // MARK: Undo

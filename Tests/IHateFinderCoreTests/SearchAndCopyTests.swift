@@ -24,6 +24,13 @@ final class SearchAndCopyTests: TempTestCase {
         XCTAssertThrowsError(try found("x", in: root.appendingPathComponent("missing")))
     }
 
+    func testSearchFindsAppsByTheNameTheyAreShownWith() throws {
+        let apps = URL(fileURLWithPath: "/System/Applications", isDirectory: true)
+        let app = try XCTUnwrap(try FileOps().list(apps, includeHidden: false).first { $0.title != $0.name && $0.title + ".app" != $0.name },
+                                "the system has no other word for any of its apps")
+        XCTAssertTrue(try found(app.title, in: apps).contains(app.name), "\(app.title) is \(app.name)")
+    }
+
     func testSearchReportsUnreadableFoldersNextToResults() throws {
         try file("open/match.txt")
         let locked = try folder("locked")

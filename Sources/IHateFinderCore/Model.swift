@@ -155,10 +155,19 @@ extension Array where Element == FileEntry {
         }
     }
 
-    /// Case-, diacritic- and width-insensitive name match; a blank query keeps everything.
+    /// By the folder each one is in, for search results. Those of one folder go by name.
+    public func sortedByFolder(ascending: Bool) -> [FileEntry] {
+        map { (entry: $0, folder: $0.url.deletingLastPathComponent().path) }.sorted { lhs, rhs in
+            let order = lhs.folder.localizedStandardCompare(rhs.folder)
+            guard order != .orderedSame else { return lhs.entry.title.localizedStandardCompare(rhs.entry.title) == .orderedAscending }
+            return order == (ascending ? .orderedAscending : .orderedDescending)
+        }.map(\.entry)
+    }
+
+    /// A blank query keeps everything.
     public func filtered(_ query: String) -> [FileEntry] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? self : filter { $0.name.localizedStandardContains(trimmed) }
+        let pattern = NamePattern(query)
+        return pattern.isEmpty ? self : filter { pattern.matches($0.name) || ($0.title != $0.name && pattern.matches($0.title)) }
     }
 
     /// The files' total size, without folders; nil when any of them has no known size.

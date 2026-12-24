@@ -53,7 +53,7 @@ The address bar suggests folders as you type. Tab completes the name and Return 
 
 ## Find it, wherever it is
 
-Filter the folder you are in, search the folders below it, or ask Spotlight for the whole Mac. Spotlight also looks inside files, and you can narrow its results by kind and date.
+Filter the folder you are in, search the folders below it, or ask Spotlight for the whole Mac. Spotlight also looks inside files, and you can narrow its results by kind and date. In the filter and the subfolder search, patterns such as `*.pdf` work, and so do the initial consonants of Hangul names.
 
 <p>
 <picture>

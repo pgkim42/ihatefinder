@@ -69,12 +69,12 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         updateStatus()
     }
 
-    func tableView(_ tableView: NSTableView, typeSelectStringFor column: NSTableColumn?, row: Int) -> String? {
-        tableView === table ? rows[row].title : nil
-    }
+    /// Typing finds names in its own way, which knows Hangul.
+    func tableView(_ tableView: NSTableView, shouldTypeSelectFor event: NSEvent, withCurrentSearch text: String?) -> Bool { false }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
-        guard let descriptor = tableView.sortDescriptors.first, let column = SortColumn(rawValue: descriptor.key ?? "") else { return }
+        guard let descriptor = tableView.sortDescriptors.first else { return }
+        guard let column = SortColumn(rawValue: descriptor.key ?? "") else { return sortResults() }
         sortChanged(Sort(column, ascending: descriptor.ascending))
     }
 
@@ -252,6 +252,7 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
         focusRingType = .none
         backgroundColor = Studio.card
         allowsMultipleSelection = true
+        allowsTypeSelect = false
         rowHeight = 32
         intercellSpacing = .zero
         columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle

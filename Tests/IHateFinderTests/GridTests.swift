@@ -64,6 +64,19 @@ final class GridTests: BrowserTestCase {
         XCTAssertEqual(browser.clipboard.read()?.isCut, false)
     }
 
+    /// It takes the place of the first match, which was selected already.
+    func testANewItemUnderAFilterIsShownAsSelected() async throws {
+        browser.find()
+        pane.filterField.stringValue = "txt"
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: pane.filterField)
+        pane.pick(0)
+        browser.newFolder()
+        await look { pane.isRenaming }
+        XCTAssertEqual(picked, ["새 폴더"])
+        XCTAssertEqual(grid.selectionIndexPaths, [IndexPath(item: 0, section: 0)])
+        (browser.window?.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    }
+
     func testADoubleClickEntersAFolderAndBackReturns() async throws {
         let box = try center("box")
         await loaded(pane, until: { self.pane.session.url.lastPathComponent == "box" }, after: { [self] in
@@ -152,17 +165,24 @@ final class GridTests: BrowserTestCase {
 final class ReachTests: BrowserTestCase {
     private final class Asked: @unchecked Sendable {
         var expressions: [String] = []
+        var folder: URL?
+        var found: [URL] = []
+        /// Holds back the answer until it opens.
+        var gate: DispatchSemaphore?
     }
 
     private let asked = Asked()
 
     override func setUp() async throws {
         try await super.setUp()
-        let (far, asked) = (try file("far/away/회의록.txt"), asked)
+        let asked = asked
+        asked.found = [try file("far/away/회의록.txt")]
         var ops = browser.left.session.ops
-        ops.spotlight = { expression, _ in
+        ops.spotlight = { expression, folder, _ in
             asked.expressions.append(expression)
-            return [far]
+            asked.folder = folder
+            asked.gate?.wait()
+            return asked.found
         }
         browser.window?.close()
         let workspace = Workspace(left: PaneState(path: left.path), right: PaneState(path: right.path), dual: false)
@@ -182,7 +202,11 @@ final class ReachTests: BrowserTestCase {
         XCTAssertFalse(pane.macBar.isHidden)
         pane.kinds.selectItem(at: SpotlightQuery.Kind.document.rawValue)
         await loaded(pane, until: { self.asked.expressions.last?.contains("hwp") == true && pane.rows.count == 1 }, after: { pane.changeConditions() })
-        let query = SearchQuery.mac(SpotlightQuery("회의", kind: .document))
+        XCTAssertNil(asked.folder)
+        pane.reach.selectItem(at: 1)
+        await loaded(pane, until: { self.asked.folder == self.left && pane.rows.count == 1 }, after: { pane.changeConditions() })
+        XCTAssertTrue(pane.summary().0.hasPrefix("이 폴더 안 검색 1개"), pane.summary().0)
+        let query = SearchQuery.mac(SpotlightQuery("회의", kind: .document, isInside: true))
         XCTAssertEqual(pane.lens.saved, .search(query))
         select("회의록.txt")
         XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.paste(_:))))
@@ -192,6 +216,28 @@ final class ReachTests: BrowserTestCase {
         XCTAssertEqual(pane.lens.saved, .search(query))
         XCTAssertTrue(pane.clearLens())
         XCTAssertTrue(pane.macBar.isHidden)
+    }
+
+    /// The folder is read again right after an item got its new name, and the search may go on for long.
+    func testAResultThatGetsANewNameWhileTheSearchRunsIsSelectedAtItsEnd() async throws {
+        let (pane, query) = (browser.left, SearchQuery.mac(SpotlightQuery("회의")))
+        for (name, isFound) in [("회의 2.txt", true), ("다른 이름.txt", false)] {
+            let (gate, old) = (DispatchSemaphore(value: 0), try file("left/회의 1.txt"))
+            asked.gate = gate
+            await reload(pane)
+            pane.runSearch(query, restoring: nil)
+            // As if it had come already.
+            pane.lens = .search(query, .running(pane.session.entries.filter { $0.url == old }))
+            pane.showRows(selecting: [old], scroll: .top)
+            XCTAssertEqual(pane.selection.map(\.url), [old])
+            await settle { self.browser.rename(old, to: name) }
+            XCTAssertEqual(pane.rows, [])
+            asked.found = isFound ? [left.appendingPathComponent(name)] : []
+            gate.signal()
+            await look { pane.searchJob == nil && pane.updates == 0 }
+            XCTAssertEqual(pane.selection.map(\.name), isFound ? [name] : [])
+            XCTAssertNil(pane.pendingReveal, "nothing is left to be selected much later")
+        }
     }
 
     func testItemsOnlyInICloudAreMarkedAndNeverReadByLooking() async throws {

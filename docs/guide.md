@@ -108,7 +108,7 @@ Click a column header to sort by it, and click again to reverse the order. Sort 
 
 The grid works like the list: select, open, rename, drag, and type a name to find it. Each list keeps its own view.
 
-Type the beginning of a name while the list has focus to select a matching item.
+Type the beginning of a name while the list has focus to select a matching item. For Hangul names, initial consonants are enough.
 
 ### Filter or search
 
@@ -118,13 +118,21 @@ Type the beginning of a name while the list has focus to select a matching item.
 | Command-Shift-F or Control-Shift-F | Search names in the current folder and its subfolders. |
 | Command-Option-F or Control-Option-F | Search the whole Mac with Spotlight. |
 
-For a filter, type part of a name. Only matching items stay in the list. The filter does not search subfolders.
+The filter and the subfolder search match names by the same rules.
 
-Each result of a subfolder search shows its original location. Right-click a result and choose **원래 폴더에서 보기** (Show in Its Folder) to open its folder and select it. You can open items, move them, and send them to the Trash right from the results. They are not one folder, so you cannot create or paste items there, but you can right-click a folder among them to paste into it. The search does not look inside app packages or follow symbolic links.
+| Type | To find |
+|---|---|
+| `report 2026` | Names that contain both words, in any order |
+| `"final report"` | Names that contain the phrase with its space |
+| `*.pdf`, `IMG_????.*` | Whole names, with their extension, that fit the pattern. `*` stands for any number of characters and `?` for one. |
+| `ext:pdf` | Files with the extension pdf |
+| `ㅂㄱㅅ` | Hangul names with these initial consonants |
 
-To search the whole Mac, choose **내 Mac** (My Mac) next to the search field. It finds items that contain every word, in their names or contents. Narrow the results by kind and date, or search names only. Up to 1,000 results are shown. Places that Spotlight does not index are not found. Hidden items are found only while hidden items are shown, and only if Spotlight has indexed them. Use the subfolder search for whatever is not indexed.
+A subfolder search shows results as it finds them. Each result shows its original location, and you can sort by it. Right-click a result and choose **원래 폴더에서 보기** (Show in Its Folder) to open its folder and select it. You can open items, move them, and send them to the Trash right from the results. They are not one folder, so you cannot create or paste items there, but you can right-click a folder among them to paste into it. The search does not look inside app packages or follow symbolic links.
 
-Press Return in either field to go to the list. Press Esc to clear the filter or leave the search. Changes in the folder do not restart a search; Refresh searches again. If subfolders cannot be read, the other results remain visible and the status text at the bottom of the window says how many were skipped. Rest the pointer on it to see where and why.
+To search the whole Mac, choose **내 Mac** (My Mac) next to the search field. It finds items that contain every word, in their names or contents. Narrow the results by kind and date, or search names only. **이 폴더 안** (In This Folder) looks only in the folder you were in and below it. The asterisks, question marks, quotes, `ext:`, and initial consonants from the table do not work here. Up to 1,000 results are shown. Places that Spotlight does not index are not found. Hidden items are found only while hidden items are shown, and only if Spotlight has indexed them. Use the subfolder search for whatever is not indexed.
+
+Press Return or Down Arrow in either field to go to the list. Press Esc to clear the filter or leave the search. Changes in the folder do not restart a search; Refresh searches again. If subfolders cannot be read, the other results remain visible and the status text at the bottom of the window says how many were skipped. Rest the pointer on it to see where and why.
 
 ### Two lists, tabs, and windows
 

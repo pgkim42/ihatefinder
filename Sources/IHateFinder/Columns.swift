@@ -39,7 +39,7 @@ extension FileTableView {
         column.width = Self.widths[key] ?? 120
         column.minWidth = isName ? 148 : 56
         column.resizingMask = isName ? [.autoresizingMask, .userResizingMask] : .userResizingMask
-        column.sortDescriptorPrototype = SortColumn(rawValue: key).map { _ in NSSortDescriptor(key: key, ascending: true) }
+        column.sortDescriptorPrototype = NSSortDescriptor(key: key, ascending: true)
         return column
     }
 
@@ -83,7 +83,7 @@ extension FilePaneController {
     func showColumns() {
         table.showColumns(searching: isSearching)
         // A column that goes away takes the arrow along.
-        if table.sortDescriptors.isEmpty { sort(by: session.sort.column, ascending: session.sort.ascending) }
+        if table.sortDescriptors.isEmpty || (!isSearching && sortsByFolder) { sort(by: session.sort.column, ascending: session.sort.ascending) }
     }
 
     /// Another folder is on screen.

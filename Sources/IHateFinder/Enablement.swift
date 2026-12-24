@@ -112,10 +112,10 @@ extension BrowserWindowController {
 
     /// Whether a menu item that stands for a setting is the current one.
     private func isOn(_ item: NSMenuItem, _ action: Selector) -> Bool {
-        if let column = Self.sorts[action] { return focused.session.sort.column == column }
+        if let column = Self.sorts[action] { return focused.session.sort.column == column && !focused.sortsByFolder }
         switch action {
-        case #selector(sortAscending): return focused.session.sort.ascending
-        case #selector(sortDescending): return !focused.session.sort.ascending
+        case #selector(sortAscending): return focused.isAscending
+        case #selector(sortDescending): return !focused.isAscending
         case #selector(toggleInspector): return inspectorButton.state == .on
         case #selector(toggleGrid): return focused.isGrid
         case #selector(toggleHidden): return focused.session.includeHidden

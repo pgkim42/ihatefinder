@@ -22,6 +22,20 @@ final class AddressBarTests: BrowserTestCase {
         _ = pane.addressCommand(#selector(NSResponder.insertNewline(_:)))
     }
 
+    /// Nothing has happened yet on the screen, but to someone who goes on typing they are in the other folder already.
+    func testAFilterTypedWhileAPlaceIsLookedUpIsForThatPlace() async throws {
+        go(box.path)
+        browser.find()
+        pane.filterField.stringValue = "a"
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: pane.filterField)
+        await loaded(pane, until: { self.pane.session.url.path == self.box.path })
+        XCTAssertEqual(pane.lens.filterQuery, "a")
+        XCTAssertEqual(pane.rows.map(\.name), ["a.txt"])
+        XCTAssertNotNil(pane.filterField.currentEditor(), "typing goes on")
+        await loaded(pane, until: { self.pane.session.url == self.left }, after: { self.browser.goBack() })
+        XCTAssertEqual(pane.lens, .all)
+    }
+
     func testALateAnswerLeavesTheKeyboardWhereItIs() async throws {
         go(box.path)
         select("b.txt")

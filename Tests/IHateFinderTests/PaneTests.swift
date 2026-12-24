@@ -90,7 +90,6 @@ final class PaneTests: BrowserTestCase {
             pane.table.sortDescriptors = [NSSortDescriptor(key: "size", ascending: false)]
         })
         XCTAssertEqual(pane.selection.map(\.name), ["b.txt"])
-        XCTAssertEqual(pane.tableView(pane.table, typeSelectStringFor: nil, row: 1), "b.txt")
     }
 }
 

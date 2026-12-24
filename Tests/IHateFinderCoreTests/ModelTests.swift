@@ -45,12 +45,23 @@ final class ModelTests: XCTestCase {
         guard case .open(_, false) = OpenPlan((1...20).map { entry("f\($0)") }) else { return XCTFail("20 files open directly") }
     }
 
+    func testResultsCanBeSortedByTheirFolder() {
+        let item = { (path: String) in
+            FileEntry(url: URL(fileURLWithPath: path), name: (path as NSString).lastPathComponent, isDirectory: false)
+        }
+        let entries = [item("/x/10/a"), item("/x/2/c"), item("/x/2/b"), item("/w/z")]
+        XCTAssertEqual(entries.sortedByFolder(ascending: true).map(\.url.path), ["/w/z", "/x/2/b", "/x/2/c", "/x/10/a"])
+        XCTAssertEqual(entries.sortedByFolder(ascending: false).map(\.url.path), ["/x/10/a", "/x/2/b", "/x/2/c", "/w/z"])
+    }
+
     func testAnAppIsShownByTheNameTheSystemGivesIt() throws {
         let calculator = try XCTUnwrap(FileEntry(URL(fileURLWithPath: "/System/Applications/Calculator.app"), includeHidden: false))
         XCTAssertEqual(calculator.name, "Calculator.app")
         XCTAssertTrue(calculator.isPackage)
         XCTAssertFalse(calculator.isDirectory)
         XCTAssertFalse(calculator.title.hasSuffix(".app"), "the end of its name says nothing: \(calculator.title)")
+        XCTAssertEqual([calculator].filtered(calculator.title).count, 1)
+        XCTAssertEqual([calculator].filtered("calculator").count, 1, "its real name is found as well")
     }
 
     func testSmallSizesAreGivenOnce() {

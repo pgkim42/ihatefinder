@@ -5,7 +5,8 @@ import IHateFinderCore
 @MainActor
 final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchFieldDelegate {
     enum Search: Equatable {
-        case running
+        /// With what was found so far.
+        case running([FileEntry])
         case found([FileEntry], issues: [String])
         case failed(String)
     }
@@ -36,10 +37,11 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     let searchField = NSSearchField()
     lazy var scope = NSSegmentedControl(labels: ["현재", "하위 포함", "내 Mac"], trackingMode: .selectOne, target: self, action: #selector(switchScope))
     lazy var searchBar = makeSearchBar()
+    let reach = NSPopUpButton()
     let kinds = NSPopUpButton()
     let ages = NSPopUpButton()
     let depth = NSPopUpButton()
-    /// The conditions of a search of the whole Mac.
+    /// Where Spotlight looks, and for what.
     lazy var macBar = makeMacBar()
     let table = FileTableView()
     let completions = NSTableView()
@@ -54,8 +56,13 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var candidates: [URL] = []
     private(set) var isGrid = false
     var pendingReveal: Reveal?
+    /// New and renamed items, which a filter does not hide until its words change.
+    var spared = Set<String>()
     /// Where a range of selected items starts and where the keyboard is.
     var (anchor, lead): (Spot?, Spot?)
+    var typing = TypeSelection()
+    /// What was selected before a filter hid it.
+    var selectedBeforeFilter = Set<URL>()
     /// The row a context menu is for.
     var menuRow: Int?
     /// While a key of the preview is carried out: the item on screen there, when several are selected.
@@ -89,6 +96,10 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     /// The rows are changing, and the selection with them. Nobody chose that.
     private(set) var isShowing = false
     var searchJob: FileJob?
+    /// File operations that ended while a search was running.
+    var outcomesMeanwhile: [Outcome] = []
+    /// How many changes to the results are still being worked out.
+    var updates = 0
     /// How often someone has chosen other items.
     private(set) var choices = 0
     var completionTicket = 0
@@ -169,6 +180,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
             showRows(selecting: Set(selectedURLs), scroll: .keep)
             showSelection()
         }
+        stayHere()
         if pathField.currentEditor() == nil { pathField.stringValue = shown.url.path }
         heading.stringValue = folderName
         heading.toolTip = shown.url.path
@@ -191,6 +203,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     func selectionChosen() {
         choices += 1
         session.dismissFailure()
+        selectedBeforeFilter = []
         if !session.isNavigating { pendingReveal = nil }
     }
 
@@ -206,12 +219,14 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
             return
         }
         redraws = false
-        let view = session.arrived ?? (newFolder ? BrowserSession.View() : currentView)
+        var view = session.arrived ?? (newFolder ? BrowserSession.View() : currentView)
+        let isAhead = (newFolder || session.arrived != nil) && way.arrive(at: view)
+        if isAhead { (view.lens, pendingReveal) = (lens.saved, nil) }
         if newFolder, pendingReveal?.urls.first?.deletingLastPathComponent().standardizedFileURL.path != session.url.path { pendingReveal = nil }
         shown = (session.url, session.revision, session.entries)
         if newFolder {
             dismissCompletions()
-            (anchor, lead) = (nil, nil)
+            (anchor, lead, spared, selectedBeforeFilter) = (nil, nil, [], [])
             folderChanged()
         }
         switch view.lens {
@@ -219,7 +234,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         case .filter(let query): setLens(.filter(query))
         // A change in the folder leaves its search alone; a busy folder would otherwise restart it forever.
         case .search where !newFolder && session.arrived == nil: break
-        case .search(let query): return runSearch(query, restoring: view)
+        case .search(let query): return runSearch(query, restoring: isAhead ? nil : view)
         }
         showRows(selecting: view.selection, scroll: view.scroll.map(Scroll.offset) ?? .top)
         endReveal()
@@ -227,7 +242,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     /// Everything has been read, so what is not there now will not come, and must not be selected when it turns up much later.
     func endReveal() {
-        guard let pending = pendingReveal, !isHeld, !isMenuOpen, !session.isNavigating, searchJob == nil else { return }
+        guard let pending = pendingReveal, !isHeld, !isMenuOpen, !session.isNavigating, searchJob == nil, updates == 0 else { return }
         pendingReveal = nil
         guard pending.isAskedFor, !session.includeHidden, pending.urls.contains(where: isHiddenHere) else { return }
         pendingReveal = Reveal(urls: pending.urls, act: pending.act)
@@ -248,8 +263,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         // Going elsewhere is about everything here, and so are other commands that show the list anew.
         previewed = nil
         dismissCompletions()
-        way.callOff()
-        return currentView
+        return way.leave() ?? currentView
     }
 
     /// Reads the folder again and, unlike a change in the folder, repeats its search.
@@ -259,6 +273,13 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         guard case .search(let query) = lens.saved else { return }
         session.dismissFailure()
         runSearch(query, restoring: currentView)
+    }
+
+    private func filtered(_ query: String) -> [FileEntry] {
+        let matches = session.entries.filtered(query)
+        guard !spared.isEmpty else { return matches }
+        let paths = Set(matches.map(\.url.path)).union(spared)
+        return session.entries.filter { paths.contains($0.url.path) }
     }
 
     private var offset: Double { Double(listScroll.contentView.bounds.origin.y) }
@@ -271,9 +292,9 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         shown.entries = session.entries
         rows = switch lens {
         case .all: session.entries
-        case .filter(let query): session.entries.filtered(query)
-        case .search(_, .found(let entries, _)): entries
-        case .search: []
+        case .filter(let query): filtered(query)
+        case .search(_, .found(let entries, _)), .search(_, .running(let entries)): entries
+        case .search(_, .failed): []
         }
         reloadLists()
         table.selectRowIndexes(indexes(of: selection), byExtendingSelection: false)
@@ -346,12 +367,22 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 // MARK: Navigation and selection
 
 extension FilePaneController {
-    /// Remembers what became of the items, until the folder has been read again.
-    func follow(_ outcomes: [Outcome]) { moves.add(outcomes) }
+    /// Whether the last listing is on screen.
+    var isUpToDate: Bool { shown.revision == session.revision }
 
-    /// The rows of these items, under whatever name they have now.
+    /// Remembers what became of the items, until the folder has been read again.
+    func follow(_ outcomes: [Outcome]) {
+        moves.add(outcomes)
+        guard lens.filterQuery != nil else { return }
+        // Those that only have another name stay, whether it matches or not.
+        let isHere = { (url: URL) in url.deletingLastPathComponent().path == self.session.url.path }
+        let renamed = outcomes.filter { outcome in isHere(outcome.source) && outcome.undo.contains { $0.origin == outcome.source } }
+        spared.formUnion(renamed.compactMap(\.destination).filter(isHere).map(\.path))
+    }
+
+    /// The rows of these items, under whatever name they have now. Results of a search are brought up to date in another way.
     private func indexes(of selection: Set<URL>) -> IndexSet {
-        guard !moves.isEmpty else { return IndexSet(rows.indices.filter { selection.contains(rows[$0].url) }) }
+        guard !moves.isEmpty, !isSearching else { return IndexSet(rows.indices.filter { selection.contains(rows[$0].url) }) }
         let shown = Set(rows.map(\.url.path))
         let paths = Set(selection.map { url in moves.place(of: url).flatMap { shown.contains($0.path) ? $0.path : nil } ?? url.path })
         return IndexSet(rows.indices.filter { paths.contains(rows[$0].url.path) })
@@ -362,15 +393,15 @@ extension FilePaneController {
         isShowing = true
         defer { isShowing = false }
         let paths = Set(pending.urls.map { $0.standardizedFileURL.path })
-        if case .filter = lens, !paths.isSubset(of: rows.map({ $0.url.path })), session.entries.contains(where: { paths.contains($0.url.path) }) {
-            setLens(.all)
-            rows = session.entries
+        if case .filter(let query) = lens, !paths.isSubset(of: rows.map({ $0.url.path })), session.entries.contains(where: { paths.contains($0.url.path) }) {
+            spared.formUnion(paths)
+            rows = filtered(query)
             reloadLists()
         }
         let indexes = IndexSet(rows.indices.filter { paths.contains(rows[$0].url.path) })
         guard let first = indexes.first else { return }
         pendingReveal = nil
-        (anchor, lead) = (nil, nil)
+        (anchor, lead, selectedBeforeFilter) = (nil, nil, [])
         table.selectRowIndexes(indexes, byExtendingSelection: false)
         // The table says nothing when it had just these rows selected, but the grid may have forgotten them.
         showSelectionInGrid()
@@ -408,10 +439,16 @@ extension FilePaneController {
 
     /// Choosing the current column again turns the order around, like its header does.
     func sort(by column: SortColumn) {
-        sort(by: column, ascending: session.sort.column == column ? !session.sort.ascending : true)
+        sort(by: column, ascending: session.sort.column == column && !sortsByFolder ? !session.sort.ascending : true)
     }
 
-    func sort(ascending: Bool) { sort(by: session.sort.column, ascending: ascending) }
+    /// Results can also be in the order of their places.
+    func sort(ascending: Bool) {
+        guard sortsByFolder else { return sort(by: session.sort.column, ascending: ascending) }
+        table.sortDescriptors = [NSSortDescriptor(key: FileTableView.location, ascending: ascending)]
+    }
+
+    var isAscending: Bool { sortsByFolder ? table.sortDescriptors.first?.ascending == true : session.sort.ascending }
 
     func sort(by column: SortColumn, ascending: Bool) {
         table.sortDescriptors = [NSSortDescriptor(key: column.rawValue, ascending: ascending)]

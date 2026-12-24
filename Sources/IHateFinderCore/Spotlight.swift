@@ -1,14 +1,14 @@
 import CoreServices
 import Foundation
 
-/// What to look for on the whole Mac through Spotlight.
+/// What to look for through Spotlight, on the whole Mac or in the open folder.
 public struct SpotlightQuery: Equatable, Sendable {
     public enum Kind: Int, CaseIterable, Sendable {
         case any, folder, document, image, movie, audio, pdf, app, archive
 
         public var title: String {
             switch self {
-            case .any: "모든 종류"
+            case .any: "종류 전체"
             case .folder: "폴더"
             case .document: "문서"
             case .image: "이미지"
@@ -42,7 +42,7 @@ public struct SpotlightQuery: Equatable, Sendable {
 
         public var title: String {
             switch self {
-            case .any: "모든 날짜"
+            case .any: "날짜 전체"
             case .today: "오늘"
             case .week: "최근 7일"
             case .month: "최근 30일"
@@ -65,12 +65,15 @@ public struct SpotlightQuery: Equatable, Sendable {
     public var namesOnly: Bool
     public var kind: Kind
     public var age: Age
+    /// Only in the open folder and the folders in it.
+    public var isInside: Bool
 
-    public init(_ text: String, namesOnly: Bool = false, kind: Kind = .any, age: Age = .any) {
+    public init(_ text: String, namesOnly: Bool = false, kind: Kind = .any, age: Age = .any, isInside: Bool = false) {
         self.text = text
         self.namesOnly = namesOnly
         self.kind = kind
         self.age = age
+        self.isInside = isInside
     }
 
     /// The query in Spotlight's language; nil when nothing was asked for.
@@ -112,12 +115,12 @@ public enum SearchQuery: Equatable, Sendable {
 extension FileOps {
     static let spotlightLimit = 1000
 
-    /// Runs a query to its end. It cannot be stopped, but is over in a second or so.
-    public static let systemSpotlight: @Sendable (String, Int) throws -> [URL] = { expression, limit in
+    /// Runs a query to its end, in one folder or everywhere. It cannot be stopped, but is over in a second or so.
+    public static let systemSpotlight: @Sendable (String, URL?, Int) throws -> [URL] = { expression, folder, limit in
         guard let query = MDQueryCreate(kCFAllocatorDefault, expression as CFString, nil, nil) else {
             throw Problem("Spotlight가 검색어를 이해하지 못했습니다.")
         }
-        MDQuerySetSearchScope(query, [kMDQueryScopeComputer as Any] as CFArray, 0)
+        MDQuerySetSearchScope(query, [folder.map { $0.path as CFString } ?? kMDQueryScopeComputer as Any] as CFArray, 0)
         MDQuerySetMaxCount(query, limit)
         guard MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)) else { throw Problem("Spotlight 검색을 시작하지 못했습니다.") }
         return (0..<MDQueryGetResultCount(query)).compactMap { index in
@@ -126,15 +129,14 @@ extension FileOps {
         }
     }
 
-    /// Finds items anywhere on this Mac. Items the index still lists but that are gone are left out.
-    public func searchMac(_ query: SpotlightQuery, includeHidden: Bool, sort: Sort, job: FileJob) throws -> (entries: [FileEntry], issues: [String]) {
+    /// Finds items by what the index knows of them. Those it still lists but that are gone, or that cannot be read, are left out.
+    public func searchMac(_ query: SpotlightQuery, from folder: URL, includeHidden: Bool, sort: Sort,
+                          job: FileJob) throws -> (entries: [FileEntry], issues: [String]) {
         try job.check()
         guard let expression = query.expression else { return ([], []) }
-        let found = try spotlight(expression, Self.spotlightLimit)
+        let found = try spotlight(expression, query.isInside ? folder : nil, Self.spotlightLimit)
         try job.check()
-        let entries = try found.compactMap { url in
-            do { return try FileEntry(url, includeHidden: includeHidden) } catch CocoaError.fileReadNoSuchFile { return nil }
-        }
+        let entries = found.compactMap { try? FileEntry($0, includeHidden: includeHidden) }
         let limited = found.count >= Self.spotlightLimit
         return (entries.sorted(by: sort), limited ? ["결과가 많아 \(Self.spotlightLimit)개까지만 표시합니다. 낱말이나 조건을 더하십시오."] : [])
     }

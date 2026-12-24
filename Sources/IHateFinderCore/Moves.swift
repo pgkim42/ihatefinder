@@ -13,9 +13,9 @@ public struct Moves: Sendable {
 
     public var isEmpty: Bool { steps.isEmpty }
 
-    /// What was only copied is still where it was.
-    public mutating func add(_ outcomes: [Outcome]) {
-        for case let .done(source, place, undo, _) in outcomes where undo.contains(where: { $0.origin == source }) {
+    /// What was only copied is still where it was. `isGone` tells of those that left without a way back.
+    public mutating func add(_ outcomes: [Outcome], isGone: (URL) -> Bool = { _ in false }) {
+        for case let .done(source, place, undo, _) in outcomes where undo.contains(where: { $0.origin == source }) || isGone(source) {
             let path = source.standardizedFileURL.path
             steps[path, default: []].append((turns, place))
             (turns, top) = (turns + 1, min(top, Self.depth(of: path)))

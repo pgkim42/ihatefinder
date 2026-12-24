@@ -226,7 +226,7 @@ extension BrowserWindowController {
         [left, right].forEach { $0.follow(outcomes) }
         updateSelection(after: operation, outcomes)
         operation.finish(outcomes)
-        reload(searchingAgain: operation.changesItems || operation.selectsResults)
+        reload(with: operation.changesItems || operation.selectsResults ? outcomes : [])
         if let report = report(outcomes) {
             alert("파일 작업 결과 · \(report.summary)", details: report.details, since: operation.asked, offer: operation.offer(outcomes))
         }
@@ -253,10 +253,11 @@ extension BrowserWindowController {
         }
     }
 
-    /// Reads both folders and the sidebar again. After items have changed it repeats the searches as well.
-    func reload(searchingAgain: Bool = false) {
+    /// Reads both folders and the sidebar again. The results of a search only change by what was done to them.
+    func reload(with outcomes: [Outcome] = []) {
         for pane in [left, right] {
-            if searchingAgain, pane.isSearching { pane.refresh() } else if pane.session.isWatching { pane.session.reload() }
+            if pane.session.isWatching { pane.session.reload() }
+            pane.updateResults(after: outcomes)
         }
         tree.refresh()
     }

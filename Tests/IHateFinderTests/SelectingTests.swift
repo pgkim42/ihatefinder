@@ -55,6 +55,14 @@ final class SelectingTests: BrowserTestCase {
         XCTAssertTrue(browser.focused === browser.left)
     }
 
+    func testTypingFindsNamesInHangulToo() throws {
+        try press(5, "ㅎ")
+        XCTAssertEqual(picked, ["하늘"])
+        try press(5, "ㅎ")
+        XCTAssertEqual(picked, ["한글"], "the same letter goes on to the next one")
+        XCTAssertFalse(pane.isRenaming)
+    }
+
     func testARangeStartsAtTheItemAndNotAtItsRow() async throws {
         pane.pick(try row("05"))
         try file("left/00.txt")

@@ -101,17 +101,20 @@ extension FilePaneController {
 
     // MARK: Keys
 
-    /// Keys that mean the same in the list and the grid: Tab goes to the other pane, Space previews, Esc steps back.
+    /// Keys that mean the same in the list and the grid. Tab goes to the other pane, Space previews,
+    /// Esc steps back, letters find a name.
     func handleListKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
+        let isTyping = typing.isTyping(at: event.timestamp)
         if modifiers.isSubset(of: .shift), let row = destination(of: event.keyCode) {
+            typing = TypeSelection()
             pick(row, extending: modifiers == .shift)
             return true
         }
         switch event.keyCode {
         case 48 where modifiers.isSubset(of: .shift) && browser?.dual == true:
             return view.window?.makeFirstResponder(browser?.other.list) ?? false
-        case 49 where modifiers.isEmpty:
+        case 49 where modifiers.isEmpty && !isTyping:
             if !event.isARepeat { toggleQuickLook() }
             return true
         case 53:
@@ -119,11 +122,20 @@ extension FilePaneController {
             let isWaiting = way.isLooking
             callOff()
             return clearLens() || isWaiting || browser?.clipboard.cancelCut() == true
-        default:
-            // AppKit goes to a name by its beginning, and arrows go on from there.
-            if modifiers.isSubset(of: .shift), event.characters?.isTyped == true { (anchor, lead) = (nil, nil) }
-            return false
+        default: return find(event, modifiers)
         }
+    }
+
+    /// Goes to the next name that starts with what is typed. Letters with other keys held down are commands, and unknown ones only beep.
+    private func find(_ event: NSEvent, _ modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard let text = event.characters, text.isTyped else { return false }
+        let (titles, start) = (rows.map(\.title), table.selectedRowIndexes.first)
+        guard modifiers.isSubset(of: .shift), let row = typing.type(text, at: event.timestamp, in: titles, from: start) else {
+            NSSound.beep()
+            return true
+        }
+        pick(row)
+        return true
     }
 
     /// The row an arrow or paging key leads to; nil for other keys.

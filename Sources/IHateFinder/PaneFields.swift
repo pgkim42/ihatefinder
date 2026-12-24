@@ -14,10 +14,16 @@ extension FilePaneController {
     func controlTextDidChange(_ notification: Notification) {
         switch notification.object as? NSTextField {
         case filterField?:
+            looksAhead()
             session.dismissFailure()
+            // While a syllable is being put together the matches come and go. The selection waits for them.
+            selectedBeforeFilter.formUnion(selectedURLs)
+            spared = []
             setLens(.filter(filterField.stringValue))
-            showRows(selecting: Set(selectedURLs), scroll: .keep)
-        case searchField?: beginSearch(query(for: searchField.stringValue))
+            showRows(selecting: selectedBeforeFilter, scroll: .keep)
+        case searchField?:
+            looksAhead()
+            beginSearch(query(for: searchField.stringValue))
         case pathField?: updateCompletions()
         case let field?:
             hint.close()
@@ -32,9 +38,16 @@ extension FilePaneController {
         guard control === filterField || control === searchField else { return renameCommand(command, in: textView) }
         switch command {
         case #selector(cancelOperation(_:)): return clearLens()
-        case #selector(insertNewline(_:)): return view.window?.makeFirstResponder(list) ?? false
+        // The first match is what people look for, so the next Return opens it.
+        case #selector(insertNewline(_:)), #selector(moveDown(_:)): return enterResults()
         default: return false
         }
+    }
+
+    private func enterResults() -> Bool {
+        guard view.window?.makeFirstResponder(list) == true else { return false }
+        if table.selectedRowIndexes.isEmpty { pick(0) }
+        return true
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
@@ -46,6 +59,8 @@ extension FilePaneController {
     // MARK: Filter and search
 
     func setLens(_ new: Lens) {
+        // AppKit takes the keyboard away from a field while it hides it.
+        let hadKeyboard = [filterField, searchField].contains { $0.currentEditor() != nil }
         searchJob?.cancel()
         searchJob = nil
         waitingView = nil
@@ -55,6 +70,7 @@ extension FilePaneController {
         if case .search(.mac(let query), _) = new {
             macBar.isHidden = false
             scope.selectedSegment = 2
+            reach.selectItem(at: query.isInside ? 1 : 0)
             kinds.selectItem(at: query.kind.rawValue)
             ages.selectItem(at: query.age.rawValue)
             depth.selectItem(at: query.namesOnly ? 1 : 0)
@@ -66,13 +82,16 @@ extension FilePaneController {
         searchField.isHidden = !new.saved.isSearch
         if let query = new.filterQuery, filterField.stringValue != query { filterField.stringValue = query }
         if case .search(let query, _) = new, searchField.stringValue != query.text { searchField.stringValue = query.text }
+        if hadKeyboard, [filterField, searchField].allSatisfy({ $0.currentEditor() == nil }) { view.window?.makeFirstResponder(list) }
     }
 
     func showFilter() {
         _ = view
         previewed = nil
         takeKeysFromPreview()
-        if lens.filterQuery == nil { setLens(.filter(lens.words)) }
+        // Words that are still there from before say nothing about the next folder.
+        let isAhead = looksAhead()
+        if isAhead || lens.filterQuery == nil { setLens(.filter(isAhead ? "" : lens.words)) }
         showRows(selecting: Set(selectedURLs), scroll: .keep)
         view.layoutSubtreeIfNeeded()
         view.window?.makeFirstResponder(filterField)
@@ -84,7 +103,7 @@ extension FilePaneController {
     func showSearch(_ query: (String) -> SearchQuery = { .subfolders($0) }) {
         _ = view
         takeKeysFromPreview()
-        let next = query(lens.words)
+        let next = query(looksAhead() ? "" : lens.words)
         if lens.saved != .search(next) { beginSearch(next) }
         view.layoutSubtreeIfNeeded()
         view.window?.makeFirstResponder(searchField)
@@ -100,7 +119,7 @@ extension FilePaneController {
     private func conditions(_ text: String) -> SpotlightQuery {
         _ = macBar
         return SpotlightQuery(text, namesOnly: depth.indexOfSelectedItem == 1, kind: .init(rawValue: kinds.indexOfSelectedItem) ?? .any,
-                              age: .init(rawValue: ages.indexOfSelectedItem) ?? .any)
+                              age: .init(rawValue: ages.indexOfSelectedItem) ?? .any, isInside: reach.indexOfSelectedItem == 1)
     }
 
     private func query(for text: String) -> SearchQuery {
@@ -112,6 +131,8 @@ extension FilePaneController {
     }
 
     @objc func switchScope() {
+        // Whoever changes where to look means the words that are there.
+        looksAhead()
         switch scope.selectedSegment {
         case 0: showFilter()
         case 1: showSearch()
@@ -126,8 +147,10 @@ extension FilePaneController {
         guard lens != .all else { return false }
         // A name being edited is taken first, or it would hold the rows as they are.
         view.window?.makeFirstResponder(list)
+        way.end()
+        let selected = selectedBeforeFilter.union(selectedURLs)
         setLens(.all)
-        showRows(selecting: Set(selectedURLs), scroll: .keep)
+        showRows(selecting: selected, scroll: .keep)
         showSelection()
         return true
     }
@@ -142,20 +165,26 @@ extension FilePaneController {
     }
 
     func runSearch(_ query: SearchQuery, restoring view: BrowserSession.View?) {
-        setLens(.search(query, query.isEmpty ? .found([], issues: []) : .running))
+        outcomesMeanwhile = []
+        setLens(.search(query, query.isEmpty ? .found([], issues: []) : .running([])))
         waitingView = query.isEmpty ? nil : view
         showRows(selecting: [], scroll: .top)
         guard !query.isEmpty else { return }
         let (job, root, hidden, sort, ops) = (FileJob(), session.url, session.includeHidden, session.sort, session.ops)
+        let (order, descriptors) = (resultOrder, table.sortDescriptors)
         searchJob = job
+        // Results show as they come, unless the pane is about to return to where it was in them.
+        let soFar: @Sendable ([FileEntry]) -> Void = { [weak self] entries in
+            DispatchQueue.main.async { self?.showSoFar(entries, of: job) }
+        }
         let queue = if case .mac = query { Self.spotlightQueue } else { DispatchQueue.global(qos: .userInitiated) }
         background(on: queue, {
             let found = switch query {
             case .subfolders(let text):
-                try search(root, for: text.trimmingCharacters(in: .whitespacesAndNewlines), includeHidden: hidden, sort: sort, job: job)
-            case .mac(let query): try ops.searchMac(query, includeHidden: hidden, sort: sort, job: job)
+                try search(root, for: text.trimmingCharacters(in: .whitespacesAndNewlines), includeHidden: hidden, sort: sort, job: job, soFar: soFar)
+            case .mac(let query): try ops.searchMac(query, from: root, includeHidden: hidden, sort: sort, job: job)
             }
-            return (entries: found.entries.sorted(by: sort), issues: found.issues)
+            return (entries: order(found.entries), issues: found.issues)
         }, then: { [weak self] (result: Result<(entries: [FileEntry], issues: [String]), Error>) in
             guard let self, self.searchJob === job, self.session.url == root else { return }
             let restored = self.waitingView
@@ -165,8 +194,71 @@ extension FilePaneController {
             case .success(let found): self.setLens(.search(query, .found(found.entries, issues: found.issues)))
             case .failure(let error): self.setLens(.search(query, .failed(Problem(error).message)))
             }
-            self.showRows(selecting: restored?.selection ?? [], scroll: restored?.scroll.map(Scroll.offset) ?? .top)
+            // Something may have been picked from what came first.
+            if self.rows.isEmpty || restored != nil {
+                self.showRows(selecting: restored?.selection ?? [], scroll: restored?.scroll.map(Scroll.offset) ?? .top)
+            } else {
+                self.showRows(selecting: Set(self.selectedURLs), scroll: .keep)
+            }
+            // The search may have seen items before something was done to them, and does not know about another order.
+            self.updateResults(after: self.outcomesMeanwhile)
             self.endReveal()
+            if self.session.sort != sort || self.table.sortDescriptors != descriptors { self.sortResults() }
+        })
+    }
+
+    private func showSoFar(_ entries: [FileEntry], of job: FileJob) {
+        guard searchJob === job, waitingView == nil, case .search(let query, _) = lens else { return }
+        var moves = Moves()
+        moves.add(outcomesMeanwhile)
+        let left = moves.isEmpty ? entries : entries.filter { moves.place(of: $0.url) == nil }
+        lens = .search(query, .running(left))
+        let places = selectedURLs.compactMap { url in moves.place(of: url).flatMap { session.ops.isInTrash($0) ? nil : (url, $0) } }
+        showResults(left, moved: Dictionary(places) { $1 })
+    }
+
+    /// Shows results that changed. The next one takes over when the selected ones are gone, as in a folder.
+    private func showResults(_ entries: [FileEntry], moved: [URL: URL] = [:]) {
+        let (chosen, left) = (selectedURLs, Set(entries.map(\.url)))
+        let kept = Set(chosen.map { moved[$0] ?? $0 })
+        let isGone = kept.isDisjoint(with: left)
+        if isGone || isHeld, chosen.contains(where: { moved[$0] != nil }) {
+            // Rows that are held still have the old addresses, and nobody would find those later. A running search shows what was moved at its end.
+            selectAfterReload(Array(kept))
+        } else if isGone, let last = table.selectedRowIndexes.last,
+                  let next = rows[(last + 1)...].first(where: { left.contains($0.url) }) ?? rows[..<last].last(where: { left.contains($0.url) }) {
+            selectAfterReload([next.url])
+        }
+        showRows(selecting: kept, scroll: .keep)
+    }
+
+    /// Follows a file operation without searching again: what was moved or renamed is shown where it is now, and what is gone goes.
+    func updateResults(after outcomes: [Outcome]) {
+        if case .search(_, .running(let entries)) = lens, let searchJob {
+            // The search may still find them where they were, so they are needed once more at its end.
+            outcomesMeanwhile += outcomes
+            return showSoFar(entries, of: searchJob)
+        }
+        guard !outcomes.isEmpty, case let .search(query, .found(entries, _)) = lens else { return }
+        let (ops, sort, root) = (session.ops, session.sort, session.url.path)
+        let (pattern, order) = (NamePattern(query.text), resultOrder)
+        updates += 1
+        background({
+            let updated = ops.update(entries, after: outcomes, sort: sort) { url in
+                guard case .subfolders = query else { return false }
+                return url.path.hasPrefix(root == "/" ? root : root + "/") && pattern.matches(url.lastPathComponent)
+            }
+            return (entries: order(updated.entries), moved: updated.moved)
+        }, then: { [weak self] (result: Result<(entries: [FileEntry], moved: [URL: URL]), Error>) in
+            guard let self else { return }
+            updates -= 1
+            guard case .success(let updated) = result, case let .search(now, .found(current, issues)) = lens, now == query else { return }
+            // Another operation or another order was quicker.
+            guard current == entries else { return updateResults(after: outcomes) }
+            lens = .search(query, .found(updated.entries, issues: issues))
+            showResults(updated.entries, moved: updated.moved)
+            // A new name does not have to be one the search would find.
+            endReveal()
         })
     }
 
@@ -176,11 +268,20 @@ extension FilePaneController {
         sortResults()
     }
 
+    /// Results can also be in the order of the folders they are in, which means nothing for the items of one folder.
+    var sortsByFolder: Bool { table.sortDescriptors.first?.key == FileTableView.location }
+
+    private var resultOrder: @Sendable ([FileEntry]) -> [FileEntry] {
+        let (sort, ascending) = (session.sort, table.sortDescriptors.first?.ascending != false)
+        if sortsByFolder { return { entries in entries.sortedByFolder(ascending: ascending) } }
+        return { entries in entries.sorted(by: sort) }
+    }
+
     /// Puts search results in another order without searching again. Off the main thread, since there can be very many.
     func sortResults() {
         guard case let .search(query, .found(entries, issues)) = lens else { return }
-        let sort = session.sort
-        background({ entries.sorted(by: sort) }, then: { [weak self] result in
+        let order = resultOrder
+        background({ order(entries) }, then: { [weak self] result in
             guard let self, case .success(let sorted) = result, case let .search(now, .found(current, _)) = lens, now == query else { return }
             guard current == entries else { return sortResults() }
             lens = .search(query, .found(sorted, issues: issues))

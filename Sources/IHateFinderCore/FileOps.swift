@@ -20,7 +20,7 @@ public struct FileOps: Sendable {
     public var download: @Sendable (URL) throws -> Void = { try FileManager.default.startDownloadingUbiquitousItem(at: $0) }
     public var evict: @Sendable (URL) throws -> Void = { try FileManager.default.evictUbiquitousItem(at: $0) }
     /// Paths matching a Spotlight expression, at most so many.
-    public var spotlight: @Sendable (String, Int) throws -> [URL] = FileOps.systemSpotlight
+    public var spotlight: @Sendable (String, URL?, Int) throws -> [URL] = FileOps.systemSpotlight
     /// Same-volume copies use an APFS clone when true.
     public var clone: Bool
     public var stages = StageLog()

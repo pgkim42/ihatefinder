@@ -24,11 +24,13 @@ extension FilePaneController {
         case (.loading(let url), _) where isOpening: ("불러오는 중… \(url.path)", Studio.muted)
         case let (.failed(url, message), _): ("\(url.path): \(message)", .systemRed)
         case _ where session.notice != nil: (session.notice ?? "", Studio.muted)
-        case (_, .search(.mac, .running)): ("내 Mac 검색 중…", Studio.muted)
-        case (_, .search(_, .running)): ("하위 폴더 검색 중… \(session.url.path)", Studio.muted)
+        case let (_, .search(.mac(query), .running)): ("\(query.isInside ? "이 폴더 안" : "내 Mac") 검색 중…", Studio.muted)
+        case let (_, .search(_, .running(entries))):
+            ("하위 폴더 검색 중…" + (entries.isEmpty ? "" : " 지금까지 \(entries.count)개 ·") + " \(session.url.path)", Studio.muted)
         case (_, .search(_, .failed(let message))): ("검색하지 못했습니다: \(message)", .systemRed)
-        case let (_, .search(.mac, .found(entries, issues))):
-            ((["내 Mac 검색 \(entries.count)개", "선택 \(selection.count)개"] + issues).joined(separator: " · "), issues.isEmpty ? Studio.muted : .systemOrange)
+        case let (_, .search(.mac(query), .found(entries, issues))):
+            ((["\(query.isInside ? "이 폴더 안" : "내 Mac") 검색 \(entries.count)개", "선택 \(selection.count)개"] + issues).joined(separator: " · "),
+             issues.isEmpty ? Studio.muted : .systemOrange)
         case let (_, .search(_, .found(entries, issues))) where !issues.isEmpty:
             ("부분 검색 · 확인된 결과 \(entries.count)개 · 선택 \(selection.count)개 · 검색하지 못한 경로 \(issues.count)개\n"
                 + issues.joined(separator: "\n"), .systemOrange)

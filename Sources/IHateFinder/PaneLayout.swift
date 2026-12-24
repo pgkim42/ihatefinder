@@ -15,16 +15,17 @@ extension FilePaneController {
     }
 
     func makeMacBar() -> NSView {
+        reach.addItems(withTitles: ["내 Mac 전체", "이 폴더 안"])
         kinds.addItems(withTitles: SpotlightQuery.Kind.allCases.map(\.title))
         ages.addItems(withTitles: SpotlightQuery.Age.allCases.map(\.title))
         depth.addItems(withTitles: ["이름과 내용", "이름만"])
-        for (popup, label) in [(kinds, "종류"), (ages, "수정한 날짜"), (depth, "찾을 곳")] {
+        for (popup, label) in [(reach, "찾을 범위"), (kinds, "종류"), (ages, "수정한 날짜"), (depth, "찾을 곳")] {
             (popup.controlSize, popup.font) = (.small, Studio.metaFont)
             (popup.target, popup.action) = (self, #selector(changeConditions))
             popup.setAccessibilityLabel(label)
             popup.toolTip = label
         }
-        let bar = MenuRow([kinds, ages, depth])
+        let bar = MenuRow([reach, kinds, ages, depth])
         bar.isHidden = true
         return bar
     }

@@ -16,6 +16,8 @@ extension BrowserWindowController {
 
     @objc func openSelection() {
         let (pane, selection) = (focused, focused.selection)
+        // Words that led to something here were about this folder.
+        pane.way.end()
         guard selection.contains(where: \.isLink) else { return carryOut(OpenPlan(selection), in: pane) }
         // Following a link can wait on a slow disk. What opens somewhere else does so even when the pane is in another folder by then.
         let arrive = pane.setOut()
