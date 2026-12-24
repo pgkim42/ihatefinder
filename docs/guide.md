@@ -178,7 +178,7 @@ In the list, the sizes of apps and other packages come from Spotlight; `—` mea
 | Command-Shift-N or Control-Shift-N | Create a folder and start editing its name. |
 | Command-Option-N or Control-Option-N | Create an empty text file and start editing its name. |
 
-Control-click changes the selection; it does not open the menu. When you start to rename a file, its name is selected without the extension.
+Control-click changes the selection; it does not open the menu. When you start to rename a file, its name is selected without the extension. Press Tab to accept the name and go on to the next item. The app asks before it changes an extension.
 
 Right-click the list for **새로 만들기** (New), which creates items in the current folder.
 

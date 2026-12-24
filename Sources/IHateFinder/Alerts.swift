@@ -8,6 +8,7 @@ enum Confirmation: Equatable {
     case fullDiskAccess(String)
     case emptyTrash(Int)
     case unlock(String)
+    case changeType(from: String, to: String)
 
     private var question: (message: String, info: String, action: String) {
         switch self {
@@ -19,8 +20,12 @@ enum Confirmation: Equatable {
         case .emptyTrash(let count):
             ("휴지통에 있는 항목 \(count)개를 영구히 지우시겠습니까?", "숨김 항목을 포함한 개수입니다. 지운 항목은 되돌릴 수 없습니다.", "비우기")
         case .unlock(let name): ("\(name)은(는) 잠긴 항목입니다. 잠금을 풀고 계속하시겠습니까?", "", "잠금 풀고 계속")
+        case let .changeType(old, new):
+            ("확장자를 \(Self.quoted(old))에서 \(Self.quoted(new))(으)로 바꾸시겠습니까?", "바꾸면 파일이 다른 앱에서 열리거나 열리지 않을 수 있습니다.", "바꾸기")
         }
     }
+
+    private static func quoted(_ type: String) -> String { type.isEmpty ? "‘없음’" : "‘.\(type)’" }
 
     /// Return accepts, except when that would delete for good. Esc always declines.
     @MainActor

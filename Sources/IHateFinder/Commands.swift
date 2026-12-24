@@ -48,13 +48,10 @@ extension BrowserWindowController {
 
     /// Starts renaming what was made. A folder that is not on screen is opened for that.
     private func create(folder: Bool, in place: URL?) {
-        let (pane, parent, origin) = (focused, place ?? focused.session.url, focused.session.url)
+        let (pane, parent, moment) = (focused, place ?? focused.session.url, focused.moment)
         let operation = FileOperation("새로 만들기", undo: "새로 만들기") { ops, _, _ in [ops.create(folder: folder, in: parent)] }
         (operation.items, operation.isQuick) = ([parent], true)
-        operation.finish = { outcomes in
-            guard let made = outcomes.first?.destination, pane.session.url == origin else { return }
-            pane.name(made)
-        }
+        operation.finish = { outcomes in outcomes.first?.destination.map { pane.name($0, since: moment) } }
         run(operation)
     }
 
@@ -84,11 +81,12 @@ extension BrowserWindowController {
     }
 
     /// `selects` the item again under its new name, as long as nobody chooses another one.
-    func rename(_ url: URL, to name: String, selects: Bool = true) {
+    func rename(_ url: URL, to name: String, selects: Bool = true, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
         let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, _, questions in
             questions.mayChange([url], ops) ? ops.rename(url, to: name, resolve: questions.resolve) : []
         }
         (operation.items, operation.changesItems, operation.isQuick, operation.selectsResults) = ([url], true, true, selects)
+        operation.finish = finish
         run(operation)
     }
 

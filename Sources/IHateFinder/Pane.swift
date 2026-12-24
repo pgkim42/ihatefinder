@@ -62,9 +62,12 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var previewed: URL?
     /// What the preview was given to show. It does not notice when rows change places.
     var offered: [URL] = []
+    /// The name being edited, and what the edit has come to.
+    var renaming: Renaming?
     /// Called after the list is redrawn.
     var onShow: (() -> Void)?
     let drag = DragReader()
+    let hint = Hint()
     let completionScroll = NSScrollView()
     let heading = Studio.label("", font: .systemFont(ofSize: 22, weight: .bold), color: Studio.ink)
     let count = Studio.label("")
@@ -86,6 +89,8 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     /// The rows are changing, and the selection with them. Nobody chose that.
     private(set) var isShowing = false
     var searchJob: FileJob?
+    /// How often someone has chosen other items.
+    private(set) var choices = 0
     var completionTicket = 0
     var way = Way()
     var waitingView: BrowserSession.View?
@@ -184,6 +189,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     /// Someone chose something. That goes before what was about to be selected, unless it was chosen on the way to another folder.
     func selectionChosen() {
+        choices += 1
         session.dismissFailure()
         if !session.isNavigating { pendingReveal = nil }
     }

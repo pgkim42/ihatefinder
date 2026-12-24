@@ -85,7 +85,154 @@ final class RenamingTests: BrowserTestCase {
         XCTAssertEqual(picked, ["z.txt"])
     }
 
+    /// The click that ends the edit goes on for longer, and the other list knows nothing of the question.
+    func testTheQuestionAboutANameWaitsForTheEndOfTheClick() throws {
+        browser.setDual(true)
+        browser.window?.contentView?.layoutSubtreeIfNeeded()
+        for pressed in [browser.left, browser.right] {
+            edit("a.md")
+            let came = expectation(description: "question")
+            var (isDown, asked) = (true, [Bool]())
+            browser.confirm = { _ in
+                asked.append(isDown)
+                came.fulfill()
+                return false
+            }
+            try press(pressed.table, at: NSPoint(x: 40, y: pressed.table.rect(ofRow: pressed.rows.count - 1).midY)) { pane.session.reload() }
+            isDown = false
+            wait(for: [came], timeout: 5)
+            XCTAssertEqual(asked, [false])
+            XCTAssertTrue(browser.focused === pressed)
+            XCTAssertEqual(pressed.selection, pressed.rows.suffix(1))
+            browser.window?.makeFirstResponder(pane.table)
+        }
+        XCTAssertEqual(names(left), ["a.txt", "b.txt", "c.txt"])
+    }
+
+    func testTheItemClickedBeforeTheAnswerStaysSelected() throws {
+        browser.confirm = { _ in true }
+        edit("a.md")
+        try press(pane.table, at: point(1)) { pane.session.reload() }
+        waitForRow("a.md")
+        XCTAssertEqual(picked, ["b.txt"])
+        select("a.md")
+        browser.beginRename()
+        edit("a.txt")
+        browser.window?.makeFirstResponder(pane.table)
+        waitForRow("a.txt")
+        XCTAssertEqual(picked, ["a.txt"], "unless none was clicked")
+    }
+
+    /// Names that came from a zip or a Mac are stored letter by letter. Taking one as it is only changes that, and nothing one would see.
+    func testNamesInPiecesArePutTogetherWithoutAWord() async throws {
+        let items = try ["가.txt", "나.txt", "다.txt"].map { try file("left/" + $0) }
+        try fm.setAttributes([.immutable: true], ofItemAtPath: items[1].path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: items[1].path) }
+        browser.decideUnlock = { XCTFail("nothing changes that one could see: \($0)"); return false }
+        await reload()
+        let inPieces = { self.names(self.left).filter(FileOps.isInPieces) }
+        XCTAssertEqual(inPieces().count, 3, "the disk keeps names as they are given")
+        select("가.txt")
+        browser.beginRename()
+        for name in ["나.txt", "다.txt"] {
+            editor?.doCommand(by: #selector(NSResponder.insertTab(_:)))
+            await look { self.editor?.string == name }
+        }
+        editor?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await look { inPieces() == ["나.txt"] }
+        XCTAssertFalse(dismissAlert())
+        XCTAssertNil(browser.undoTitle)
+        await reload()
+        XCTAssertEqual(picked, ["다.txt"])
+    }
+
+    func testTabGoesOnFromAFolderThatHasANewName() async throws {
+        try file("left/box/inner.txt")
+        await reload()
+        select("box")
+        browser.beginRename()
+        editor?.string = "crate"
+        editor?.didChangeText()
+        for (key, name) in [(#selector(NSResponder.insertTab(_:)), "a.txt"), (#selector(NSResponder.insertBacktab(_:)), "crate"),
+                            (#selector(NSResponder.insertTab(_:)), "a.txt"), (#selector(NSResponder.insertTab(_:)), "b.txt")] {
+            editor?.doCommand(by: key)
+            await look { self.editor?.string == name }
+        }
+        XCTAssertEqual(names(left), ["a.txt", "b.txt", "c.txt", "crate"])
+        // And from one that gets another new name.
+        editor?.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+        await look { self.editor?.string == "a.txt" }
+        editor?.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+        await look { self.editor?.string == "crate" }
+        editor?.string = "case"
+        editor?.didChangeText()
+        editor?.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        await look { self.editor?.string == "a.txt" }
+        XCTAssertEqual(names(left), ["a.txt", "b.txt", "c.txt", "case"])
+    }
+
+    func testTabDoesNotGoOnWhenSomethingElseIsChosen() async throws {
+        await settle {
+            self.edit("z.txt", then: #selector(NSResponder.insertTab(_:)))
+            self.select("c.txt")
+        }
+        await look { self.pane.rows.contains { $0.name == "z.txt" } }
+        await drainMainQueue()
+        XCTAssertEqual(picked, ["c.txt"])
+        XCTAssertFalse(pane.isRenaming)
+    }
+
+    /// Names that were pasted often end in a space. Nobody has to see to that who only looks at one.
+    func testANameWithSpacesAtItsEndsIsLeftAsItIs() async throws {
+        let odd = " 가 ".decomposedStringWithCanonicalMapping
+        try file("left/" + odd)
+        await reload()
+        let command = [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:))]
+        for command in command {
+            select(odd)
+            browser.beginRename()
+            XCTAssertEqual(editor?.string, odd)
+            editor?.doCommand(by: command)
+            XCTAssertFalse(browser.busy)
+        }
+        for _ in 0..<20 { await drainMainQueue() }
+        XCTAssertNil(browser.undoTitle)
+        XCTAssertTrue(names(left).contains { $0.unicodeScalars.elementsEqual(odd.unicodeScalars) }, "\(names(left))")
+    }
+
     // MARK: New items
+
+    /// A folder on a server takes a moment to be made, and another one to be listed, and people go on.
+    func testANewItemLeavesTheKeyboardWhereSomeoneTypes() async throws {
+        browser.setDual(true)
+        browser.window?.contentView?.layoutSubtreeIfNeeded()
+        await loaded(browser.right)
+        let goOn = { [self] in
+            browser.focus(browser.right)
+            select("d.txt")
+            browser.beginRename()
+            editor?.string = "half"
+        }
+        for (name, isMade) in [("새 폴더", false), ("새 폴더 (2)", true)] {
+            browser.focus(pane)
+            browser.window?.makeFirstResponder(pane.table)
+            let made = expectation(description: "operation")
+            browser.onSettled = {
+                if isMade { goOn() }
+                made.fulfill()
+            }
+            browser.newFolder()
+            if !isMade { goOn() }
+            await fulfillment(of: [made], timeout: 5)
+            browser.onSettled = nil
+            await look { picked == [name] }
+            for _ in 0..<20 { await drainMainQueue() }
+            XCTAssertTrue(browser.right.isRenaming)
+            XCTAssertEqual(editor?.string, "half")
+            XCTAssertEqual(names(right), ["d.txt"])
+            editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        }
+    }
 
     /// The menu of the sidebar has it too, and results do not have to show what is new.
     func testANewFolderIsShownEvenToSomeoneWhoSearchesThere() async throws {
@@ -96,6 +243,33 @@ final class RenamingTests: BrowserTestCase {
         await look { self.pane.isRenaming }
         XCTAssertFalse(pane.isSearching)
         XCTAssertEqual(picked, ["새 폴더"])
+        editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    }
+
+    func testANewItemLeavesAnotherChoiceAlone() async throws {
+        select("a.txt")
+        await settle {
+            self.browser.newFolder()
+            self.select("b.txt")
+        }
+        await look { self.pane.rows.contains { $0.isDirectory } }
+        for _ in 0..<20 { await drainMainQueue() }
+        XCTAssertEqual(picked, ["b.txt"])
+        XCTAssertFalse(pane.isRenaming)
+    }
+
+    /// Whatever was done just before that can end meanwhile, and leave something else selected.
+    func testANewItemIsNamedWhenNobodyChoseAnythingElse() async throws {
+        select("a.txt")
+        let moment = pane.moment
+        await loaded(pane, until: { self.picked == ["b.txt"] }, after: {
+            self.pane.selectAfterReload([self.left.appendingPathComponent("b.txt")])
+            self.browser.refresh()
+        })
+        pane.name(try file("left/new.txt"), since: moment)
+        browser.refresh()
+        await look { self.pane.isRenaming }
+        XCTAssertEqual(picked, ["new.txt"])
         editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     }
 

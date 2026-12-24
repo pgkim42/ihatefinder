@@ -159,8 +159,11 @@ final class GridTile: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let hit = super.hitTest(point) else { return nil }
-        return hit is NSTextView || (hit as? NSTextField)?.currentEditor() != nil ? hit : self
+        // A long name reaches below the tile while it is edited.
+        for case let field as NSTextField in subviews where field.currentEditor() != nil {
+            if let hit = field.hitTest(convert(point, from: superview)) { return hit }
+        }
+        return super.hitTest(point) == nil ? nil : self
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -179,6 +182,17 @@ final class GridCell: NSCollectionViewItem {
     private var request: QLThumbnailGenerator.Request?
     private let surface = GridTile()
     private let badge = NSImageView()
+    /// All of the name shows while it is edited, over the tiles below.
+    var isNaming = false {
+        didSet {
+            if isNaming { view.superview?.addSubview(view, positioned: .above, relativeTo: nil) }
+            textField?.maximumNumberOfLines = isNaming ? 0 : 2
+            textField?.cell?.truncatesLastVisibleLine = !isNaming
+            fitName()
+        }
+    }
+
+    private lazy var nameHeight = textField?.heightAnchor.constraint(equalToConstant: 30)
 
     override var isSelected: Bool {
         didSet { surface.isPicked = isSelected }
@@ -223,8 +237,17 @@ final class GridCell: NSCollectionViewItem {
         load(nil)
     }
 
+    /// As high as the name needs. A field does not grow by itself while someone types.
+    func fitName() {
+        guard let name = textField else { return }
+        nameHeight?.isActive = isNaming
+        let bounds = NSRect(x: 0, y: 0, width: name.bounds.width, height: .greatestFiniteMagnitude)
+        nameHeight?.constant = name.cell?.cellSize(forBounds: bounds).height ?? 0
+    }
+
     func show(_ entry: FileEntry, name: String, strength: CGFloat) {
         represented = entry.url
+        isNaming = false
         textField?.stringValue = name
         view.toolTip = entry.title
         view.alphaValue = strength

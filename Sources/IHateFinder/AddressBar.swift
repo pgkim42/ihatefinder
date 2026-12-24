@@ -80,3 +80,32 @@ extension FilePaneController {
         view.window?.makeFirstResponder(list)
     }
 }
+
+/// A word about what is wrong, right where it is.
+@MainActor
+final class Hint {
+    private let popover = NSPopover()
+    private let label = NSTextField(wrappingLabelWithString: "")
+
+    init() {
+        let content = NSViewController()
+        content.view = NSView()
+        label.preferredMaxLayoutWidth = 320
+        content.view.pin(label, inset: 10)
+        popover.contentViewController = content
+        popover.behavior = .transient
+        popover.animates = false
+    }
+
+    var text: String? { popover.isShown ? label.stringValue : nil }
+
+    func show(_ text: String, at view: NSView) {
+        guard view.window != nil else { return }
+        NSSound.beep()
+        label.stringValue = text
+        popover.contentSize = popover.contentViewController?.view.fittingSize ?? popover.contentSize
+        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+    }
+
+    func close() { popover.close() }
+}

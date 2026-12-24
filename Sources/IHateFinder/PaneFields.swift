@@ -19,6 +19,9 @@ extension FilePaneController {
             showRows(selecting: Set(selectedURLs), scroll: .keep)
         case searchField?: beginSearch(query(for: searchField.stringValue))
         case pathField?: updateCompletions()
+        case let field?:
+            hint.close()
+            grid.cell(at: row(of: field))?.fitName()
         default: break
         }
     }
