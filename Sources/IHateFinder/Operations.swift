@@ -57,7 +57,8 @@ final class FileOperation {
     var drop: () -> Void = {}
     /// Nil while it waits.
     private(set) var job: FileJob?
-    fileprivate(set) var progress: FileJob.Progress?
+    private(set) var progress: FileJob.Progress?
+    private(set) var pace = Pace()
     /// The answers for the remaining name clashes: one for folders that can be merged and one for everything else.
     var remembered: [Bool: Conflict] = [:]
     /// What it is waiting to hear, and where the answer goes.
@@ -94,25 +95,13 @@ final class FileOperation {
         activity = nil
     }
 
+    fileprivate func advance(_ progress: FileJob.Progress) {
+        self.progress = progress
+        pace.add(progress.bytes, at: ProcessInfo.processInfo.systemUptime)
+    }
+
     /// Long enough for someone to have turned to something else.
     fileprivate var tookLong: Bool { ProcessInfo.processInfo.systemUptime - started > 10 }
-
-    var status: String {
-        guard let job else { return "대기 중" }
-        guard !job.isCancelled else { return "취소하는 중… 완료된 항목은 유지합니다." }
-        guard question == nil else { return "대답을 기다리는 중" }
-        guard let progress else { return "진행 중" }
-        let text = "완료 \(progress.item)/\(progress.total) · \(progress.file.lastPathComponent)"
-        guard case let .copying(bytes, total?) = progress.phase, total > 0 else { return text }
-        let format = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        return text + " · \(format(bytes)) / \(format(total))"
-    }
-
-    /// How much of the current file is copied, when that is known.
-    var fraction: Double? {
-        guard case let .copying(bytes, total?) = progress?.phase, total > 0 else { return nil }
-        return Double(bytes) / Double(total)
-    }
 
     /// The first item one of the two would take away from the other. `sideBySide`: `other` does not wait for this one to end.
     func clash(with other: FileOperation, sideBySide: Bool) -> URL? {
@@ -205,7 +194,7 @@ extension BrowserWindowController {
     private func start(_ operation: FileOperation) {
         let job = FileJob { [weak self, weak operation] progress in
             DispatchQueue.main.async {
-                operation?.progress = progress
+                operation?.advance(progress)
                 self?.showProgress()
             }
         }
@@ -276,95 +265,5 @@ extension BrowserWindowController {
             pane.updateResults(after: outcomes)
         }
         tree.refresh()
-    }
-
-    // MARK: Showing operations
-
-    /// The one the status bar follows: whose turn it is, or a quick one when nothing else runs.
-    var current: FileOperation? { operations.first { !$0.isQuick && $0.job != nil } ?? operations.first }
-
-    /// Called when an operation starts, ends, asks something or is cancelled.
-    func showOperations() {
-        progress.isHidden = current == nil
-        cancelButton.isHidden = current?.canCancel != true
-        cancelButton.isEnabled = current?.job?.isCancelled == false
-        operationsButton.isHidden = operations.count < 2
-        operationsButton.title = "작업 \(operations.count)개"
-        if operations.count < 2 { operationsPopover.close() }
-        showProgress()
-        paneChanged(focused)
-    }
-
-    /// Called for every file, so it only touches the text and the bar.
-    private func showProgress() {
-        operationList.show(operations)
-        guard let current else { return }
-        progress.isIndeterminate = current.fraction == nil
-        progress.doubleValue = current.fraction ?? 0
-        if current.fraction == nil { progress.startAnimation(nil) }
-        footer.stringValue = current.progress == nil && current.question == nil && current.job?.isCancelled == false ? current.title : current.status
-        footer.textColor = Studio.muted
-        footer.toolTip = current.title
-    }
-
-    @objc func showOperationList(_ sender: NSButton) {
-        operationsPopover.contentViewController = operationList
-        operationsPopover.behavior = .transient
-        operationsPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
-    }
-}
-
-/// The popover that lists a tab's operations, each with its own way out.
-@MainActor
-final class OperationListController: NSViewController {
-    private let onCancel: (FileOperation) -> Void
-    private let rows = Studio.column([], spacing: 10, inset: 14)
-    private var shown: [FileOperation] = []
-    private var statuses: [NSTextField] = []
-    private(set) var cancelButtons: [NSButton] = []
-
-    init(onCancel: @escaping (FileOperation) -> Void) {
-        self.onCancel = onCancel
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override func loadView() {
-        view = rows.size(width: 360)
-    }
-
-    /// Keeps the rows while the operations stay the same, so progress never replaces a button being pressed.
-    func show(_ operations: [FileOperation]) {
-        if shown.map(\.id) != operations.map(\.id) {
-            shown = operations
-            statuses = operations.map { _ in Studio.label("") }
-            cancelButtons = operations.map { operation in
-                let cancel = StudioButton("작업 취소", symbol: "xmark", action: #selector(cancelRow(_:)))
-                (cancel.target, cancel.tag) = (self, operation.id)
-                return cancel
-            }
-            rows.setViews(operations.indices.map(row), in: .top)
-        }
-        for (index, operation) in operations.enumerated() {
-            statuses[index].stringValue = operation.status
-            cancelButtons[index].isEnabled = operation.canCancel && operation.job?.isCancelled != true
-        }
-    }
-
-    private func row(_ index: Int) -> NSView {
-        let title = Studio.label(shown[index].title, font: Studio.nameFont, color: Studio.ink)
-        for label in [title, statuses[index]] {
-            label.lineBreakMode = .byTruncatingMiddle
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        }
-        let row = Studio.row([Studio.column([title, statuses[index]], spacing: 2), cancelButtons[index]]).size(width: 332)
-        row.distribution = .fill
-        return row
-    }
-
-    @objc private func cancelRow(_ sender: NSButton) {
-        shown.first { $0.id == sender.tag }.map(onCancel)
     }
 }

@@ -145,6 +145,7 @@ public struct FileOps: Sendable {
         let isInstant = clone && copies.allSatisfy { sameVolume($0, folder) } && Volume(folder).clones
         // Adding up takes a moment, so only for bytes that have to travel.
         if !isInstant, !copies.isEmpty, let sum = try? measure(copies, job: job) {
+            job.expect(sum.bytes)
             if let problem = lackOfRoom(for: sum, copies, in: folder) { return urls.enumerated().map { $0 == 0 ? .failed($1, problem) : .unprocessed($1) } }
         }
         return each(urls) { index, url in

@@ -203,6 +203,7 @@ final class CopyContext {
     /// The system's copy gives an item a new creation date.
     func finish(_ source: String, _ copy: String) {
         guard let info = try? Stat(source) else { return }
+        if !info.isDirectory { job.endFile(Int64(info.raw.st_size)) }
         if info.isLink, source != root { folders[folder(of: copy)] = folder(of: source) }
         var created = info.raw.st_birthtimespec
         set(attrgroup_t(ATTR_CMN_CRTIME), &created, on: copy)

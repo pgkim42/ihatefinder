@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-import IHateFinderCore
+@testable import IHateFinderCore
 @testable import IHateFinder
 
 /// Working on while a long operation runs.
@@ -105,6 +105,24 @@ final class OperationsTests: BrowserTestCase {
         XCTAssertEqual(names(right), ["a.txt", "box"])
         XCTAssertEqual(browser.operations.map(\.status), ["진행 중"])
         await finishAll(1) { gate.signal() }
+    }
+
+    /// Zipping counts bytes and not files, and the root of the disk is not what it is at.
+    func testProgressWithoutAFileSaysWhatItIsAbout() async throws {
+        for (file, end) in [(nil, " · ‘box’ 압축"), (url("box"), " · 완료 0/1 · box")] {
+            let gate = DispatchSemaphore(value: 0)
+            let zipping = FileOperation("‘box’ 압축", undo: nil) { _, job, _ in
+                job.phase(.copying(500, of: 2_000), file: file)
+                gate.wait()
+                return []
+            }
+            browser.run(zipping)
+            XCTAssertEqual(browser.footer.stringValue, "‘box’ 압축")
+            await look { zipping.progress != nil }
+            XCTAssertTrue(browser.footer.stringValue.hasSuffix(end), browser.footer.stringValue)
+            XCTAssertEqual(zipping.status.contains("완료"), file != nil, zipping.status)
+            await finishAll(1) { gate.signal() }
+        }
     }
 
     func testProgressKeepsTheCancelButtonsInPlace() async throws {

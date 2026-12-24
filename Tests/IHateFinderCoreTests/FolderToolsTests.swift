@@ -121,4 +121,19 @@ final class FolderToolsTests: TempTestCase {
         job.cancel()
         XCTAssertThrowsError(try IHateFinderCore.measure([folder], job: job))
     }
+
+    func testTheWholeCopyHasATotal() throws {
+        let samples = Samples()
+        try file("t/a", String(repeating: "x", count: 3000))
+        try file("t/b/c", String(repeating: "x", count: 2000))
+        let skipped = try file("s", String(repeating: "x", count: 500))
+        try file("dest/s")
+        let job = FileJob(interval: 0) { samples.append($0) }
+        let outcomes = ops(sameVolume: false).transfer([root.appendingPathComponent("t"), skipped], to: root.appendingPathComponent("dest"), move: false,
+                                                       job: job, resolve: Answer(.skip).resolve)
+        XCTAssertEqual(outcomes.map(\.label), ["완료", "건너뜀"])
+        XCTAssertEqual(samples.values.first?.expected, 5500)
+        XCTAssertEqual(samples.values.last { if case .copying = $0.phase { true } else { false } }?.bytes, 5000)
+        XCTAssertTrue(zip(samples.values, samples.values.dropFirst()).allSatisfy { $0.bytes <= $1.bytes })
+    }
 }

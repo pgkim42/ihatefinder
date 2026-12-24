@@ -48,6 +48,7 @@ extension FileOps {
             }
             return .done(copy.url, to: back, undo: [.move(Mark(back), back: copy.url)])
         case let .move(mark, back), let .restore(mark, _, back):
+            if !sameVolume(mark.url, back.deletingLastPathComponent()), let size = try? measure([mark.url], job: job).bytes { job.expect(size) }
             let outcome = try put(mark.url, at: back, move: true, replace: false, job: job)
             // Only the system can put something into the Trash.
             guard isInTrash(mark.url), case let .done(_, _, _, warning) = outcome else { return outcome }

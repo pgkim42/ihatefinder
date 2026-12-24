@@ -189,6 +189,9 @@ public final class FileJob: @unchecked Sendable {
         public let item: Int
         public let total: Int
         public let phase: Phase
+        /// The bytes copied so far of the whole operation, and how many there are when that is known.
+        public var bytes: Int64 = 0
+        public var expected: Int64?
     }
 
     private let lock = NSLock()
@@ -197,6 +200,8 @@ public final class FileJob: @unchecked Sendable {
     private var current = Progress(file: URL(fileURLWithPath: "/"), item: 0, total: 1, phase: .preparing)
     private var lastSent = -Double.infinity
     private let interval: Double
+    /// The bytes of the current file that are in the sum already.
+    private var counted: Int64 = 0
     /// What a copy could not read and went on without, by path.
     private var missing: [String: Miss] = [:]
 
@@ -219,6 +224,18 @@ public final class FileJob: @unchecked Sendable {
         if isCancelled { throw Cancelled() }
     }
 
+    /// How many bytes the operation will copy besides those it has already.
+    func expect(_ bytes: Int64) { current.expected = (current.expected ?? current.bytes) + bytes }
+
+    /// A clone, or a file with holes, is done with fewer bytes than its size.
+    func endFile(_ size: Int64) {
+        if size > counted { leaveOut(size - counted) }
+        counted = 0
+    }
+
+    /// Bytes that turned out not to be copied, such as those of a skipped item.
+    func leaveOut(_ bytes: Int64) { current.expected = current.expected.map { max(current.bytes, $0 - bytes) } }
+
     func miss(_ path: String, _ miss: Miss) { missing[path] = missing[path] ?? miss }
 
     /// What has been missed since this was last asked.
@@ -228,16 +245,26 @@ public final class FileJob: @unchecked Sendable {
     }
 
     func start(_ file: URL, item: Int, of total: Int) {
-        current = Progress(file: file, item: item, total: total, phase: .preparing)
+        counted = 0
+        current = Progress(file: file, item: item, total: total, phase: .preparing, bytes: current.bytes, expected: current.expected)
         phase(.preparing)
     }
 
     /// Byte samples for the same file are sent at most every 0.1 s, except the last one.
     func phase(_ phase: Phase, file: URL? = nil) {
-        let next = Progress(file: file ?? current.file, item: current.item, total: current.total, phase: phase)
+        var next = Progress(file: file ?? current.file, item: current.item, total: current.total, phase: phase,
+                            bytes: current.bytes, expected: current.expected)
+        if case let .copying(bytes, _) = phase {
+            if next.file != current.file || bytes < counted { counted = 0 }
+            next.bytes += bytes - counted
+            counted = bytes
+        }
         let now = ProcessInfo.processInfo.systemUptime
         if case let .copying(bytes, total) = phase, case .copying = current.phase,
-           next.file == current.file, bytes != total, now - lastSent < interval { return }
+           next.file == current.file, bytes != total, now - lastSent < interval {
+            current.bytes = next.bytes
+            return
+        }
         current = next
         lastSent = now
         onProgress(next)

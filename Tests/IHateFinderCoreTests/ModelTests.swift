@@ -75,6 +75,27 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual([calculator].filtered("calculator").count, 1, "its real name is found as well")
     }
 
+    func testSpeedIsMeasuredOverTheLastSeconds() {
+        var pace = Pace()
+        pace.add(0, at: 0)
+        XCTAssertNil(pace.seconds(for: 100))
+        pace.add(50, at: 0.5)
+        XCTAssertNil(pace.perSecond, "too early to tell")
+        for second in 1...10 { pace.add(Int64(second * 100), at: Double(second)) }
+        XCTAssertEqual(pace.perSecond, 100)
+        XCTAssertEqual(pace.seconds(for: 1_000), 10)
+        for second in 11...20 { pace.add(1_000, at: Double(second)) }
+        XCTAssertNil(pace.perSecond, "nothing has moved for a while")
+        for second in 21...30 { pace.add(Int64(1_000 + (second - 20) * 10), at: Double(second)) }
+        XCTAssertEqual(pace.perSecond, 10, "what was fast at the beginning no longer counts")
+    }
+
+    func testTheRestOfTheTimeIsRounded() {
+        let cases: [(Double, String)] = [(1, "곧 끝남"), (6, "약 10초 남음"), (41, "약 45초 남음"), (58, "약 1분 남음"), (150, "약 3분 남음"),
+                                         (3_580, "약 1시간 남음"), (5_400, "약 1시간 30분 남음")]
+        for (seconds, text) in cases { XCTAssertEqual(timeLeftText(seconds), text) }
+    }
+
     func testSmallSizesAreGivenOnce() {
         XCTAssertFalse(sizeText(999).contains("("))
         XCTAssertTrue(sizeText(1_234_567).hasSuffix("(\(1_234_567.formatted())바이트)"))

@@ -94,10 +94,14 @@ final class SafetyTests: TempTestCase {
         let handle = try FileHandle(forWritingTo: image)
         try handle.truncate(atOffset: 64 << 20)
         try handle.close()
-        XCTAssertEqual(transfer([image], to: try folder("dest"), ops(sameVolume: false)).map(\.label), ["완료"])
+        let last = Held<FileJob.Progress?>(nil)
+        let job = FileJob { last.value = $0 }
+        let outcomes = ops(sameVolume: false).transfer([image], to: try folder("dest"), move: false, job: job, resolve: Answer(.skip).resolve)
+        XCTAssertEqual(outcomes.map(\.label), ["완료"])
         let copy = try Stat(root.appendingPathComponent("dest/disk.img").path).raw
         XCTAssertEqual(copy.st_size, 64 << 20)
         XCTAssertLessThan(Int(copy.st_blocks) * 512, 8 << 20)
+        XCTAssertEqual(last.value?.bytes, last.value?.expected, "what was never copied is not waited for")
     }
 
     func testAFolderAndSomethingInsideItGoTogether() throws {

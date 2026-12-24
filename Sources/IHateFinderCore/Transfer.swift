@@ -15,6 +15,7 @@ extension FileOps {
         try job.check()
         switch choice {
         case .skip:
+            job.leaveOut((try? measure([source], job: job).bytes) ?? 0)
             return [.skipped(source)]
         case .replace:
             return [try put(source, at: target, move: move, replace: true, job: job)]
@@ -35,7 +36,8 @@ extension FileOps {
     /// and a file that is there already stays.
     private func placeInside(_ target: URL, _ source: URL, move: Bool, job: FileJob, resolve: Resolve) throws -> [Outcome] {
         if canMerge(source, target) { return try merge(source, into: target, move: move, job: job, resolve: resolve) }
-        guard try sameFile(source, target, job: job) != nil else { return try place(source, at: target, move: move, job: job, resolve: resolve) }
+        guard let size = try sameFile(source, target, job: job) else { return try place(source, at: target, move: move, job: job, resolve: resolve) }
+        job.leaveOut(size)
         return [.done(source, to: target, undo: move ? [.move(Mark(try putInTrash(source)), back: source)] : [])]
     }
 

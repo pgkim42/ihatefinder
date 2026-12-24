@@ -234,7 +234,7 @@ The conflict dialog shows a picture, the path, type, size, and modification time
 
 ### Transfer progress and cancellation
 
-During a transfer, the app shows the current item and item count. It shows byte progress when the amount of data is known. If the destination lacks space, the app says so before it starts.
+During a transfer, the app shows the current item, the item count, the amount moved, the speed, and the time left. The Dock icon shows a progress bar. If the destination lacks space, the app says so before it starts.
 
 You can keep working during a transfer. Long operations such as copies, moves to another disk, and compression run one at a time in each tab, in the order you started them. New items, renaming, moving to the Trash, and moves within a disk do not wait. Items that a running or waiting operation uses cannot be renamed or trashed until it ends. If it copies or compresses them, you can still move them in the same tab, and the move waits for its turn. In another tab, such a move is refused. If it moves them, no other operation can use them until it ends.
 
