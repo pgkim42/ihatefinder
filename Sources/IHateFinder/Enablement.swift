@@ -12,7 +12,7 @@ extension BrowserWindowController {
         static let forward = Need(rawValue: 1 << 9), notRoot = Need(rawValue: 1 << 10), pasteable = Need(rawValue: 1 << 11)
         static let newFavorite = Need(rawValue: 1 << 12), undoable = Need(rawValue: 1 << 13), redoable = Need(rawValue: 1 << 14)
         static let outsideTrash = Need(rawValue: 1 << 15), foldersOnly = Need(rawValue: 1 << 16), remote = Need(rawValue: 1 << 17)
-        static let downloaded = Need(rawValue: 1 << 18), trashed = Need(rawValue: 1 << 20)
+        static let downloaded = Need(rawValue: 1 << 18), archives = Need(rawValue: 1 << 19), trashed = Need(rawValue: 1 << 20)
         static let elsewhere = Need(rawValue: 1 << 21), package = Need(rawValue: 1 << 22), rows = Need(rawValue: 1 << 23)
         /// Free to change files in the shown folder.
         static let ready: Need = [.notEditing, .listed, .notNavigating]
@@ -27,7 +27,8 @@ extension BrowserWindowController {
         #selector(paste(_:)): [.ready, .folder, .pasteable], #selector(cut(_:)): [.ready, .selection], #selector(copy(_:)): [.ready, .selection],
         #selector(trash): [.ready, .selection], #selector(deleteForever): [.ready, .trashed], #selector(putBack): [.ready, .trashed],
         // Under another name an item in the Trash would not find its way back.
-        #selector(beginRename): [.ready, .selection, .outsideTrash], #selector(compress): [.ready, .single, .outsideTrash],
+        #selector(beginRename): [.ready, .selection, .outsideTrash], #selector(compress): [.ready, .selection, .outsideTrash],
+        #selector(extractSelection): [.ready, .archives, .outsideTrash],
         #selector(copyToOther): [.ready, .dual, .selection], #selector(moveToOther): [.ready, .dual, .selection],
         #selector(openSelection): .selection, #selector(openWith(_:)): .selection, #selector(chooseApp): .selection, #selector(alwaysOpenWith(_:)): .selection,
         #selector(preview): [.notEditing, .selection], #selector(revealOriginal): [.elsewhere, .single], #selector(showContents): .package,
@@ -50,7 +51,7 @@ extension BrowserWindowController {
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
             (.pasteable, clipboard.hasFiles || clipboard.hasPicture), (.newFavorite, pane.session.state != nil && !newFavorites(nil).isEmpty),
             (.undoable, shared.entry(.undo) != nil), (.redoable, shared.entry(.redo) != nil),
-            (.foldersOnly, count > 0 && selection.allSatisfy(\.isDirectory)),
+            (.foldersOnly, count > 0 && selection.allSatisfy(\.isDirectory)), (.archives, count > 0 && selection.allSatisfy { FileOps.isArchive($0.url) }),
             (.elsewhere, pane.isSearching || selection.first?.isLink == true), (.package, count == 1 && selection[0].isPackage),
             (.remote, selection.contains { $0.cloud == .remote }), (.downloaded, selection.contains { $0.cloud == .local }),
         ]

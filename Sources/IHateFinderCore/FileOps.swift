@@ -263,23 +263,6 @@ public struct FileOps: Sendable {
         }
     }
 
-    /// Zips one item next to itself as `이름.zip` or `이름 (2).zip`; never overwrites and leaves nothing behind on failure.
-    public func compress(_ item: URL, job: FileJob, tool: [String] = ["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent"]) -> Outcome {
-        attempt(item) {
-            let stage = try Stage(beside: item, in: stages)
-            defer { stage.discard() }
-            let zip = stage.url.appendingPathComponent(item.lastPathComponent + ".zip")
-            do { try run(tool + [item.path, zip.path], errors: stage.url.appendingPathComponent("errors"), job: job) } catch let problem as Problem {
-                throw Problem("‘\(item.lastPathComponent)’을(를) 압축하지 못했습니다.\(problem.message)")
-            }
-            guard exists(zip) else { throw Problem("‘\(item.lastPathComponent)’을(를) 압축하지 못했습니다. 압축 파일이 만들어지지 않았습니다.") }
-            let target = freeName(zip.lastPathComponent, in: item.deletingLastPathComponent(), from: 2)
-            try moveItem(zip, to: target)
-            tidy(target)
-            return .done(item, to: target, undo: [.trash(Mark(target))])
-        }
-    }
-
     /// Items their owner protected from changes. They cannot be renamed, moved or trashed until they are unlocked.
     public func locked(_ urls: [URL]) -> [URL] {
         urls.filter { (try? Stat($0.path).isLocked) == true }
@@ -339,29 +322,6 @@ public struct FileOps: Sendable {
 
     func attemptAll(_ url: URL, _ body: () throws -> [Outcome]) -> [Outcome] {
         do { return try body() } catch is Cancelled { return [.cancelled(url)] } catch { return [.failed(url, Problem(error))] }
-    }
-
-    /// Runs a tool to completion; terminates it when the job is cancelled.
-    private func run(_ command: [String], errors: URL, job: FileJob) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: command[0])
-        process.arguments = Array(command.dropFirst())
-        FileManager.default.createFile(atPath: errors.path, contents: nil)
-        let errorHandle = try FileHandle(forWritingTo: errors)
-        defer { try? errorHandle.close() }
-        process.standardError = errorHandle
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        job.phase(.copying(0, of: nil))
-        while process.isRunning {
-            if job.isCancelled { process.terminate() }
-            usleep(20_000)
-        }
-        try job.check()
-        guard process.terminationStatus == 0 else {
-            let detail = (try? String(contentsOf: errors, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            throw Problem(detail.isEmpty ? "" : " (\(detail))")
-        }
     }
 }
 

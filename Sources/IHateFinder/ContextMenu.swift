@@ -59,11 +59,12 @@ extension BrowserWindowController {
         // Someone who right-clicks a folder and pastes means that folder.
         let paste = chosenFolder.map { Self.item("‘\($0.lastPathComponent)’에 붙여넣기", #selector(paste(_:)), $0) } ?? Self.item("붙여넣기", #selector(paste(_:)))
         let across = [Self.item("반대쪽으로 복사 (F5, Option-5)", #selector(copyToOther)), Self.item("반대쪽으로 이동 (F6, Option-6)", #selector(moveToOther))]
+        let pack = state.contains(.archives) ? [Self.item("압축 풀기", #selector(extractSelection))] : []
         return [
             [Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:))), paste] + (state.contains(.dual) ? across : []),
             [Self.item("이름 바꾸기 (F2)", #selector(beginRename)), Self.item("휴지통으로 옮기기 (Delete)", #selector(trash))],
             [Self.item("복제", #selector(duplicate)), Self.item("바로가기 만들기", #selector(makeLinks)), Self.item("선택 항목으로 새 폴더", #selector(groupSelection))]
-                + [Self.item("압축", #selector(compress))],
+                + pack + [Self.item("압축", #selector(compress))],
         ]
     }
 

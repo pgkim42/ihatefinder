@@ -4,6 +4,7 @@ import IHateFinderCore
 /// What a running operation can ask. It waits for the answer off the main thread, and the app goes on meanwhile.
 struct Questions: Sendable {
     let resolve: Resolve
+    let password: AskPassword
     /// Whether locked items may be unlocked.
     let unlock: @Sendable ([URL]) -> Bool
 

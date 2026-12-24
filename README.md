@@ -81,7 +81,7 @@ Switch any list to a grid and turn the wheel with Control held down to resize th
 - **What you threw away finds its way back.** Items in the Trash can return to the folder they came from.
 - **Only what is in the Trash can be deleted for good.** The app shows the name or the number of items and asks first.
 
-You also get tabs, windows that come back after a restart, renaming many files at once, disk ejecting, server connections, iCloud Drive, and AirDrop. The [user guide](docs/guide.md) covers all of it.
+You also get tabs, windows that come back after a restart, archive extraction, renaming many files at once, disk ejecting, server connections, iCloud Drive, and AirDrop. The [user guide](docs/guide.md) covers all of it.
 
 ## Download
 

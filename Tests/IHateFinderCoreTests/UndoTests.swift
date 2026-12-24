@@ -15,7 +15,7 @@ final class UndoTests: TempTestCase {
             ops().rename(renamed, to: "renamed.txt", resolve: Answer(.skip).resolve),
             ops().trash([trashed]),
             [ops().create(folder: true, in: dest)],
-            [ops().compress(copied, job: FileJob())],
+            [ops().compress([copied], job: FileJob())],
         ]
         for outcomes in operations.reversed() {
             XCTAssertEqual(undo(outcomes).map(\.label), ["완료"])

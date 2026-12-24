@@ -128,6 +128,12 @@ extension BrowserWindowController {
                 guard let self, let operation else { return reply(.skip) }
                 self.settle(clash, in: operation, then: reply)
             } ?? .skip
+        }, password: { [weak self, weak operation] archive, wasWrong in
+            let password: String?? = answer { reply in
+                guard let self, let operation else { return reply(nil) }
+                self.askPassword(for: archive, wasWrong, in: operation, then: reply)
+            }
+            return password.flatMap { $0 }
         }, unlock: { [weak self, weak operation] urls in
             answer { reply in
                 guard let self, let operation else { return reply(false) }

@@ -17,11 +17,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     var lastOutcomes: [Outcome] = []
     /// Running and waiting file operations, in the order they were asked for.
     var operations: [FileOperation] = [] { didSet { shared.update(operations, of: self) } }
-    /// Test seams: conflicts (nil cancels the batch), confirmations, launches, and the end of each operation.
+    /// Test seams: conflicts (nil cancels the batch), passwords, confirmations, launches, and the end of each operation.
     var decideConflict: ((URL, URL) -> Conflict?)?
+    var decidePassword: ((URL, Bool) -> String?)?
     var decideUnlock: ((Confirmation) -> Bool)?
     var confirm: (Confirmation) -> Bool = { $0.dialog().runModal() == .alertFirstButtonReturn }
     lazy var launch: (Launch) -> Void = { [unowned self] in self.systemLaunch($0) }
+    /// Whether opening an archive unpacks it here.
+    var unpacks: @MainActor (URL) -> Bool = BrowserWindowController.isLeftToTheSystem
     /// Unmounts a disk and reports why it could not.
     var unmount: @MainActor (URL, @escaping @MainActor @Sendable (String?) -> Void) -> Void = BrowserWindowController.systemUnmount
     var ejecting: Set<URL> = []

@@ -26,7 +26,7 @@ final class CopyTests: TempTestCase {
         let source = root.appendingPathComponent("원본/보고서.txt")
         let created = ops().create(folder: true, in: made)
         let outcomes = transfer([source], to: made, ops()) + ops().create(folder: false, in: made).asList + ops().link([made.appendingPathComponent("보고서.txt")])
-            + ops().rename(try XCTUnwrap(created.destination), to: "이름", resolve: Answer(.skip).resolve) + ops().compress(source, job: FileJob()).asList
+            + ops().rename(try XCTUnwrap(created.destination), to: "이름", resolve: Answer(.skip).resolve) + ops().compress([source], job: FileJob()).asList
         XCTAssertEqual(Set(outcomes.map(\.label)), ["완료"])
         XCTAssertEqual(transfer([try XCTUnwrap(outcomes.last?.destination)], to: made, move: true, ops()).map(\.label), ["완료"])
         XCTAssertEqual(names(made).map(\.precomposedStringWithCanonicalMapping),

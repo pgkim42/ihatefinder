@@ -49,6 +49,9 @@ final class MenuTests: BrowserTestCase {
     func testMenusOfferWhatFitsTheSelection() async throws {
         select("a.txt")
         XCTAssertFalse(titles().contains("새 탭에서 열기"))
+        XCTAssertFalse(titles().contains("압축 풀기"))
+        select("b.zip")
+        XCTAssertTrue(titles().contains("압축 풀기"))
         select("box")
         XCTAssertTrue(Set(titles()).isSuperset(of: ["새 탭에서 열기", "새 창에서 열기", "‘box’에 붙여넣기", "즐겨찾기에 추가"]))
         XCTAssertFalse(titles().contains("반대쪽 창에서 열기"))

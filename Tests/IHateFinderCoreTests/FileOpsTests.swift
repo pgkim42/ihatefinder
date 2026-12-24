@@ -277,12 +277,12 @@ final class FileOpsTests: TempTestCase {
     func testCompressNumbersZipsAndReportsToolFailures() throws {
         let item = try file("folder/a.txt", "A")
         let source = item.deletingLastPathComponent()
-        let zips = (0..<2).compactMap { _ in ops().compress(source, job: FileJob()).destination?.lastPathComponent }
+        let zips = (0..<2).compactMap { _ in ops().compress([source], job: FileJob()).destination?.lastPathComponent }
         XCTAssertEqual(zips, ["folder.zip", "folder (2).zip"])
-        let failed = ops().compress(source, job: FileJob(), tool: ["/bin/sh", "-c", "echo boom >&2; exit 3", "sh"])
+        let failed = ops().compress([source], job: FileJob(), tool: ["/bin/sh", "-c", "echo 'a folder/a.txt' >&2; echo boom >&2; exit 3", "sh"])
         guard case .failed(_, let problem) = failed else { return XCTFail("expected a failure") }
         XCTAssertEqual(problem.message, "‘folder’을(를) 압축하지 못했습니다. (boom)")
-        XCTAssertEqual(ops().compress(source, job: FileJob(), tool: ["/usr/bin/true"]).label, "실패")
+        XCTAssertEqual(ops().compress([source], job: FileJob(), tool: ["/usr/bin/true"]).label, "실패")
         XCTAssertEqual(names(root), ["folder", "folder (2).zip", "folder.zip"])
     }
 
@@ -290,7 +290,7 @@ final class FileOpsTests: TempTestCase {
         let source = try file("a.txt")
         let job = FileJob { _ in cancelJob?.cancel() }
         cancelJob = job
-        XCTAssertEqual(ops().compress(source, job: job, tool: ["/bin/sh", "-c", "sleep 30", "sh"]).label, "취소")
+        XCTAssertEqual(ops().compress([source], job: job, tool: ["/bin/sh", "-c", "sleep 30", "sh"]).label, "취소")
         XCTAssertEqual(names(root), ["a.txt"])
     }
 }

@@ -95,7 +95,7 @@ final class UndoSafetyTests: TempTestCase {
 
     // MARK: Copies under way
 
-    func testWhatAnotherTabIsCopyingStaysOutOfCopies() throws {
+    func testWhatAnotherTabIsCopyingStaysOutOfCopiesAndZips() throws {
         let project = try file("project/a.txt").deletingLastPathComponent()
         let stage = try Stage(beside: project.appendingPathComponent("movie.mov"), in: StageLog())
         try Data("half".utf8).write(to: stage.incoming)
@@ -106,6 +106,8 @@ final class UndoSafetyTests: TempTestCase {
             XCTAssertEqual(transfer([project], to: dest, copying).map(\.label), ["완료"])
             XCTAssertEqual(try fm.subpathsOfDirectory(atPath: dest.path).sorted(), ["project", "project/a.txt"])
         }
+        let zip = try XCTUnwrap(ops().compress([project], job: FileJob()).destination)
+        XCTAssertNil(try Data(contentsOf: zip).range(of: Data(".ihatefinder".utf8)))
     }
 
     func testAHalfMadeCopyOnAPulledDiskIsRemembered() throws {

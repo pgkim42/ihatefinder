@@ -120,13 +120,6 @@ extension BrowserWindowController {
         run(operation)
     }
 
-    @objc func compress() {
-        guard let url = focused.selectedURLs.first else { return }
-        let operation = FileOperation("\(FileOperation.name([url])) 압축", undo: "압축") { ops, job, _ in [ops.compress(url, job: job)] }
-        (operation.items, operation.destination, operation.selectsResults) = ([url], url.deletingLastPathComponent(), true)
-        run(operation)
-    }
-
     /// `selects` the item again under its new name, as long as nobody chooses another one.
     func rename(_ url: URL, to name: String, selects: Bool = true, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
         let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, _, questions in

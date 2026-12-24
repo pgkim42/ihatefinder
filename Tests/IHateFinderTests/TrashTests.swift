@@ -117,4 +117,15 @@ final class TrashTests: BrowserTestCase {
         await loaded(tab.left, until: { tab.left.session.url == self.left }, after: { self.browser.trash() })
         XCTAssertEqual(tab.left.rows.map(\.name), ["a.txt", "b.txt", "c.txt"])
     }
+
+    /// What comes out of it would be in the Trash as well.
+    func testAnArchiveInTheTrashIsNotUnpacked() async throws {
+        browser.unpacks = { _ in true }
+        await throwAway(["a.txt"])
+        select("a.txt")
+        browser.openSelection()
+        XCTAssertFalse(browser.busy)
+        XCTAssertTrue(dismissAlert(), "and it says why")
+        XCTAssertEqual(names(bin), ["a.txt"])
+    }
 }

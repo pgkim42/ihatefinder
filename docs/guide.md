@@ -269,11 +269,19 @@ Choose **휴지통 비우기…** (Empty Trash) in the **파일** menu, press Co
 | Command-Z or Control-Z | Undo the last file operation. |
 | Command-Shift-Z or Control-Y | Redo what you undid. |
 
-You can undo moving to the Trash, putting back, renaming, moving, copying, duplicating, making links, creating items, grouping items into a new folder, pasting a picture, taking in attachments, and compressing. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
+You can undo moving to the Trash, putting back, renaming, moving, copying, duplicating, making links, creating items, grouping items into a new folder, pasting a picture, taking in attachments, compressing, and extracting. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
 
 Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the history. Resolve the problem and press Command-Z again, or discard that entry in the result dialog.
 
 Undoing a move across disks keeps edits made after the move. If the app cannot verify an item, or the path now contains a different item, it skips that item and explains why.
+
+### Archives
+
+Double-click an archive to extract it into the same folder. The app opens zip, 7z, rar, tar, gz, and similar archives. If there are several items inside, they go into a folder named after the archive. It asks for the password of a protected ZIP file; protected 7z and rar files cannot be extracted. It also reads Korean names in ZIP files made by older Windows programs. If another app is your default for archives, a double-click opens that app instead. **압축 풀기** (Extract) in the right-click menu still extracts with this app. Take an archive out of the Trash before you extract it.
+
+**압축** (Compress) makes one ZIP file from the selection, next to it. Hangul names stay intact on Windows, and no `.DS_Store` files are included.
+
+You can cancel both, or undo them afterward. Neither overwrites existing files.
 
 ### Other file commands
 
@@ -282,7 +290,6 @@ The right-click menu also provides:
 - **다른 앱으로 열기** (Open With): choose an app that can open the selected items. **항상 이 앱으로 열기** (Always Open With) changes the default app for that type.
 - **바로가기 만들기** (Make Link): make a symbolic link in the same folder. To go to where a link leads, right-click it and choose **원본 위치 보기** (Show Original).
 - **공유…** (Share) and **AirDrop으로 보내기** (Send with AirDrop): send the selected items with the macOS share menu or AirDrop. Both are also in the **파일** menu.
-- **압축** (Compress): create a ZIP archive from one selected item without overwriting an existing archive. You can cancel the operation or undo it afterward.
 - **경로 복사** (Copy Path): copy full paths as text. This replaces the clipboard contents and cancels any cut state.
 - **터미널에서 열기** (Open in Terminal): open a terminal in the selected folder or the current location. To use another terminal app, choose it under **터미널로 쓸 앱** (Terminal App) in the app menu.
 
@@ -300,7 +307,7 @@ When the list has focus, Control works with these keys:
 
 Control-D moves the selection to the Trash. Control-Y and Control-Shift-Z redo.
 
-In a text field, Command and Control both support C, X, V, A, and Z. Command-Shift-Z, Control-Shift-Z, and Control-Y redo typing. Home and End go to the beginning and end of the line. The same keys work in the sheet that renames several items.
+In a text field, Command and Control both support C, X, V, A, and Z. Command-Shift-Z, Control-Shift-Z, and Control-Y redo typing. Home and End go to the beginning and end of the line. The same keys work in the sheets that rename several items or ask for an archive's password.
 
 ## Folder updates and restart
 
