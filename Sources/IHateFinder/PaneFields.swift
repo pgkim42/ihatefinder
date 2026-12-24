@@ -171,7 +171,7 @@ extension FilePaneController {
         showRows(selecting: [], scroll: .top)
         guard !query.isEmpty else { return }
         let (job, root, hidden, sort, ops) = (FileJob(), session.url, session.includeHidden, session.sort, session.ops)
-        let (order, descriptors) = (resultOrder, table.sortDescriptors)
+        let (order, sums, descriptors) = (resultOrder, session.sums, table.sortDescriptors)
         searchJob = job
         // Results show as they come, unless the pane is about to return to where it was in them.
         let soFar: @Sendable ([FileEntry]) -> Void = { [weak self] entries in
@@ -203,7 +203,7 @@ extension FilePaneController {
             // The search may have seen items before something was done to them, and does not know about another order.
             self.updateResults(after: self.outcomesMeanwhile)
             self.endReveal()
-            if self.session.sort != sort || self.table.sortDescriptors != descriptors { self.sortResults() }
+            if self.session.sort != sort || self.session.sums != sums || self.table.sortDescriptors != descriptors { self.sortResults() }
         })
     }
 
@@ -272,9 +272,9 @@ extension FilePaneController {
     var sortsByFolder: Bool { table.sortDescriptors.first?.key == FileTableView.location }
 
     private var resultOrder: @Sendable ([FileEntry]) -> [FileEntry] {
-        let (sort, ascending) = (session.sort, table.sortDescriptors.first?.ascending != false)
+        let (sort, sums, ascending) = (session.sort, session.sums, table.sortDescriptors.first?.ascending != false)
         if sortsByFolder { return { entries in entries.sortedByFolder(ascending: ascending) } }
-        return { entries in entries.sorted(by: sort) }
+        return { entries in entries.sorted(by: sort, sums: sums) }
     }
 
     /// Puts search results in another order without searching again. Off the main thread, since there can be very many.

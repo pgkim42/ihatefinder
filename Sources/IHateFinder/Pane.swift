@@ -69,8 +69,12 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var previewed: URL?
     /// What the preview was given to show. It does not notice when rows change places.
     var offered: [URL] = []
+    /// How far the wheel has turned toward the next size.
+    var zoomed = 0.0
     /// The name being edited, and what the edit has come to.
     var renaming: Renaming?
+    /// The order from before the Trash was opened, which shows what was deleted last.
+    var orderOutsideTrash: Sort?
     /// Called after the list is redrawn.
     var onShow: (() -> Void)?
     let drag = DragReader()
@@ -102,6 +106,8 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var updates = 0
     /// How often someone has chosen other items.
     private(set) var choices = 0
+    /// What folders add up to, when the list shows that.
+    lazy var sizes = FolderSizes { [weak self] in self?.sizesChanged() }
     var completionTicket = 0
     var way = Way()
     var waitingView: BrowserSession.View?
@@ -144,6 +150,10 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     override func loadView() {
         view = makeView()
+        // The choice may have changed since the window was made.
+        var order = session.sort
+        order.foldersFirst = settings.current.foldersFirst
+        session.setSort(order)
         folderChanged()
         sessionChanged()
         session.reload()
@@ -269,6 +279,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     /// Reads the folder again and, unlike a change in the folder, repeats its search.
     func refresh() {
         (redraws, previewed) = (true, nil)
+        sizes.clear()
         session.reload()
         guard case .search(let query) = lens.saved else { return }
         session.dismissFailure()
@@ -307,6 +318,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         }
         applyPendingReveal()
         updatePreview()
+        countFolders()
         updateStatus()
         onShow?()
     }
@@ -439,7 +451,7 @@ extension FilePaneController {
 
     /// Choosing the current column again turns the order around, like its header does.
     func sort(by column: SortColumn) {
-        sort(by: column, ascending: session.sort.column == column && !sortsByFolder ? !session.sort.ascending : true)
+        sort(by: column, ascending: session.sort.column == column && !sortsByFolder ? !session.sort.ascending : column.startsAscending)
     }
 
     /// Results can also be in the order of their places.
@@ -452,6 +464,7 @@ extension FilePaneController {
 
     func sort(by column: SortColumn, ascending: Bool) {
         table.sortDescriptors = [NSSortDescriptor(key: column.rawValue, ascending: ascending)]
+        table.fitColumns(to: table.enclosingScrollView?.contentSize.width ?? 0)
     }
 
     func refreshCutAppearance() {
@@ -470,6 +483,7 @@ extension FilePaneController {
     /// The window is gone.
     func stop() {
         searchJob?.cancel()
+        sizes.stop()
         session.isWatching = false
     }
 }

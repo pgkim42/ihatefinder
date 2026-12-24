@@ -3,16 +3,22 @@ import Foundation
 import UniformTypeIdentifiers
 
 public enum SortColumn: String, Codable, CaseIterable, Sendable {
-    case name, modified, kind, size
+    case name, modified, created, added, kind, size
+
+    /// Names and kinds are looked for from the beginning; of dates and sizes the newest and the largest matter.
+    public var startsAscending: Bool { self == .name || self == .kind }
 }
 
 public struct Sort: Equatable, Sendable {
     public var column: SortColumn
     public var ascending: Bool
+    /// Folders stay on top whatever the column and direction.
+    public var foldersFirst: Bool
 
-    public init(_ column: SortColumn = .name, ascending: Bool = true) {
+    public init(_ column: SortColumn = .name, ascending: Bool = true, foldersFirst: Bool = true) {
         self.column = column
         self.ascending = ascending
+        self.foldersFirst = foldersFirst
     }
 }
 
@@ -30,6 +36,9 @@ public struct FileEntry: Equatable, Sendable {
     /// Nil for a folder, and for a package Spotlight has no size for.
     public let size: Int64?
     public let modified: Date
+    public let created: Date
+    /// When it came into its folder, as with a download.
+    public let added: Date
     public let kind: String
     public let isHidden: Bool
     /// Nil outside iCloud, and in search results.
@@ -37,7 +46,7 @@ public struct FileEntry: Equatable, Sendable {
 
     static let keys: Set<URLResourceKey> = [
         .nameKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isAliasFileKey, .fileSizeKey, .contentTypeKey,
-        .contentModificationDateKey,
+        .contentModificationDateKey, .creationDateKey, .addedToDirectoryDateKey,
     ]
 
     /// Nil for a hidden item when `includeHidden` is false. `folder` is the item's folder in standard form, when that is known.
@@ -58,6 +67,8 @@ public struct FileEntry: Equatable, Sendable {
         }
         size = values.isDirectory == true ? (isDirectory ? nil : Self.packageSize(url)) : values.fileSize.map(Int64.init)
         modified = values.contentModificationDate ?? .distantPast
+        created = values.creationDate ?? .distantPast
+        added = values.addedToDirectoryDate ?? .distantPast
         kind = KindNames.shared.name(url, values) ?? (isDirectory ? "폴더" : "파일")
         cloud = inCloud ? CloudStatus(values) : nil
     }
@@ -70,6 +81,7 @@ public struct FileEntry: Equatable, Sendable {
         (isLink, isHidden, isPackage) = (false, false, false)
         self.size = size
         self.modified = modified
+        (created, added) = (modified, modified)
         self.kind = kind
         self.cloud = cloud
     }
@@ -145,13 +157,13 @@ private final class KindNames: @unchecked Sendable {
 }
 
 extension Array where Element == FileEntry {
-    /// Folders first when sorting by name; ties break by name.
-    public func sorted(by sort: Sort) -> [FileEntry] {
+    /// Items that are equal go by name, from its beginning in both directions. `sums` says what folders add up to, where that is known.
+    public func sorted(by sort: Sort, sums: [URL: Int64] = [:]) -> [FileEntry] {
         sorted { lhs, rhs in
-            if sort.column == .name, lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
-            let order = Self.order(lhs, rhs, sort.column)
-            let result = order == .orderedSame ? lhs.title.localizedStandardCompare(rhs.title) : order
-            return result == (sort.ascending ? .orderedAscending : .orderedDescending)
+            if sort.foldersFirst, lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
+            let order = Self.order(lhs, rhs, sort.column, sums)
+            guard order != .orderedSame else { return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending }
+            return order == (sort.ascending ? .orderedAscending : .orderedDescending)
         }
     }
 
@@ -176,12 +188,14 @@ extension Array where Element == FileEntry {
         return sizes.contains(nil) ? nil : sizes.compactMap { $0 }.reduce(0, +)
     }
 
-    private static func order(_ lhs: FileEntry, _ rhs: FileEntry, _ column: SortColumn) -> ComparisonResult {
+    private static func order(_ lhs: FileEntry, _ rhs: FileEntry, _ column: SortColumn, _ sums: [URL: Int64]) -> ComparisonResult {
         switch column {
         case .name: lhs.title.localizedStandardCompare(rhs.title)
         case .modified: lhs.modified.compare(rhs.modified)
+        case .created: lhs.created.compare(rhs.created)
+        case .added: lhs.added.compare(rhs.added)
         case .kind: lhs.kind.localizedStandardCompare(rhs.kind)
-        case .size: NSNumber(value: lhs.size ?? 0).compare(NSNumber(value: rhs.size ?? 0))
+        case .size: NSNumber(value: lhs.size ?? sums[lhs.url] ?? 0).compare(NSNumber(value: rhs.size ?? sums[rhs.url] ?? 0))
         }
     }
 }

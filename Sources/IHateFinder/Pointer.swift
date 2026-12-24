@@ -52,6 +52,52 @@ extension BrowserWindowController {
     @objc func goForwardTo(_ sender: NSMenuItem) { focused.session.goForward(sender.tag) }
 }
 
+/// How large the pictures are. The list is the smallest step.
+extension FilePaneController {
+    /// Turning the wheel with Control or Command changes the size, as in Explorer.
+    func zoom(_ event: NSEvent) -> Bool {
+        guard !event.modifierFlags.isDisjoint(with: [.control, .command]) else { return false }
+        guard event.momentumPhase.isEmpty else { return true }
+        if event.phase == .began { zoomed = 0 }
+        // One notch of a wheel, or a short way on a trackpad.
+        zoomed += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 30 : event.scrollingDeltaY
+        guard abs(zoomed) >= 1 else { return true }
+        zoom(by: zoomed > 0 ? 1 : -1)
+        zoomed = 0
+        return true
+    }
+
+    func magnify(_ event: NSEvent) {
+        zoomed += event.magnification * 4
+        guard abs(zoomed) >= 1 else { return }
+        zoom(by: zoomed > 0 ? 1 : -1)
+        zoomed = 0
+    }
+
+    func zoom(by step: Int) {
+        let sizes = Preferences.pictureSizes
+        guard isGrid else {
+            if step > 0 { show(pictureSize: sizes[0]) }
+            return
+        }
+        let current = sizes.lastIndex { $0 <= settings.current.pictureSize } ?? 0
+        guard current + step >= 0 else { return setGrid(false) }
+        show(pictureSize: sizes[min(sizes.count - 1, current + step)])
+    }
+
+    /// Shows pictures of this size, in every window that shows pictures.
+    func show(pictureSize size: Double) {
+        let selected = table.selectedRowIndexes.first
+        settings.change { $0.pictureSize = size }
+        grid.show(pictureSize: size)
+        setGrid(true)
+        view.layoutSubtreeIfNeeded()
+        selected.map(showRow)
+        browser?.updateButtons()
+        browser?.onChange?()
+    }
+}
+
 /// The scrolling area of a list. Two fingers to the side go back and forward, as in a browser, where there is nothing to scroll that way.
 final class SwipeScrollView: NSScrollView {
     weak var pane: FilePaneController?

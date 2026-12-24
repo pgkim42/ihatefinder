@@ -43,8 +43,15 @@ extension FilePaneController {
         let count = rows.count < session.entries.count ? "\(session.entries.count)개 중 \(rows.count)개 표시" : "\(rows.count)개 항목"
         let selected = selection
         guard !selected.isEmpty else { return count }
-        guard selected.contains(where: { !$0.isDirectory }) else { return "\(count), 폴더 \(selected.count)개 선택" }
-        let size = selected.fileBytes.map { ", " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""
+        let size = bytes(of: selected).map { ", " + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? ""
+        guard selected.contains(where: { !$0.isDirectory }) else { return "\(count), 폴더 \(selected.count)개 선택\(size)" }
         return "\(count) · 선택 \(selected.count)개\(size)"
+    }
+
+    /// Folders count when the list says how large all of them are. Otherwise only files do.
+    private func bytes(of selected: [FileEntry]) -> Int64? {
+        let sums = selected.compactMap { $0.size ?? sizes[$0.url] }
+        if sums.count == selected.count { return sums.reduce(0, +) }
+        return selected.contains { !$0.isDirectory } ? selected.fileBytes : nil
     }
 }

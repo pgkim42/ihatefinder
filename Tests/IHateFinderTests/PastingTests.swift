@@ -55,4 +55,24 @@ final class PastingTests: BrowserTestCase {
         browser.copyOrRefresh()
         XCTAssertFalse(browser.busy, "without a selection there is nothing to copy")
     }
+
+    func testTheWheelAndTheKeysChangeTheSizeOfPictures() {
+        let settings = browser.shared.settings
+        XCTAssertFalse(browser.left.isGrid)
+        browser.zoomIn()
+        XCTAssertTrue(browser.left.isGrid)
+        XCTAssertEqual(settings.current.pictureSize, 48)
+        browser.zoomIn()
+        XCTAssertEqual(settings.current.pictureSize, 64)
+        browser.zoomOut()
+        browser.zoomOut()
+        XCTAssertFalse(browser.left.isGrid, "the list is the smallest step")
+        browser.showHugePictures()
+        XCTAssertEqual(settings.current.pictureSize, 240)
+        browser.zoomIn()
+        XCTAssertEqual(settings.current.pictureSize, 240)
+        select("a.txt")
+        browser.showSmallPictures()
+        XCTAssertEqual(browser.left.selection.map(\.name), ["a.txt"])
+    }
 }

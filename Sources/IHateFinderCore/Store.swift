@@ -56,9 +56,20 @@ public struct WindowState: Codable, Equatable, Sendable {
 
 /// Choices that hold for every window. The key names are the stored format.
 public struct Preferences: Codable, Equatable, Sendable {
+    public static let pictureSizes = [48.0, 64, 96, 128, 176, 240]
+
+    public var foldersFirst = true
+    /// The list's columns after the name, in their order.
+    public var columns: [SortColumn] = [.modified, .kind, .size]
+    /// Widths someone chose, by column.
+    public var widths: [String: Double] = [:]
+    /// The edge of a picture in the grid.
+    public var pictureSize = 96.0
     /// The bundle identifier of the app that opens as a terminal.
     public var terminal = "com.apple.Terminal"
     public var showsInspector = true
+    /// Adds up what is in every folder on screen.
+    public var showsFolderSizes = false
     /// Paths of folders visited lately, newest first.
     public var recentFolders: [String] = []
 
@@ -68,8 +79,13 @@ public struct Preferences: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) { value = (try? values.decode(T.self, forKey: key)) ?? value }
+        read(.foldersFirst, &foldersFirst)
+        read(.columns, &columns)
+        read(.widths, &widths)
+        read(.pictureSize, &pictureSize)
         read(.terminal, &terminal)
         read(.showsInspector, &showsInspector)
+        read(.showsFolderSizes, &showsFolderSizes)
         read(.recentFolders, &recentFolders)
     }
 

@@ -107,11 +107,14 @@ extension BrowserWindowController {
 
     static var sortItems: [[NSMenuItem]] {
         [SortColumn.allCases.compactMap { column in sorts.first { $0.value == column }.map { item(column.title, $0.key) } },
-         [item("오름차순", #selector(sortAscending)), item("내림차순", #selector(sortDescending))]]
+         [item("오름차순", #selector(sortAscending)), item("내림차순", #selector(sortDescending))], [item("폴더를 항상 위에", #selector(toggleFoldersFirst))]]
     }
 
     static var viewItems: [[NSMenuItem]] {
-        [[item("격자 보기", #selector(toggleGrid))], [item("숨김 파일", #selector(toggleHidden))]]
+        [[item("아주 큰 그림 (Control-Shift-1)", #selector(showHugePictures)), item("큰 그림 (Control-Shift-2)", #selector(showLargePictures)),
+          item("보통 그림 (Control-Shift-3)", #selector(showMediumPictures)), item("작은 그림 (Control-Shift-4)", #selector(showSmallPictures)),
+          item("자세히 (Control-Shift-6)", #selector(showList))],
+         [item("숨김 파일", #selector(toggleHidden))]]
     }
 
     // MARK: The sidebar
@@ -138,6 +141,8 @@ extension SortColumn {
         switch self {
         case .name: "이름"
         case .modified: "수정한 날짜"
+        case .created: "만든 날짜"
+        case .added: "추가한 날짜"
         case .kind: "종류"
         case .size: "크기"
         }

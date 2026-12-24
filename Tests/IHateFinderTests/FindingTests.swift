@@ -377,7 +377,6 @@ final class FindingTests: BrowserTestCase {
         await loaded(pane, until: { self.isDone && self.pane.rows.first?.name == "c.txt" }, after: {
             self.pane.runSearch(.subfolders("txt"), restoring: nil)
             self.browser.sortBySize()
-            self.browser.sortDescending()
         })
         XCTAssertEqual(pane.rows.map(\.name), ["c.txt", "b.txt", "a.txt"])
     }

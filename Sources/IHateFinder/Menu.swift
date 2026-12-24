@@ -80,7 +80,8 @@ extension AppDelegate {
 
     private static let viewEntries: [Entry] = [
         .init("미리보기 (Space)", #selector(Browser.preview), "y"), .init("새로 고침", #selector(Browser.refresh), "r"), .line,
-        .init("격자 보기", #selector(Browser.toggleGrid)), .init(submenu: "정렬 기준"), .line,
+        .init("격자 보기", #selector(Browser.toggleGrid)), .init(submenu: "보기 크기"), .init("그림 크게", #selector(Browser.zoomIn), "+"),
+        .init("그림 작게", #selector(Browser.zoomOut), "-"), .init(submenu: "정렬 기준"), .init(submenu: "열"), .line,
         .init("숨김 파일", #selector(Browser.toggleHidden), ".", [.command, .shift]), .init("양쪽 창", #selector(Browser.toggleDual)),
         .init("미리보기 패널 (Option-P)", #selector(Browser.toggleInspector)), .line,
         .init("전체 화면", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
@@ -124,7 +125,9 @@ extension AppDelegate: NSMenuDelegate {
         typealias Browser = BrowserWindowController
         switch menu.title {
         case "다른 앱으로 열기": active?.fillOpenWith(menu)
+        case "보기 크기": Browser.fill(menu, Array(Browser.viewItems.prefix(1)))
         case "정렬 기준": Browser.fill(menu, Browser.sortItems)
+        case "열": Browser.fill(menu, Browser.columnItems)
         case "최근 폴더": Browser.fill(menu, [recentItems()])
         case "터미널로 쓸 앱": Browser.fill(menu, [terminalItems()])
         default: break

@@ -65,6 +65,8 @@ public final class BrowserSession {
     public private(set) var isSameAsBefore = false
     /// Off while nobody can see the folder. Whoever shows it again reads it again.
     public var isWatching = true { didSet { if !isWatching { observer = nil } } }
+    /// What folders add up to, which their order by size goes by.
+    public private(set) var sums: [URL: Int64] = [:]
     private var ticket = 0
     private var sorting = 0
     private var pending: Request?
@@ -79,9 +81,9 @@ public final class BrowserSession {
     /// The saved folder and the fallbacks still to try at startup.
     private var restoring: (original: URL, fallbacks: [URL], failure: String?)?
 
-    public init(_ state: PaneState, ops: FileOps = FileOps(), fallbacks: [URL] = []) {
+    public init(_ state: PaneState, ops: FileOps = FileOps(), fallbacks: [URL] = [], foldersFirst: Bool = true) {
         url = URL(fileURLWithPath: state.path, isDirectory: true).standardizedFileURL
-        sort = Sort(state.sortColumn, ascending: state.ascending)
+        sort = Sort(state.sortColumn, ascending: state.ascending, foldersFirst: foldersFirst)
         includeHidden = state.includeHidden
         self.ops = ops
         let others = fallbacks.map(\.standardizedFileURL).filter { $0 != url }
@@ -167,8 +169,14 @@ public final class BrowserSession {
         sortAgain()
     }
 
+    public func setSums(_ sums: [URL: Int64]) {
+        guard sums != self.sums else { return }
+        self.sums = sums
+        if sort.column == .size, !isLoading, revision > 0 { sortAgain() }
+    }
+
     private var order: @Sendable ([FileEntry]) -> [FileEntry] {
-        { [sort] entries in entries.sorted(by: sort) }
+        { [sort, sums] entries in entries.sorted(by: sort, sums: sums) }
     }
 
     private func sortAgain() {
@@ -226,7 +234,7 @@ public final class BrowserSession {
         // Why another folder could not be opened stays to be read while this one is read again.
         if request.step != .reload || !hasFailedElsewhere { load = .loading(request.url) }
         onChange?()
-        let (ticket, ops, hidden, before, order) = (ticket, ops, includeHidden, entries, order)
+        let (ticket, ops, hidden, before, order, sums) = (ticket, ops, includeHidden, entries, order, sums)
         let (since, started) = (FSEventsGetCurrentEventId(), DispatchTime.now())
         let handle = request.step == .reload && request.url == url ? handle : nil
         background({
@@ -241,6 +249,8 @@ public final class BrowserSession {
             }
             // Reading and showing a folder that never stops changing takes a tenth of the time at most.
             self.rest = .now() + .nanoseconds(Int(min(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds, 300_000_000) * 10))
+            // Folders were added up in the meantime.
+            if sums != self.sums, self.sort.column == .size, !self.isLoading { self.sortAgain() }
             if self.changedWhileLoading { self.folderChanged() }
             if case .success(let listing) = result, listing.isGrowing { self.lookAgain(after: ticket) }
         })

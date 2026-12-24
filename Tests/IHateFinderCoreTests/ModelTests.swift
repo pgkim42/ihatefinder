@@ -16,9 +16,18 @@ final class ModelTests: XCTestCase {
     func testOtherColumnsBreakTiesByName() {
         let entries = [entry("b", size: 5, kind: "B", modified: 1), entry("a", size: 5, kind: "B", modified: 1), entry("c", size: 1, kind: "A", modified: 2)]
         XCTAssertEqual(entries.sorted(by: Sort(.size)).map(\.name), ["c", "a", "b"])
-        XCTAssertEqual(entries.sorted(by: Sort(.size, ascending: false)).map(\.name), ["b", "a", "c"])
+        XCTAssertEqual(entries.sorted(by: Sort(.size, ascending: false)).map(\.name), ["a", "b", "c"], "names are read from the beginning all the same")
         XCTAssertEqual(entries.sorted(by: Sort(.kind)).map(\.name), ["c", "a", "b"])
-        XCTAssertEqual(entries.sorted(by: Sort(.modified, ascending: false)).map(\.name), ["c", "b", "a"])
+        XCTAssertEqual(entries.sorted(by: Sort(.modified, ascending: false)).map(\.name), ["c", "a", "b"])
+    }
+
+    func testFoldersGoByWhatTheyAddUpToWhereThatIsKnown() {
+        let folder = { (name: String) in FileEntry(url: URL(fileURLWithPath: "/x/\(name)", isDirectory: true), name: name, isDirectory: true) }
+        let entries = [folder("a"), folder("b"), folder("c"), entry("d", size: 5)]
+        let sums = [entries[1].url: Int64(9), entries[2].url: Int64(2)]
+        XCTAssertEqual(entries.sorted(by: Sort(.size, ascending: false), sums: sums).map(\.name), ["b", "c", "a", "d"])
+        XCTAssertEqual(entries.sorted(by: Sort(.size, ascending: false, foldersFirst: false), sums: sums).map(\.name), ["b", "d", "c", "a"])
+        XCTAssertEqual(entries.sorted(by: Sort(.size, ascending: false)).map(\.name), ["a", "b", "c", "d"])
     }
 
     func testFilterIgnoresCaseAccentsAndSurroundingSpace() {

@@ -60,7 +60,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let shared = shared ?? Shared(store)
         let start = { (state: PaneState) in
             let fallbacks = [FileManager.default.homeDirectoryForCurrentUser, FileManager.default.temporaryDirectory]
-            let session = BrowserSession(state, ops: ops, fallbacks: fallbacks)
+            let session = BrowserSession(state, ops: ops, fallbacks: fallbacks, foldersFirst: shared.settings.current.foldersFirst)
             return FilePaneController(session: session, settings: shared.settings, grid: state.grid)
         }
         left = start(workspace.left)
@@ -276,11 +276,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     var workspace: Workspace {
         var workspace = Workspace(left: left.session.state ?? opened.left, right: right.session.state ?? opened.right, dual: dual)
         (workspace.left.grid, workspace.right.grid) = (left.isGrid, right.isGrid)
+        // The Trash has its own order, which is not for other folders.
+        if let order = left.orderOutsideTrash { (workspace.left.sortColumn, workspace.left.ascending) = (order.column, order.ascending) }
+        if let order = right.orderOutsideTrash { (workspace.right.sortColumn, workspace.right.ascending) = (order.column, order.ascending) }
         return workspace
     }
 
     /// Another window may have changed a preference.
     @objc private func settingsChanged() {
+        [left, right].forEach { $0.settingsChanged() }
         updateInspector()
         updateButtons()
     }

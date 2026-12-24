@@ -92,17 +92,56 @@ final class ListTests: BrowserTestCase {
         XCTAssertEqual(picked, [])
     }
 
+    func testAPaneNobodyHasSeenYetFollowsTheChoiceForFolders() {
+        let tab = BrowserWindowController(clipboard: browser.clipboard, store: nil, ops: pane.session.ops, workspace: browser.workspace, shared: browser.shared)
+        defer { tab.window?.close() }
+        browser.toggleFoldersFirst()
+        _ = tab.right.view
+        XCTAssertFalse(tab.right.session.sort.foldersFirst)
+    }
+
     func testTheGridForgetsTheFolderItShowedLast() async throws {
         for index in 0..<200 { try file("left/many/\(index).txt") }
         try file("left/few/one.txt")
         await open(left.appendingPathComponent("many"))
-        browser.toggleGrid()
+        browser.showHugePictures()
         browser.window?.contentView?.layoutSubtreeIfNeeded()
-        browser.toggleGrid()
+        browser.showList()
         await open(left.appendingPathComponent("few"))
-        browser.toggleGrid()
+        browser.showSmallPictures()
         browser.window?.contentView?.layoutSubtreeIfNeeded()
         XCTAssertEqual(pane.grid.numberOfItems(inSection: 0), 1)
+    }
+
+    func testAFlickLeavesNothingBehind() throws {
+        let coast = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 60, wheel2: 0, wheel3: 0))
+        coast.flags = .maskCommand
+        coast.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 2)
+        XCTAssertTrue(pane.zoom(try XCTUnwrap(NSEvent(cgEvent: coast))))
+        XCTAssertEqual(pane.zoomed, 0)
+        XCTAssertFalse(pane.isGrid)
+    }
+
+    // MARK: The Trash
+
+    private var opened: URL { URL(fileURLWithPath: bin.path, isDirectory: true).standardizedFileURL }
+
+    func testTheTrashKeepsItsOrderToItself() async throws {
+        await open(opened)
+        XCTAssertEqual(pane.session.sort.column, .added)
+        let again = BrowserWindowController(clipboard: browser.clipboard, store: nil, ops: pane.session.ops, workspace: browser.workspace)
+        defer { again.window?.close() }
+        _ = again.left.view
+        await loaded(again.left)
+        await loaded(again.left, until: { again.left.session.url == self.left }, after: { again.left.navigate(to: self.left) })
+        XCTAssertEqual(again.left.session.sort.column, .name)
+    }
+
+    func testTheTrashLeavesTheChosenColumnsAlone() async throws {
+        browser.shared.settings.change { $0.columns = [.modified, .added, .size] }
+        await open(opened)
+        pane.table.fitToText()
+        XCTAssertEqual(browser.shared.settings.current.columns, [.modified, .added, .size])
     }
 
     // MARK: Drawing a selection
@@ -116,7 +155,7 @@ final class ListTests: BrowserTestCase {
         XCTAssertEqual(picked, ["c.txt", "d.txt"])
         pane.pick(4, extending: true)
         XCTAssertEqual(picked, ["c.txt", "d.txt", "e.txt"], "and not where the click before that was")
-        browser.toggleGrid()
+        browser.showSmallPictures()
         browser.window?.contentView?.layoutSubtreeIfNeeded()
         pane.pick(0)
         let tile = { (row: Int) in self.pane.grid.layoutAttributesForItem(at: IndexPath(item: row, section: 0))?.frame ?? .zero }

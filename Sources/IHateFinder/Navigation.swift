@@ -31,7 +31,46 @@ extension BrowserWindowController {
         onChange?()
     }
 
+    @objc func showList() {
+        focused.setGrid(false)
+        updateButtons()
+        onChange?()
+    }
+
+    @objc func showHugePictures() { focused.show(pictureSize: Self.pictures[#selector(showHugePictures)] ?? 240) }
+    @objc func showLargePictures() { focused.show(pictureSize: Self.pictures[#selector(showLargePictures)] ?? 176) }
+    @objc func showMediumPictures() { focused.show(pictureSize: Self.pictures[#selector(showMediumPictures)] ?? 96) }
+    @objc func showSmallPictures() { focused.show(pictureSize: Self.pictures[#selector(showSmallPictures)] ?? 64) }
+    @objc func zoomIn() { focused.zoom(by: 1) }
+    @objc func zoomOut() { focused.zoom(by: -1) }
+    static let pictures: [Selector: Double] = [
+        #selector(showHugePictures): 240, #selector(showLargePictures): 176, #selector(showMediumPictures): 96, #selector(showSmallPictures): 64,
+    ]
+
     @objc func toggleDual() { setDual(!dual) }
+
+    @objc func toggleFoldersFirst() { shared.settings.change { $0.foldersFirst.toggle() } }
+    @objc func toggleFolderSizes() { shared.settings.change { $0.showsFolderSizes.toggle() } }
+
+    /// The list's columns after the name, for its header's menu.
+    static var columnItems: [[NSMenuItem]] {
+        [SortColumn.allCases.filter { $0 != .name }.map { item($0.title, #selector(toggleColumn(_:)), $0.rawValue) },
+         [item("폴더 크기 계산", #selector(toggleFolderSizes))], [item("열을 내용에 맞추기", #selector(fitColumns)), item("기본 열로 되돌리기", #selector(resetColumns))]]
+    }
+
+    @objc func toggleColumn(_ sender: NSMenuItem) {
+        guard let column = (sender.representedObject as? String).flatMap(SortColumn.init) else { return }
+        shared.settings.change { settings in
+            if settings.columns.contains(column) { settings.columns.removeAll { $0 == column } } else { settings.columns.append(column) }
+        }
+    }
+
+    @objc func fitColumns() { focused.table.fitToText() }
+
+    @objc func resetColumns() {
+        let standard = Preferences()
+        shared.settings.change { ($0.columns, $0.widths) = (standard.columns, standard.widths) }
+    }
 
     // MARK: Selection
 
@@ -85,9 +124,12 @@ extension BrowserWindowController {
 
     static let sorts: [Selector: SortColumn] = [
         #selector(sortByName): .name, #selector(sortByModified): .modified, #selector(sortByKind): .kind, #selector(sortBySize): .size,
+        #selector(sortByCreated): .created, #selector(sortByAdded): .added,
     ]
     @objc func sortByName() { focused.sort(by: .name) }
     @objc func sortByModified() { focused.sort(by: .modified) }
+    @objc func sortByCreated() { focused.sort(by: .created) }
+    @objc func sortByAdded() { focused.sort(by: .added) }
     @objc func sortByKind() { focused.sort(by: .kind) }
     @objc func sortBySize() { focused.sort(by: .size) }
 

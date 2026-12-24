@@ -64,6 +64,11 @@ struct KeyBinding {
         .init("r", .command, .anywhere, #selector(Browser.refresh)), .init("r", .control, .anywhere, #selector(Browser.refresh)),
         .init(47, [.control, .shift], .outsideText, #selector(Browser.toggleHidden)), .init("p", .option, .outsideText, #selector(Browser.toggleInspector)),
         .init(103, [], .anywhere, #selector(NSWindow.toggleFullScreen(_:))),
+        .init(18, [.control, .shift], .outsideText, #selector(Browser.showHugePictures)),
+        .init(19, [.control, .shift], .outsideText, #selector(Browser.showLargePictures)),
+        .init(20, [.control, .shift], .outsideText, #selector(Browser.showMediumPictures)),
+        .init(21, [.control, .shift], .outsideText, #selector(Browser.showSmallPictures)),
+        .init(23, [.control, .shift], .outsideText, #selector(Browser.showList)), .init(22, [.control, .shift], .outsideText, #selector(Browser.showList)),
     ]
 
     private static let tabs: [KeyBinding] = [

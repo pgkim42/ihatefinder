@@ -99,14 +99,18 @@ Removing a favorite does not change the folder. Favorites store paths; they do n
 
 ### List and grid
 
-Click a column header to sort by it, and click again to reverse the order. Sort either view from the View menu; choosing the current order again reverses it.
+Click a column header to sort by it, and click again to reverse the order. Folders always come before files. To mix them, turn off **폴더를 항상 위에** (Folders Always on Top) under **정렬 기준** (Sort By) in the **보기** menu.
+
+Right-click the header to choose the columns, which include date created and date added. Drag a header to reorder the columns, drag an edge to change a width, and double-click an edge to fit the contents. **폴더 크기 계산** (Calculate Folder Sizes) in the same menu adds up every folder in the list in the background. It is off at first.
 
 | Shortcut | View |
 |---|---|
-| View > **격자 보기** (Grid View) | Show files as large pictures with names. Choose it again to return to the details list. |
+| Control-Shift-1, 2, 3, 4 | Huge, large, medium, or small pictures |
+| Control-Shift-6 | Details list |
+| Command-plus, Command-minus, Control-wheel, or a pinch | One step larger or smaller. The smallest step is the details list. |
 | Command-Shift-period | Show or hide hidden items. |
 
-The grid works like the list: select, open, rename, drag, and type a name to find it. Each list keeps its own view.
+The grid works like the list: select, open, rename, drag, and type a name to find it. Pictures come in six sizes. Each list keeps its own view. All windows share the columns and the picture size.
 
 Type the beginning of a name while the list has focus to select a matching item. For Hangul names, initial consonants are enough.
 
@@ -149,7 +153,7 @@ Choose **양쪽 창** (Two Lists) in the **보기** menu or use the toolbar butt
 
 New tabs and windows start in the current folder. You can also right-click a folder and choose **새 탭에서 열기** (Open in New Tab). Drag a tab out to make it a window.
 
-Each tab has its own lists, selection, and queue of file operations. All windows share the clipboard, favorites, and undo history. They also share the preview panel. Sorting and the grid are set for each list, and hidden items for each tab.
+Each tab has its own lists, selection, and queue of file operations. All windows share the clipboard, favorites, and undo history. They also share the columns, the picture size, folders on top, and the preview panel. Sorting and the grid are set for each list, and hidden items for each tab.
 
 Closing the last window quits the app. Finish or cancel file operations before closing their tab or quitting.
 
@@ -236,7 +240,7 @@ Where supported, copies on the same APFS volume use clones. These copies initial
 
 Press Command-Delete, fn-Delete, or Control-D to move the selection to the Trash. The Delete key of a Mac keyboard is Backspace, so on its own it goes back. If a disk does not support the Trash, the app reports the problem and deletes nothing.
 
-Click **휴지통** (Trash) in the sidebar to see what is in the Trash, including the Trash of connected disks. Drag items there to send them to the Trash. To take an item out, cut and paste it or drag it to a folder.
+Click **휴지통** (Trash) in the sidebar to see what is in the Trash, including the Trash of connected disks, with the latest items first. Drag items there to send them to the Trash. To take an item out, cut and paste it or drag it to a folder.
 
 Choose **휴지통 비우기…** (Empty Trash) in the **파일** menu, press Command-Shift-Delete, or click **비우기** (Empty) while viewing the Trash to delete its contents. The app shows how many items will be deleted, including hidden ones and those of connected disks, and asks first. It deletes only the items it counted. You cannot undo this. There is no command that deletes items outside the Trash for good.
 

@@ -64,7 +64,7 @@ Filter the folder you are in, search the folders below it, or ask Spotlight for 
 
 ## See pictures as pictures
 
-Switch any list to a grid. Selecting, renaming, and dragging work the same way in both. Press Space for Quick Look.
+Switch any list to a grid and turn the wheel with Control held down to resize the pictures. Selecting, renaming, and dragging work the same way in both. Press Space for Quick Look.
 
 <p>
 <picture>

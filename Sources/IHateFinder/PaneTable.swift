@@ -75,7 +75,7 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
         guard let descriptor = tableView.sortDescriptors.first else { return }
         guard let column = SortColumn(rawValue: descriptor.key ?? "") else { return sortResults() }
-        sortChanged(Sort(column, ascending: descriptor.ascending))
+        sortChanged(Sort(column, ascending: descriptor.ascending, foldersFirst: session.sort.foldersFirst))
     }
 
     // MARK: Drag and drop
@@ -110,9 +110,10 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
 
     // MARK: Context menu
 
-    /// The list's own menu is put together for what was clicked; the others belong to it.
+    /// The list's own menu is put together for what was clicked; the others belong to it or to the header.
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let browser else { return }
+        if menu === table.headerView?.menu { return BrowserWindowController.fill(menu, BrowserWindowController.columnItems) }
         guard menu === table.menu else { return browser.fillOpenWith(menu) }
         // The keyboard follows the pointer, or the next key would still act on the other pane.
         view.window?.makeFirstResponder(list)
@@ -247,7 +248,9 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
         self.pane = pane
         dataSource = pane
         delegate = pane
-        headerView = NSTableHeaderView()
+        headerView = FileHeaderView()
+        headerView?.menu = NSMenu()
+        headerView?.menu?.delegate = pane
         selectionHighlightStyle = .none
         focusRingType = .none
         backgroundColor = Studio.card
@@ -261,7 +264,7 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
         setDraggingSourceOperationMask(.copy, forLocal: false)
         menu = NSMenu()
         menu?.delegate = pane
-        showColumns(searching: false)
+        showColumns(pane.settings.current, inTrash: false, searching: false)
         sortDescriptors = [NSSortDescriptor(key: pane.session.sort.column.rawValue, ascending: pane.session.sort.ascending)]
     }
 
@@ -347,6 +350,12 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
         startedDrag = true
         return super.beginDraggingSession(with: items, event: event, source: source)
     }
+
+    override func scrollWheel(with event: NSEvent) {
+        if pane?.zoom(event) != true { super.scrollWheel(with: event) }
+    }
+
+    override func magnify(with event: NSEvent) { pane?.magnify(event) }
 
     // MARK: Undo and keys
 

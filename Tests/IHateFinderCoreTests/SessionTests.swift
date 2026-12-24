@@ -303,15 +303,16 @@ final class StoreTests: XCTestCase {
         let store = Store(defaults)
         XCTAssertEqual(store.preferences, Preferences())
         var chosen = Preferences()
-        chosen.showsInspector = false
+        chosen.columns = [.size, .added]
+        chosen.pictureSize = 176
         for index in 0..<40 { chosen.visit(URL(fileURLWithPath: "/\(index % 35)")) }
         store.preferences = chosen
         XCTAssertEqual(store.preferences, chosen)
         XCTAssertEqual(chosen.recentFolders.count, 30)
         XCTAssertEqual(chosen.recentFolders.prefix(2), ["/4", "/3"])
-        defaults.set(Data(#"{"terminal":"com.googlecode.iterm2","showsInspector":"no","unknown":1}"#.utf8), forKey: "preferences.v1")
+        defaults.set(Data(#"{"foldersFirst":false,"columns":["size","weight"],"pictureSize":"big","unknown":1}"#.utf8), forKey: "preferences.v1")
         var expected = Preferences()
-        expected.terminal = "com.googlecode.iterm2"
+        expected.foldersFirst = false
         XCTAssertEqual(store.preferences, expected)
     }
 

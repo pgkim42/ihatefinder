@@ -7,11 +7,12 @@ import QuickLookThumbnailing
 final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
     private weak var pane: FilePaneController?
     private let layout = NSCollectionViewFlowLayout()
+    private(set) var pictureSize = 96.0
     private var startedDrag = false
 
     func configure(pane: FilePaneController) {
         self.pane = pane
-        layout.itemSize = NSSize(width: 124, height: 142)
+        show(pictureSize: pane.settings.current.pictureSize)
         layout.minimumInteritemSpacing = 4
         layout.minimumLineSpacing = 8
         layout.sectionInset = NSEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
@@ -25,6 +26,17 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
         registerForDraggedTypes([.fileURL])
         setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         setDraggingSourceOperationMask(.copy, forLocal: false)
+    }
+
+    func show(pictureSize size: Double) {
+        layout.itemSize = NSSize(width: max(size + 28, 96), height: (size * 0.875).rounded() + 58)
+        guard size != pictureSize else { return }
+        pictureSize = size
+        guard numberOfSections > 0, pane?.isGrid == true else { return }
+        if pane?.isRenaming == true { window?.makeFirstResponder(self) }
+        reloadData()
+        pane?.showSelectionInGrid()
+        pane?.showSelection()
     }
 
     /// How many items fit next to each other.
@@ -125,6 +137,12 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
         return pane.table.menu
     }
 
+    override func scrollWheel(with event: NSEvent) {
+        if pane?.zoom(event) != true { super.scrollWheel(with: event) }
+    }
+
+    override func magnify(with event: NSEvent) { pane?.magnify(event) }
+
     override func keyDown(with event: NSEvent) {
         if pane?.handleListKey(event) != true { super.keyDown(with: event) }
     }
@@ -186,6 +204,8 @@ final class GridCell: NSCollectionViewItem {
         }
     }
 
+    private lazy var width = imageView?.widthAnchor.constraint(equalToConstant: 96)
+    private lazy var height = imageView?.heightAnchor.constraint(equalToConstant: 84)
     private lazy var nameHeight = textField?.heightAnchor.constraint(equalToConstant: 30)
 
     override var isSelected: Bool {
@@ -209,9 +229,8 @@ final class GridCell: NSCollectionViewItem {
             part.translatesAutoresizingMaskIntoConstraints = false
             surface.addSubview(part)
         }
-        NSLayoutConstraint.activate([
+        NSLayoutConstraint.activate([width, height].compactMap { $0 } + [
             picture.topAnchor.constraint(equalTo: surface.topAnchor, constant: 8), picture.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
-            picture.widthAnchor.constraint(equalToConstant: 96), picture.heightAnchor.constraint(equalToConstant: 84),
             name.topAnchor.constraint(equalTo: picture.bottomAnchor, constant: 6),
             name.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 6),
             name.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -6),
@@ -239,7 +258,7 @@ final class GridCell: NSCollectionViewItem {
         nameHeight?.constant = name.cell?.cellSize(forBounds: bounds).height ?? 0
     }
 
-    func show(_ entry: FileEntry, name: String, strength: CGFloat) {
+    func show(_ entry: FileEntry, name: String, size: Double, strength: CGFloat) {
         represented = entry.url
         isNaming = false
         textField?.stringValue = name
@@ -248,6 +267,8 @@ final class GridCell: NSCollectionViewItem {
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.cell)
         view.setAccessibilityLabel(entry.title + ", " + entry.kind)
+        width?.constant = size
+        height?.constant = (size * 0.875).rounded()
         badge.show(entry.cloud)
     }
 }
@@ -263,7 +284,7 @@ extension FilePaneController: NSCollectionViewDataSource, NSCollectionViewDelega
         let entry = rows[indexPath.item]
         _ = cell.view
         cell.textField?.delegate = self
-        cell.show(entry, name: grid.shortened(entry.title), strength: strength(of: entry))
+        cell.show(entry, name: grid.shortened(entry.title), size: grid.pictureSize, strength: strength(of: entry))
         showPicture(of: entry, in: cell)
         return cell
     }
@@ -271,14 +292,15 @@ extension FilePaneController: NSCollectionViewDataSource, NSCollectionViewDelega
     /// Pictures load in the background and are kept until the file changes. Items that are only in iCloud
     /// keep their icon, since drawing one would download it.
     private func showPicture(of entry: FileEntry, in cell: GridCell) {
-        let key = "\(entry.modified.timeIntervalSince1970) \(entry.size ?? 0) \(entry.url.path)"
+        let edge = grid.pictureSize
+        let key = "\(edge) \(entry.modified.timeIntervalSince1970) \(entry.size ?? 0) \(entry.url.path)"
         let (url, known) = (entry.url, pictures.object(forKey: key as NSString))
         cell.load(nil)
         cell.imageView?.image = known ?? icon(of: entry) { [weak self, weak cell] icon in
             if cell?.represented == url, self?.pictures.object(forKey: key as NSString) == nil { cell?.imageView?.image = icon }
         }
         guard known == nil, !entry.isDirectory, entry.cloud?.isAway != true else { return }
-        let request = QLThumbnailGenerator.Request(fileAt: url, size: NSSize(width: 96, height: 84), scale: view.window?.backingScaleFactor ?? 2,
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: NSSize(width: edge, height: edge * 0.875), scale: view.window?.backingScaleFactor ?? 2,
                                                    representationTypes: .thumbnail)
         // Draws the page's edge, or a white page would vanish into the background.
         request.iconMode = true
