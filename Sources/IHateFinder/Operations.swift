@@ -6,7 +6,17 @@ import IHateFinderCore
 final class FileOperation {
     typealias Work = @Sendable (FileOps, FileJob, @escaping Resolve) -> [Outcome]
 
+    /// Where a pane was, and what it had selected, when an operation was asked for.
+    struct Place {
+        let pane: FilePaneController
+        let folder: URL
+        let selection: Set<URL>
+        /// Takes over when the selected items go away.
+        let next: URL?
+    }
+
     private static var count = 0
+    /// Later operations have higher numbers.
     let id: Int
     let title: String
     /// Its name in the undo menu; nil when it cannot be undone.
@@ -17,17 +27,24 @@ final class FileOperation {
     var destination: URL?
     /// Moves, renames or deletes its items, so nothing else can count on finding them.
     var changesItems = false
-    /// Runs at once instead of waiting for its turn, and is over too soon to cancel.
+    /// Runs at once instead of waiting for its turn.
     var isQuick = false
+    /// Whether it turns out to be quick. That is up to the disks it is about, which are not asked on the main thread.
+    var isFast: (@Sendable () -> Bool)?
+    /// What is quick is over before anyone could cancel it, but a move can stop at a name that is taken.
+    var canCancel: Bool { !isQuick || destination != nil }
     var selectsResults = false
+    /// A second button for the report of what went wrong.
+    var offer: ([Outcome]) -> (title: String, action: () -> Void)? = { _ in nil }
     var finish: ([Outcome]) -> Void = { _ in }
     /// Nil while it waits.
-    fileprivate(set) var job: FileJob?
+    private(set) var job: FileJob?
     fileprivate(set) var progress: FileJob.Progress?
     /// The answer for the remaining name clashes.
     var remembered: Conflict?
-    /// Where each pane was, and what it had selected, when this was asked for.
-    fileprivate var views: [(pane: FilePaneController, folder: URL, selection: Set<URL>)] = []
+    fileprivate var places: [Place] = []
+    private var started = 0.0
+    private var activity: NSObjectProtocol?
 
     init(_ title: String, undo: String?, work: @escaping Work) {
         Self.count += 1
@@ -42,6 +59,21 @@ final class FileOperation {
         guard let first = urls.first else { return "" }
         return "‘\(first.lastPathComponent)’" + (urls.count > 1 ? " 외 \(urls.count - 1)개" : "")
     }
+
+    /// Keeps the Mac awake for the time it takes.
+    fileprivate func begin(_ job: FileJob) {
+        self.job = job
+        started = ProcessInfo.processInfo.systemUptime
+        if !isQuick { activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: title) }
+    }
+
+    fileprivate func end() {
+        activity.map(ProcessInfo.processInfo.endActivity)
+        activity = nil
+    }
+
+    /// Long enough for someone to have turned to something else.
+    fileprivate var tookLong: Bool { ProcessInfo.processInfo.systemUptime - started > 10 }
 
     var status: String {
         guard let job else { return "대기 중" }
@@ -59,20 +91,24 @@ final class FileOperation {
         return Double(bytes) / Double(total)
     }
 
-    /// The first of `other`'s items this one is in the way of: either would lose a file the other works with.
-    func clash(with other: FileOperation) -> URL? {
-        let overtakes = other.isQuick && other.changesItems
+    /// The first item one of the two would take away from the other. `sideBySide`: `other` does not wait for this one to end.
+    func clash(with other: FileOperation, sideBySide: Bool) -> URL? {
+        let overtakes = other.changesItems && (other.isQuick || sideBySide)
         if changesItems || overtakes {
             let mine = Set(items.map(\.standardizedFileURL.path))
-            if let taken = other.items.first(where: { Self.isInside($0, mine) }) { return taken }
+            let used = other.items + [(sideBySide || other.isQuick) && changesItems ? other.destination : nil].compactMap { $0 }
+            if let taken = used.first(where: { Self.isInside($0, mine) }) { return taken }
         }
         guard overtakes else { return nil }
         let theirs = Set(other.items.map(\.standardizedFileURL.path))
-        return (items + [destination].compactMap { $0 }).first { Self.isInside($0, theirs) }
+        // An item with the name of a copied one can be the one it replaces.
+        let places = destination.map { folder in items.map { folder.appendingPathComponent($0.lastPathComponent) } } ?? []
+        return (items + [destination].compactMap { $0 } + places).first { Self.isInside($0, theirs) }
+            ?? other.items.first { Self.isInside($0, Set(places.map(\.standardizedFileURL.path))) }
     }
 
     /// Whether `url` is one of the paths or lies below one.
-    private static func isInside(_ url: URL, _ paths: Set<String>) -> Bool {
+    static func isInside(_ url: URL, _ paths: Set<String>) -> Bool {
         var path = url.standardizedFileURL.path
         while !paths.contains(path) {
             guard path != "/", !path.isEmpty else { return false }
@@ -86,29 +122,55 @@ final class FileOperation {
 extension BrowserWindowController {
     var busy: Bool { !operations.isEmpty }
 
-    func run(_ operation: FileOperation) {
-        if let taken = operations.lazy.compactMap({ $0.clash(with: operation) }).first {
+    /// False when another operation needs the same items; then nothing happens.
+    @discardableResult
+    func run(_ operation: FileOperation) -> Bool {
+        if let taken = shared.clash(with: operation, of: self) {
             alert("‘\(taken.lastPathComponent)’은(는) 진행 중인 작업에서 쓰고 있습니다. 작업이 끝난 뒤 다시 시도하십시오.")
-            return reload()
+            reload()
+            return false
         }
-        operation.views = [left, right].map { ($0, $0.session.url, Set($0.selectedURLs)) }
+        operation.places = [left, right].map { .init(pane: $0, folder: $0.session.url, selection: Set($0.selectedURLs), next: $0.neighbor) }
         operations.append(operation)
         startNext()
+        guard let isFast = operation.isFast else { return true }
+        background({ isFast() }, then: { [weak self, weak operation] result in
+            if let operation, case .success(true) = result { self?.hurry(operation) }
+        })
+        return true
+    }
+
+    /// Lets an operation overtake the others, unless it would get in the way of one of them.
+    private func hurry(_ operation: FileOperation) {
+        guard operations.contains(where: { $0 === operation }) else { return }
+        operation.isQuick = true
+        if shared.clash(with: operation, of: self) == nil { startNext() } else { operation.isQuick = false }
     }
 
     func cancel(_ operation: FileOperation) {
-        if let job = operation.job { job.cancel() } else { operations.removeAll { $0 === operation } }
+        if let job = operation.job {
+            job.cancel()
+        } else if operations.contains(where: { $0 === operation }) {
+            operations.removeAll { $0 === operation }
+            // The next one may only have waited for this one.
+            startNext()
+        }
         showOperations()
     }
 
     @objc func cancelCurrent() {
-        operations.first { !$0.isQuick }.map(cancel)
+        if let current, current.canCancel { cancel(current) }
     }
 
     private func startNext() {
-        let next = operations.filter(\.isQuick) + operations.filter { !$0.isQuick }.prefix(1)
+        let next = operations.filter(\.isQuick) + operations.filter { !$0.isQuick }.prefix(1).filter { !isHeldUp($0) }
         next.filter { $0.job == nil }.forEach(start)
         showOperations()
+    }
+
+    /// Whether a quick operation asked for earlier is still at work on the same items. Those run besides the one whose turn it is.
+    private func isHeldUp(_ operation: FileOperation) -> Bool {
+        operations.contains { $0.isQuick && $0.id < operation.id && $0.clash(with: operation, sideBySide: true) != nil }
     }
 
     private func start(_ operation: FileOperation) {
@@ -118,10 +180,10 @@ extension BrowserWindowController {
                 self?.showProgress()
             }
         }
+        operation.begin(job)
         let resolve: Resolve = { [weak self] source, existing in
             DispatchQueue.main.sync { self?.resolve(source, existing, in: operation) ?? .skip }
         }
-        operation.job = job
         let (work, ops) = (operation.work, focused.session.ops)
         background({ work(ops, job, resolve) }, then: { [weak self] result in
             guard let self, case .success(let outcomes) = result else { return }
@@ -130,43 +192,58 @@ extension BrowserWindowController {
     }
 
     private func finished(_ operation: FileOperation, _ outcomes: [Outcome]) {
+        operation.end()
         operations.removeAll { $0 === operation }
         lastOutcomes = outcomes
         let steps = outcomes.flatMap(\.undo)
         if let title = operation.undo, !steps.isEmpty { undoStack.append(UndoEntry(title: title, steps: steps)) }
-        if operation.selectsResults { select(outcomes.compactMap(\.destination), of: operation) }
+        [left, right].forEach { $0.follow(outcomes) }
+        updateSelection(after: operation, outcomes)
         operation.finish(outcomes)
-        reload()
-        if let report = report(outcomes) { alert("파일 작업 결과 · \(report.summary)", details: report.details) }
+        reload(searchingAgain: operation.changesItems || operation.selectsResults)
+        if let report = report(outcomes) {
+            alert("파일 작업 결과 · \(report.summary)", details: report.details, offer: operation.offer(outcomes))
+        }
+        if operation.tookLong, !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         startNext()
         onSettled?()
     }
 
-    /// Selects the results where the user still is. A folder or selection chosen in the meantime stays,
-    /// so the next command never acts on files the user did not pick.
-    private func select(_ destinations: [URL], of operation: FileOperation) {
-        let folders = Dictionary(grouping: destinations) { $0.deletingLastPathComponent().standardizedFileURL.path }
-        for (pane, folder, selection) in operation.views where !pane.isSearching && pane.session.url == folder {
-            guard let items = folders[folder.path], selection.isSuperset(of: pane.selectedURLs) else { continue }
-            pane.selectAfterReload(items)
+    /// Selects the results where the user still is, and the next item where the selected ones went away.
+    /// A folder or selection chosen in the meantime stays, so the next command never acts on files the user did not pick.
+    private func updateSelection(after operation: FileOperation, _ outcomes: [Outcome]) {
+        let folder = { (url: URL) in url.deletingLastPathComponent().standardizedFileURL.path }
+        let folders = Dictionary(grouping: operation.selectsResults ? outcomes.compactMap(\.destination) : [], by: folder)
+        // What only has another name is still there. What was deleted for good has gone nowhere else.
+        let left = outcomes.filter { outcome in outcome.destination.map { $0 == outcome.source || folder($0) != folder(outcome.source) } == true }
+        let gone = Set(operation.changesItems ? left.map(\.source) : [])
+        for place in operation.places where !place.pane.isSearching && place.pane.session.url == place.folder
+            && place.selection.isSuperset(of: place.pane.selectedURLs) {
+            if let items = folders[place.folder.path] {
+                place.pane.selectAfterReload(items)
+            } else if let next = place.next, !place.selection.isDisjoint(with: gone) {
+                place.pane.selectAfterReload([next])
+            }
         }
     }
 
-    func reload() {
-        left.refresh()
-        right.refresh()
+    /// Reads both folders and the sidebar again. After items have changed it repeats the searches as well.
+    func reload(searchingAgain: Bool = false) {
+        for pane in [left, right] {
+            if searchingAgain, pane.isSearching { pane.refresh() } else if pane.session.isWatching { pane.session.reload() }
+        }
         tree.refresh()
     }
 
     // MARK: Showing operations
 
     /// The one the status bar follows: whose turn it is, or a quick one when nothing else runs.
-    private var current: FileOperation? { operations.first { !$0.isQuick } ?? operations.first }
+    var current: FileOperation? { operations.first { !$0.isQuick && $0.job != nil } ?? operations.first }
 
     /// Called when an operation starts, ends or is cancelled.
-    private func showOperations() {
+    func showOperations() {
         progress.isHidden = current == nil
-        cancelButton.isHidden = current?.isQuick != false
+        cancelButton.isHidden = current?.canCancel != true
         cancelButton.isEnabled = current?.job?.isCancelled == false
         operationsButton.isHidden = operations.count < 2
         operationsButton.title = "작업 \(operations.count)개"
@@ -229,7 +306,7 @@ final class OperationListController: NSViewController {
         }
         for (index, operation) in operations.enumerated() {
             statuses[index].stringValue = operation.status
-            cancelButtons[index].isEnabled = !operation.isQuick && operation.job?.isCancelled != true
+            cancelButtons[index].isEnabled = operation.canCancel && operation.job?.isCancelled != true
         }
     }
 

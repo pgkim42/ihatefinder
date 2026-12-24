@@ -54,7 +54,32 @@ public struct WindowState: Codable, Equatable, Sendable {
     }
 }
 
-/// Saved windows and favorite places, as JSON in user defaults.
+/// Choices that hold for every window. The key names are the stored format.
+public struct Preferences: Codable, Equatable, Sendable {
+    /// The bundle identifier of the app that opens as a terminal.
+    public var terminal = "com.apple.Terminal"
+    public var showsInspector = true
+    /// Paths of folders visited lately, newest first.
+    public var recentFolders: [String] = []
+
+    public init() {}
+
+    /// Takes a missing or unreadable value as not chosen, so an older or newer version never loses the others.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) { value = (try? values.decode(T.self, forKey: key)) ?? value }
+        read(.terminal, &terminal)
+        read(.showsInspector, &showsInspector)
+        read(.recentFolders, &recentFolders)
+    }
+
+    /// Puts a folder in front of those visited before it.
+    public mutating func visit(_ folder: URL) {
+        recentFolders = Array(([folder.path] + recentFolders.filter { $0 != folder.path }).prefix(30))
+    }
+}
+
+/// Saved windows, favorite places and preferences, as JSON in user defaults.
 public struct Store: @unchecked Sendable {
     public static let favoritesChanged = Notification.Name("IHateFinder.favoritePlacesDidChange")
     private let defaults: UserDefaults
@@ -86,6 +111,11 @@ public struct Store: @unchecked Sendable {
             encode(Self.unique(newValue.filter(\.isFileURL).map(\.path).filter(Self.isAbsolute)).map(\.path), "favorite-places.v1")
             NotificationCenter.default.post(name: Self.favoritesChanged, object: nil)
         }
+    }
+
+    public var preferences: Preferences {
+        get { decode(Preferences.self, "preferences.v1") ?? Preferences() }
+        nonmutating set { encode(newValue, "preferences.v1") }
     }
 
     /// Hidden folders of copies that have not ended, with the process each one belongs to.

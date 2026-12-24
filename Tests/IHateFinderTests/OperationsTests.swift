@@ -49,14 +49,21 @@ final class OperationsTests: BrowserTestCase {
 
     func testCancellingAWaitingOperationChangesNothingAndTheRestRun() async throws {
         let gate = hold()
-        browser.transfer([url("a.txt")], to: right, move: true)
-        browser.transfer([url("b.txt")], to: right, move: true)
+        browser.transfer([url("a.txt")], to: right, move: false)
+        browser.transfer([url("b.txt")], to: right, move: false)
         _ = browser.operationList.view
         browser.operationList.cancelButtons[1].performClick(nil)
         XCTAssertEqual(browser.operations.map(\.status), ["진행 중", "대기 중"])
         await finishAll(2) { gate.signal() }
         XCTAssertEqual(names(right), ["b.txt"])
-        XCTAssertTrue(names(left).contains("a.txt"))
+    }
+
+    func testAMoveWithinADiskDoesNotWaitForACopy() async throws {
+        let gate = hold([url("box")], to: other)
+        await settle { [self] in browser.transfer([url("a.txt")], to: right, move: true) }
+        XCTAssertEqual(names(right), ["a.txt"])
+        XCTAssertEqual(browser.operations.map(\.status), ["진행 중"], "the copy goes on")
+        await finishAll(1) { gate.signal() }
     }
 
     func testProgressKeepsTheCancelButtonsInPlace() async throws {

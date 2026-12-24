@@ -45,8 +45,8 @@ final class FileInspector: NSView {
 
     private let onClose: () -> Void
     let previewImage = NSImageView()
-    let nameLabel = Studio.label("", font: .systemFont(ofSize: 18, weight: .semibold), color: Studio.ink)
-    private let kindLabel = Studio.label("")
+    let nameLabel = FileInspector.text(.systemFont(ofSize: 18, weight: .semibold), Studio.ink, lines: 4)
+    private let kindLabel = FileInspector.text(Studio.metaFont, Studio.muted, lines: 2)
     private let infoBox = NSStackView()
     private let rowsStack = NSStackView()
     private let tagsBox = NSStackView()
@@ -93,6 +93,16 @@ final class FileInspector: NSView {
 
     // MARK: Layout
 
+    /// Text that goes on in the next line instead of over the edge of the panel.
+    private static func text(_ font: NSFont, _ color: NSColor, lines: Int) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: "")
+        (label.font, label.textColor, label.isSelectable) = (font, color, false)
+        (label.lineBreakMode, label.maximumNumberOfLines, label.preferredMaxLayoutWidth) = (.byCharWrapping, lines, width - 40)
+        label.cell?.truncatesLastVisibleLine = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
     private func previewWell() -> NSView {
         previewImage.imageScaling = .scaleProportionallyUpOrDown
         previewImage.wantsLayer = true
@@ -113,11 +123,6 @@ final class FileInspector: NSView {
 
         let well = previewWell()
 
-        for label in [nameLabel, kindLabel] {
-            label.maximumNumberOfLines = 2
-            label.lineBreakMode = .byTruncatingMiddle
-            label.cell?.truncatesLastVisibleLine = true
-        }
         let heading = Studio.column([nameLabel, kindLabel], spacing: 4)
 
         let infoTitle = Studio.label("파일 정보", font: .systemFont(ofSize: 13, weight: .semibold), color: Studio.ink)
@@ -162,7 +167,7 @@ final class FileInspector: NSView {
 
     private func showNothing() {
         show(symbol: "doc.text.magnifyingglass")
-        nameLabel.stringValue = "선택한 항목 없음"
+        (nameLabel.stringValue, nameLabel.toolTip) = ("선택한 항목 없음", nil)
         kindLabel.stringValue = "항목을 고르면 미리보기가 나타납니다."
         setRows([], tags: [])
     }
@@ -172,7 +177,7 @@ final class FileInspector: NSView {
         let files = entries.count - folders
         let size = entries.fileBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
         show(symbol: "square.stack")
-        nameLabel.stringValue = "\(entries.count)개 항목 선택"
+        (nameLabel.stringValue, nameLabel.toolTip) = ("\(entries.count)개 항목 선택", nil)
         kindLabel.stringValue = [files > 0 ? "파일 \(files)개" : nil, folders > 0 ? "폴더 \(folders)개" : nil].compactMap { $0 }.joined(separator: ", ")
         let sizeLabel = folders > 0 ? "파일 크기 합계" : "전체 크기"
         setRows([(sizeLabel, size)], tags: [])
@@ -180,7 +185,7 @@ final class FileInspector: NSView {
 
     private func showOne(_ entry: FileEntry) {
         show(symbol: entry.isDirectory ? "folder" : "doc")
-        nameLabel.stringValue = entry.name
+        (nameLabel.stringValue, nameLabel.toolTip) = (entry.title, entry.name)
         kindLabel.stringValue = entry.kind
         setRows(baseRows(entry, details: nil), tags: [])
         work = Task { [weak self] in

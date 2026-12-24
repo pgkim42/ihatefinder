@@ -4,14 +4,13 @@ import QuickLookThumbnailing
 
 /// The same rows as the list, as pictures with names. The table keeps the selection for both views,
 /// so every command works the same; the grid shows it and reports what the user picks.
-final class FileGridView: NSCollectionView, NSMenuItemValidation {
+final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
     private weak var pane: FilePaneController?
-    private var rangeAnchor = -1
+    private let layout = NSCollectionViewFlowLayout()
     private var startedDrag = false
 
     func configure(pane: FilePaneController) {
         self.pane = pane
-        let layout = NSCollectionViewFlowLayout()
         layout.itemSize = NSSize(width: 124, height: 142)
         layout.minimumInteritemSpacing = 4
         layout.minimumLineSpacing = 8
@@ -28,6 +27,30 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation {
         setDraggingSourceOperationMask(.copy, forLocal: false)
     }
 
+    /// How many items fit next to each other.
+    var itemsPerLine: Int {
+        let first = layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame.minY
+        let count = numberOfItems(inSection: 0)
+        return (1..<max(1, count)).first { layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame.minY != first } ?? max(1, count)
+    }
+
+    var lineHeight: CGFloat { layout.itemSize.height + layout.minimumLineSpacing }
+
+    /// A name in two lines at most. The middle goes, since the ends tell similar names apart.
+    func shortened(_ name: String) -> String {
+        // Lines break between letters, so nearly all of both can be filled.
+        let room = 2 * (layout.itemSize.width - 16) - 14
+        let width = { (text: String) in (text as NSString).size(withAttributes: [.font: Studio.metaFont]).width }
+        guard width(name) > room else { return name }
+        let end = "…" + name.suffix(10)
+        var (fits, tooLong) = (0, name.count - 10)
+        while tooLong - fits > 1 {
+            let middle = (fits + tooLong) / 2
+            if width(name.prefix(middle) + end) > room { tooLong = middle } else { fits = middle }
+        }
+        return name.prefix(fits) + end
+    }
+
     func cell(at row: Int) -> GridCell? {
         item(at: IndexPath(item: row, section: 0)) as? GridCell
     }
@@ -40,43 +63,55 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation {
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted, let pane { pane.browser?.focus(pane) }
+        redrawSelection()
         return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        redrawSelection()
+        return super.resignFirstResponder()
+    }
+
+    override func redrawSelection() {
+        visibleItems().forEach { $0.view.needsDisplay = true }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // MARK: Mouse and keys
 
-    private func row(under event: NSEvent) -> Int? {
+    func row(under event: NSEvent) -> Int? {
         indexPathForItem(at: convert(event.locationInWindow, from: nil))?.item
     }
 
-    /// The same clicks as in the list: Shift picks a range, Command or Control one more, a double click opens.
-    override func mouseDown(with event: NSEvent) {
-        guard let pane else { return }
-        let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])
-        window?.makeFirstResponder(self)
-        guard let row = row(under: event) else { return super.mouseDown(with: event) }
-        if flags.contains(.shift) {
-            let selected = pane.table.selectedRowIndexes
-            if !selected.contains(rangeAnchor) { rangeAnchor = selected.first ?? 0 }
-            let range = IndexSet(integersIn: min(rangeAnchor, row)...max(rangeAnchor, row))
-            pane.table.selectRowIndexes(range, byExtendingSelection: !flags.isDisjoint(with: [.control, .command]))
-            return
-        }
-        rangeAnchor = row
-        if !flags.isDisjoint(with: [.command, .control]) {
-            pane.table.selectRowIndexes(pane.table.selectedRowIndexes.symmetricDifference([row]), byExtendingSelection: false)
-        } else if event.clickCount == 2, flags.isEmpty {
-            pane.browser?.openSelection()
-        } else {
-            // Keep the whole selection until it is clear that the press was not the start of a drag.
-            let collapse = pane.table.selectedRowIndexes.count > 1 && pane.table.selectedRowIndexes.contains(row) && flags.isEmpty
-            startedDrag = false
-            super.mouseDown(with: event)
-            if collapse, !startedDrag { pane.table.selectRowIndexes([row], byExtendingSelection: false) }
+    /// A tile is all file; between the tiles AppKit draws the selection.
+    func isBlank(_ event: NSEvent) -> Bool { false }
+
+    /// A list follows the mouse until the button is up, but here AppKit returns at once and waits for what it is sent next.
+    /// Sending it that from here makes both the same.
+    private func track(_ event: NSEvent) {
+        startedDrag = false
+        super.mouseDown(with: event)
+        let kinds: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp]
+        while !startedDrag, let next = NSApp.nextEvent(matching: kinds, until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            guard next.type == .leftMouseDragged else { return super.mouseUp(with: next) }
+            super.mouseDragged(with: next)
         }
     }
+
+    func lasso(_ event: NSEvent) {
+        let before = selectionIndexPaths
+        track(event)
+        // The next range starts at what was drawn, not at what was clicked before.
+        if let pane, selectionIndexPaths != before { (pane.anchor, pane.lead) = (nil, nil) }
+    }
+
+    func follow(_ event: NSEvent) -> Bool {
+        track(event.withoutKeys)
+        return startedDrag
+    }
+
+    override func mouseDown(with event: NSEvent) { pane?.press(event, in: self) }
 
     override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
         startedDrag = true
@@ -85,17 +120,16 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation {
 
     /// The list's menu, for the item under the pointer. Control-click picks items instead, as in the list.
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let pane, event.type != .leftMouseDown || !event.modifierFlags.contains(.control) else { return nil }
-        if let row = row(under: event), !pane.table.selectedRowIndexes.contains(row) { pane.table.selectRowIndexes([row], byExtendingSelection: false) }
+        guard let pane, !event.isControlClick else { return nil }
+        pane.prepareMenu(at: row(under: event))
         return pane.table.menu
     }
 
     override func keyDown(with event: NSEvent) {
         guard let pane, !pane.handleListKey(event) else { return }
-        let typed = event.characters?.unicodeScalars.first.map { $0.properties.generalCategory != .control && $0.value < 0xF700 } == true
-        if typed, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
+        if event.characters?.isTyped == true, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
             pane.table.keyDown(with: event)
-            pane.table.selectedRowIndexes.first.map(pane.showRow)
+            pane.showSelection()
         } else {
             super.keyDown(with: event)
         }
@@ -131,7 +165,7 @@ final class GridTile: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard isPicked else { return }
-        Studio.selection.setFill()
+        (superview?.hasKeyboard == true ? Studio.selection : Studio.resting).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
     }
 }
@@ -141,6 +175,8 @@ final class GridCell: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("file")
     /// The file shown now; a picture that arrives for another one is dropped.
     var represented: URL?
+    /// The picture that is being drawn for it.
+    private var request: QLThumbnailGenerator.Request?
     private let surface = GridTile()
     private let badge = NSImageView()
 
@@ -176,11 +212,25 @@ final class GridCell: NSCollectionViewItem {
         ])
     }
 
-    func show(_ entry: FileEntry, isCut: Bool) {
+    /// Pictures of what was only scrolled past would keep those on screen waiting.
+    func load(_ next: QLThumbnailGenerator.Request?) {
+        if let request { QLThumbnailGenerator.shared.cancel(request) }
+        request = next
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        load(nil)
+    }
+
+    func show(_ entry: FileEntry, name: String, strength: CGFloat) {
         represented = entry.url
-        textField?.stringValue = entry.name
-        view.toolTip = entry.name
-        view.alphaValue = isCut ? 0.45 : 1
+        textField?.stringValue = name
+        view.toolTip = entry.title
+        view.alphaValue = strength
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.cell)
+        view.setAccessibilityLabel(entry.title + ", " + entry.kind)
         badge.show(entry.cloud)
     }
 }
@@ -192,11 +242,11 @@ extension FilePaneController: NSCollectionViewDataSource, NSCollectionViewDelega
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: GridCell.identifier, for: indexPath)
-        guard let cell = item as? GridCell else { return item }
+        guard let cell = item as? GridCell, rows.indices.contains(indexPath.item) else { return item }
         let entry = rows[indexPath.item]
         _ = cell.view
         cell.textField?.delegate = self
-        cell.show(entry, isCut: browser?.clipboard.isCut(entry.url) == true)
+        cell.show(entry, name: grid.shortened(entry.title), strength: strength(of: entry))
         showPicture(of: entry, in: cell)
         return cell
     }
@@ -205,14 +255,17 @@ extension FilePaneController: NSCollectionViewDataSource, NSCollectionViewDelega
     /// keep their icon, since drawing one would download it.
     private func showPicture(of entry: FileEntry, in cell: GridCell) {
         let key = "\(entry.modified.timeIntervalSince1970) \(entry.size ?? 0) \(entry.url.path)"
-        let known = pictures.object(forKey: key as NSString)
-        cell.imageView?.image = known ?? NSWorkspace.shared.icon(forFile: entry.url.path)
+        let (url, known) = (entry.url, pictures.object(forKey: key as NSString))
+        cell.load(nil)
+        cell.imageView?.image = known ?? icon(of: entry) { [weak self, weak cell] icon in
+            if cell?.represented == url, self?.pictures.object(forKey: key as NSString) == nil { cell?.imageView?.image = icon }
+        }
         guard known == nil, !entry.isDirectory, entry.cloud?.isAway != true else { return }
-        let url = entry.url
         let request = QLThumbnailGenerator.Request(fileAt: url, size: NSSize(width: 96, height: 84), scale: view.window?.backingScaleFactor ?? 2,
                                                    representationTypes: .thumbnail)
         // Draws the page's edge, or a white page would vanish into the background.
         request.iconMode = true
+        cell.load(request)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self, weak cell] thumbnail, _ in
             guard let image = thumbnail?.nsImage else { return }
             DispatchQueue.main.async {
@@ -220,6 +273,10 @@ extension FilePaneController: NSCollectionViewDataSource, NSCollectionViewDelega
                 if cell?.represented == url { cell?.imageView?.image = image }
             }
         }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) {
+        (item as? GridCell)?.load(nil)
     }
 
     // MARK: Selection

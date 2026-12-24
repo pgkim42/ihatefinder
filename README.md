@@ -29,13 +29,16 @@ If those habits never left you after switching to a Mac, IHateFinder is the file
 |---|---|
 | Move files | **Command-X**, then **Command-V** |
 | Open what you selected | **Return** |
-| Go back | **Backspace** |
+| Go back | **Backspace** (**Delete** on a Mac keyboard) |
 | Rename | **F2** |
-| Type a path | **Command-L** |
-| Copy or move to the other side | **F5** or **F6** |
+| Type a path | **Command-L**, **Option-D**, or **F4** |
+| Refresh | **F5** |
+| With two lists, copy or move to the other side | **F5** or **F6** |
 | Take back the last file operation | **Command-Z** |
 
-Still reaching for Control? **Control-C, X, V, A, Z, F, and L** work too.
+Still reaching for Control? **Control-C, X, V, A, Z, Y, F, L, N, T, and W** work too.
+
+On a Mac keyboard, hold **fn** for the F-keys. To do without it, press **Shift-Return** to rename, **Command-R** to refresh, and **Option-5** or **Option-6** to copy or move to the other side.
 
 ## Type where you want to go
 
@@ -77,7 +80,7 @@ Switch any list to a grid. Selecting, renaming, and dragging work the same way i
 - **A cancelled copy cleans up after itself.** Your original files stay as they were.
 - **Only emptying the Trash deletes for good.** The app counts the items and asks first.
 
-You also get tabs, windows that come back after a restart, drag and drop, disk ejecting, iCloud Drive, and AirDrop. The [user guide](docs/guide.md) covers all of it.
+You also get tabs, windows that come back after a restart, disk ejecting, iCloud Drive, and AirDrop. The [user guide](docs/guide.md) covers all of it.
 
 ## Download
 
@@ -93,12 +96,12 @@ macOS asks before the app reads folders such as Desktop and Downloads. The Trash
 
 - The app's menus and messages are in Korean only.
 - There is no column view, and file operations have no Redo.
-- Files on a disk without a Trash cannot be deleted here. The app says why.
+- Files on a disk without a Trash cannot be deleted here. The app says why and offers a button that opens their folder in Finder.
 - Finder still runs the Desktop, and the system Open and Save dialogs do not change. IHateFinder can take over ["Show in Finder" and opening disks](docs/guide.md#use-as-the-default-file-viewer), but macOS 26.4 or later keeps opening folders from other apps in Finder.
 
 ## Work on it
 
-You need macOS 14 or later and Xcode. `make run` builds the app and opens it.
+You need macOS 14 or later and Xcode. `make run` builds the app and opens it. `make check` also needs SwiftLint (`brew install swiftlint`).
 
 ```bash
 git clone https://github.com/pgkim42/ihatefinder.git

@@ -2,6 +2,7 @@ import AppKit
 import IHateFinderCore
 import Quartz
 import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
     @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
@@ -10,7 +11,11 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        tableView === table ? StudioRowView() : nil
+        guard tableView === table else { return nil }
+        if let row = tableView.makeView(withIdentifier: StudioRowView.reused, owner: nil) as? StudioRowView { return row }
+        let row = StudioRowView()
+        row.identifier = StudioRowView.reused
+        return row
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
@@ -25,42 +30,47 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         let entry = rows[row]
         let cell = tableView.makeView(withIdentifier: column.identifier, owner: self) as? NameCell ?? NameCell(column.identifier, delegate: self)
         let sortColumn = SortColumn(rawValue: column.identifier.rawValue)
-        cell.textField?.stringValue = switch sortColumn {
-        case .name: entry.name
-        case .modified: Studio.modifiedDate(entry.modified)
-        case .kind: entry.kind
-        case .size: entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
-        case nil: location(of: entry.url)
-        }
+        cell.textField?.stringValue = text(entry, in: column)
         cell.textField?.alignment = sortColumn == .size ? .right : .left
         cell.toolTip = sortColumn == nil ? entry.url.path : cell.textField?.stringValue
-        cell.alphaValue = browser?.clipboard.isCut(entry.url) == true ? 0.45 : 1
+        cell.alphaValue = strength(of: entry)
         if sortColumn == .name {
-            cell.imageView?.image = NSWorkspace.shared.icon(forFile: entry.url.path)
+            cell.represented = entry.url
+            cell.imageView?.image = icon(of: entry) { [weak cell] in if cell?.represented == entry.url { cell?.imageView?.image = $0 } }
             cell.badge.show(entry.cloud)
         }
         return cell
     }
 
-    private func location(of url: URL) -> String {
-        let parent = url.deletingLastPathComponent().path
-        let base = session.url.path
-        if parent == base { return "현재 폴더" }
-        if case .search(.mac, _) = lens { return (parent as NSString).abbreviatingWithTildeInPath }
-        let prefix = base == "/" ? base : base + "/"
-        return parent.hasPrefix(prefix) ? String(parent.dropFirst(prefix.count)) : parent
+    private static let icons = DispatchQueue(label: "study.ihatefinder.icons", qos: .userInitiated, attributes: .concurrent)
+
+    /// On a server every icon is a trip of its own, so the one of its type stands in until the server has answered.
+    func icon(of entry: FileEntry, then show: @escaping @MainActor @Sendable (NSImage) -> Void) -> NSImage {
+        guard session.isRemote else { return NSWorkspace.shared.icon(forFile: entry.url.path) }
+        let (path, key) = (entry.url.path, "icon \(entry.modified.timeIntervalSince1970) \(entry.url.path)")
+        if let known = pictures.object(forKey: key as NSString) { return known }
+        background(on: Self.icons, { NSWorkspace.shared.icon(forFile: path) }, then: { [weak self] result in
+            guard case .success(let icon) = result else { return }
+            self?.pictures.setObject(icon, forKey: key as NSString)
+            show(icon)
+        })
+        return NSWorkspace.shared.icon(for: entry.isDirectory ? .folder : UTType(filenameExtension: entry.url.pathExtension) ?? .data)
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard notification.object as? NSTableView === table else { return }
-        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().dataSource === self { QLPreviewPanel.shared().reloadData() }
+        // A key of the preview that chooses something else is not about the item on screen there any more.
+        previewed = nil
         showSelectionInGrid()
-        if !isShowing { session.dismissFailure() }
+        if !isShowing {
+            updatePreview()
+            selectionChosen()
+        }
         updateStatus()
     }
 
     func tableView(_ tableView: NSTableView, typeSelectStringFor column: NSTableColumn?, row: Int) -> String? {
-        tableView === table ? rows[row].name : nil
+        tableView === table ? rows[row].title : nil
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
@@ -100,54 +110,31 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
 
     // MARK: Context menu
 
+    /// The list's own menu is put together for what was clicked; the others belong to it.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        browser?.focus(self)
-        let row = isGrid ? -1 : table.clickedRow
-        if row >= 0, !table.selectedRowIndexes.contains(row) {
-            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        }
-        menu.items.first { $0.action == #selector(BrowserWindowController.revealOriginal) }?.isHidden = !isSearching
-        let inCloud = selection.contains { $0.cloud != nil }
-        for item in menu.items where [#selector(BrowserWindowController.download), #selector(BrowserWindowController.evict)].contains(item.action) {
-            item.isHidden = !inCloud
-        }
-        guard let openWith = menu.items.first(where: { $0.submenu != nil })?.submenu else { return }
-        openWith.removeAllItems()
-        let urls = selectedURLs
-        let defaults = urls.map { NSWorkspace.shared.urlForApplication(toOpen: $0)?.path }
-        var apps = urls.first.map { NSWorkspace.shared.urlsForApplications(toOpen: $0) } ?? []
-        for url in urls.dropFirst() {
-            let allowed = Set(NSWorkspace.shared.urlsForApplications(toOpen: url).map(\.path))
-            apps.removeAll { !allowed.contains($0.path) }
-        }
-        // The default app leads, and is marked, only when every item shares it.
-        let shared = Set(defaults).count == 1 ? defaults.first.flatMap { $0 } : nil
-        apps = apps.filter { $0.path == shared } + apps.filter { $0.path != shared }
-        for app in apps {
-            let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
-            let item = NSMenuItem(title: app.path == shared ? "\(name) (기본)" : name, action: #selector(BrowserWindowController.openWith(_:)), keyEquivalent: "")
-            item.representedObject = app
-            item.image = NSWorkspace.shared.icon(forFile: app.path)
-            item.image?.size = NSSize(width: 16, height: 16)
-            openWith.addItem(item)
-        }
-        if apps.isEmpty { openWith.addItem(withTitle: "없음", action: nil, keyEquivalent: "").isEnabled = false }
+        guard let browser else { return }
+        guard menu === table.menu else { return browser.fillOpenWith(menu) }
+        // The keyboard follows the pointer, or the next key would still act on the other pane.
+        view.window?.makeFirstResponder(list)
+        browser.focus(self)
+        BrowserWindowController.fill(menu, browser.listMenu(onItems: menuRow != nil))
     }
 
-    // MARK: Keys
+    /// Selects what a menu is about to open on: the row under the pointer, unless it is one of those selected.
+    func prepareMenu(at row: Int?) {
+        // The keyboard follows the pointer, or the next key would still act on the other pane. A name being edited is taken first.
+        view.window?.makeFirstResponder(list)
+        menuRow = row
+        guard let row else { return table.deselectAll(nil) }
+        if !table.selectedRowIndexes.contains(row) { pick(row) }
+    }
 
-    /// Keys that mean the same in the list and the grid: Tab switches panes, Space previews, Esc steps back.
-    func handleListKey(_ event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
-        switch event.keyCode {
-        case 48 where modifiers.isSubset(of: .shift) && browser?.dual == true:
-            return view.window?.makeFirstResponder(browser?.other.list) ?? false
-        case 49 where modifiers.isEmpty:
-            toggleQuickLook()
-            return true
-        case 53: return clearLens() || browser?.clipboard.cancelCut() == true
-        default: return false
-        }
+    /// The menu of the selection, for the keyboard.
+    func showMenu() {
+        guard let menu = table.menu else { return }
+        menuRow = table.selectedRowIndexes.first
+        let frame = selectionFrame
+        menu.popUp(positioning: nil, at: NSPoint(x: frame.minX + 24, y: frame.maxY), in: list)
     }
 
     // MARK: Quick Look
@@ -160,25 +147,71 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         panel.makeKeyAndOrderFront(nil)
     }
 
-    func numberOfPreviewItems(in panel: QLPreviewPanel?) -> Int {
-        selectedURLs.count
-    }
+    func numberOfPreviewItems(in panel: QLPreviewPanel?) -> Int { offered.count }
 
     func previewPanel(_ panel: QLPreviewPanel?, previewItemAt index: Int) -> (any QLPreviewItem)? {
-        selectedURLs[index] as NSURL
+        offered.indices.contains(index) ? offered[index] as NSURL : nil
     }
 
-    /// Every key but Esc goes to the list, so Space closes the preview and arrows move the selection.
+    /// Lets a preview show what is selected: all of it, even while a key is about one of the items. One that does so already stays with that item.
+    func offer(to panel: QLPreviewPanel?) {
+        let urls = chosen.map(\.url)
+        guard urls != offered || panel?.dataSource !== self else { return }
+        offered = urls
+        panel?.dataSource = self
+        panel?.delegate = self
+        panel?.reloadData()
+    }
+
+    /// The list stays usable behind the preview: arrows, Space, deleting, renaming and opening all work. Only Esc is the panel's own.
     func previewPanel(_ panel: QLPreviewPanel?, handle event: NSEvent?) -> Bool {
         guard let event, event.type == .keyDown, event.keyCode != 53 else { return false }
-        list.keyDown(with: event)
-        return true
+        return aboutItemOnScreen(of: panel) {
+            if browser?.perform(event, inText: false, inList: true) != true { list.keyDown(with: event) }
+            return true
+        }
     }
+
+    /// The menus take keys with Command, and the panel never hears of them.
+    func previewCommand(_ event: NSEvent, in panel: QLPreviewPanel) -> Bool {
+        guard event.modifierFlags.contains(.command) else { return false }
+        if event.isARepeat, KeyBinding.happensOnce(event, inText: false) { return true }
+        return aboutItemOnScreen(of: panel) { panel.performKeyEquivalent(with: event) || NSApp.mainMenu?.performKeyEquivalent(with: event) == true }
+    }
+
+    /// Of several items a key is about the one on screen, and the others stay selected.
+    func aboutItemOnScreen(of panel: QLPreviewPanel?, _ act: () -> Bool) -> Bool {
+        let index = panel?.currentPreviewItemIndex ?? 0
+        previewed = offered.count > 1 && offered.indices.contains(index) ? offered[index] : nil
+        // A menu sends its command after it has closed.
+        defer { if !isMenuOpen { previewed = nil } }
+        return act()
+    }
+
+    /// The preview would keep the keys that are meant for a field of the window.
+    func takeKeysFromPreview() {
+        if isPreviewing, QLPreviewPanel.shared().isKeyWindow { view.window?.makeKey() }
+    }
+
+    /// Stays with the item on screen, or at its place among the selected ones when it goes away.
+    func updatePreview() {
+        guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.dataSource === self else { return }
+        let (urls, index) = (selectedURLs, panel.currentPreviewItemIndex)
+        guard urls != offered else { return }
+        let place = offered.indices.contains(index) ? urls.firstIndex(of: offered[index]) : nil
+        offered = urls
+        panel.reloadData()
+        if urls.count > 1, index != NSNotFound { panel.currentPreviewItemIndex = place ?? min(index, urls.count - 1) }
+    }
+
+    var isPreviewing: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
 }
 
 /// A list cell: text, and for names an icon, an editable field and the item's state in iCloud.
 final class NameCell: NSTableCellView {
     let badge = NSImageView()
+    /// The file shown now; an icon that arrives for another one is dropped.
+    var represented: URL?
 
     convenience init(_ identifier: NSUserInterfaceItemIdentifier, delegate: NSTextFieldDelegate) {
         self.init(frame: .zero)
@@ -205,16 +238,10 @@ final class NameCell: NSTableCellView {
     }
 }
 
-/// Ctrl-click toggles selection without opening the context menu.
-final class FileTableView: NSTableView, NSMenuItemValidation {
-    private weak var pane: FilePaneController?
-    private var rangeAnchor = -1
+/// The list. Clicks, keys and drags follow Explorer, so this table leaves little of them to AppKit.
+final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
+    private(set) weak var pane: FilePaneController?
     private var startedDrag = false
-
-    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
-        startedDrag = true
-        return super.beginDraggingSession(with: items, event: event, source: source)
-    }
 
     func configure(pane: FilePaneController) {
         self.pane = pane
@@ -231,117 +258,98 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
         registerForDraggedTypes([.fileURL])
         setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         setDraggingSourceOperationMask(.copy, forLocal: false)
-        menu = BrowserWindowController.contextMenu(delegate: pane)
-        for (column, title, width) in [(SortColumn.name, "이름", 220.0), (.modified, "수정한 날짜", 114), (.kind, "종류", 140), (.size, "크기", 88)] {
-            let tableColumn = NSTableColumn(identifier: .init(column.rawValue))
-            tableColumn.headerCell = StudioHeaderCell(textCell: title)
-            tableColumn.width = width
-            tableColumn.minWidth = column == .name ? 148 : 64
-            tableColumn.resizingMask = column == .name ? [.autoresizingMask, .userResizingMask] : .userResizingMask
-            tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: true)
-            addTableColumn(tableColumn)
-        }
+        menu = NSMenu()
+        menu?.delegate = pane
+        showColumns(searching: false)
         sortDescriptors = [NSSortDescriptor(key: pane.session.sort.column.rawValue, ascending: pane.session.sort.ascending)]
-    }
-
-    /// Prioritize the filename, search location and size when panes share the window.
-    func fitColumns(to width: CGFloat) {
-        guard width > 0, let name = tableColumn(withIdentifier: .init(SortColumn.name.rawValue)) else { return }
-        let location = tableColumn(withIdentifier: .init("location"))
-        let required = name.minWidth + (location?.width ?? 0) + 88
-        let compact = width < required + 114 + 140
-        let narrow = width < required + 114
-        let kind = tableColumn(withIdentifier: .init(SortColumn.kind.rawValue))
-        let modified = tableColumn(withIdentifier: .init(SortColumn.modified.rawValue))
-        guard kind?.isHidden != compact || modified?.isHidden != narrow else { return }
-        kind?.isHidden = compact
-        modified?.isHidden = narrow
-        sizeToFit()
     }
 
     func refreshCutAppearance() {
         guard let pane else { return }
         enumerateAvailableRowViews { row, index in
             guard pane.rows.indices.contains(index) else { return }
-            let alpha: CGFloat = pane.browser?.clipboard.isCut(pane.rows[index].url) == true ? 0.45 : 1
-            for column in 0..<row.numberOfColumns { (row.view(atColumn: column) as? NameCell)?.alphaValue = alpha }
+            let strength = pane.strength(of: pane.rows[index])
+            for column in 0..<row.numberOfColumns { (row.view(atColumn: column) as? NameCell)?.alphaValue = strength }
         }
-    }
-
-    func showLocationColumn(_ show: Bool) {
-        if let column = tableColumn(withIdentifier: .init("location")) { removeTableColumn(column) }
-        guard show else { sizeToFit(); return }
-        let column = NSTableColumn(identifier: .init("location"))
-        column.headerCell = StudioHeaderCell(textCell: "원래 위치")
-        column.width = 154
-        column.resizingMask = .userResizingMask
-        addTableColumn(column)
-        moveColumn(numberOfColumns - 1, toColumn: 1)
-        sizeToFit()
     }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted, let pane { pane.browser?.focus(pane) }
+        redrawSelection()
         return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        redrawSelection()
+        return super.resignFirstResponder()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if isEditingName { return hit }
-        return self
+        // Only the name being edited has clicks of its own. The picture of another file would swallow one.
+        guard isEditingName, let field = (window?.firstResponder as? NSTextView)?.delegate as? NSView, hit.isDescendant(of: field) else { return self }
+        return hit
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private func isControlClick(_ event: NSEvent) -> Bool {
-        event.type == .leftMouseDown && event.modifierFlags.intersection([.control, .command]) == .control
+    // MARK: Mouse
+
+    func row(under event: NSEvent) -> Int? {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        return row >= 0 ? row : nil
+    }
+
+    /// Right of the name, where a file is not under the pointer.
+    func isBlank(_ event: NSEvent) -> Bool {
+        let point = convert(event.locationInWindow, from: nil)
+        let (row, column) = (row(at: point), column(at: point))
+        guard row >= 0, tableColumns.indices.contains(column) else { return true }
+        guard tableColumns[column].identifier.rawValue == SortColumn.name.rawValue else { return true }
+        guard let text = (view(atColumn: column, row: row, makeIfNecessary: false) as? NameCell)?.textField else { return false }
+        return convert(point, to: text).x > min(text.bounds.width, text.attributedStringValue.size().width) + 10
+    }
+
+    /// Without its keys, which AppKit would take for selecting: they say later whether the drag copies or moves.
+    func follow(_ event: NSEvent) -> Bool {
+        startedDrag = false
+        super.mouseDown(with: event.withoutKeys)
+        return startedDrag
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        // A press outside the name being edited ends the edit first.
+        if isEditingName { window?.makeFirstResponder(self) }
+        pane?.press(event, in: self)
+    }
+
+    func lasso(_ event: NSEvent) {
+        let start = convert(event.locationInWindow, from: nil)
+        let keeps = !event.modifierFlags.isDisjoint(with: [.command, .control, .shift])
+        let (kept, first) = (keeps ? selectedRowIndexes : [], row(under: event))
+        trackDrag { [weak self] point in
+            guard let self else { return }
+            let passed = rows(in: NSRect(x: 0, y: min(start.y, point.y), width: bounds.width, height: max(1, abs(start.y - point.y))))
+            pane?.pick(IndexSet(integersIn: passed.location..<(passed.location + passed.length)), besides: kept, from: first)
+        }
     }
 
     /// Ctrl-click selects instead of opening the menu; secondary clicks still open it.
     override func menu(for event: NSEvent) -> NSMenu? {
-        isControlClick(event) ? nil : super.menu(for: event)
+        guard !event.isControlClick else { return nil }
+        pane?.prepareMenu(at: row(under: event))
+        return menu
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let row = row(at: convert(event.locationInWindow, from: nil))
-        let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])
-        window?.makeFirstResponder(self)
-        guard row >= 0 else {
-            if flags.isEmpty { deselectAll(nil) }
-            return super.mouseDown(with: event)
-        }
-        if flags.contains(.shift) {
-            if !selectedRowIndexes.contains(rangeAnchor) { rangeAnchor = max(selectedRow, 0) }
-            let range = min(rangeAnchor, row)...max(rangeAnchor, row)
-            selectRowIndexes(IndexSet(integersIn: range), byExtendingSelection: !flags.isDisjoint(with: [.control, .command]))
-            return
-        }
-        rangeAnchor = row
-        if !flags.isDisjoint(with: [.command, .control]) {
-            toggleSelection(at: row)
-            return
-        }
-        if !selectedRowIndexes.contains(row) { selectRowIndexes([row], byExtendingSelection: false) }
-        if event.clickCount == 2, flags.isEmpty {
-            pane?.browser?.openSelection()
-            return
-        }
-        // Keep the whole selection available to AppKit until it knows whether the press became a drag.
-        let collapse = selectedRowIndexes.count > 1 && flags.isEmpty
-        startedDrag = false
-        super.mouseDown(with: event)
-        if collapse, !startedDrag { selectRowIndexes([row], byExtendingSelection: false) }
+    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
+        startedDrag = true
+        return super.beginDraggingSession(with: items, event: event, source: source)
     }
 
-    private func toggleSelection(at row: Int) {
-        if selectedRowIndexes.contains(row) { deselectRow(row) } else { selectRowIndexes([row], byExtendingSelection: true) }
-    }
+    // MARK: Undo and keys
 
-    @objc func undo(_ sender: Any?) {
-        pane?.browser?.undoFileOperation()
-    }
-
+    @objc func undo(_ sender: Any?) { pane?.browser?.undoFileOperation() }
     @objc func redo(_ sender: Any?) {}
 
     /// View-based tables report no `editedRow`; editing shows as the field editor working for one of our cells.
@@ -356,10 +364,11 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let browser = pane?.browser else { return false }
         switch item.action {
         case #selector(undo(_:)):
-            item.title = ["실행 취소", pane?.browser?.undoTitle].compactMap { $0 }.joined(separator: " ")
-            return pane?.browser?.canPerform(#selector(BrowserWindowController.undoFileOperation)) == true
+            item.title = ["실행 취소", browser.undoTitle].compactMap { $0 }.joined(separator: " ")
+            return browser.canPerform(#selector(BrowserWindowController.undoFileOperation))
         case #selector(redo(_:)): return false
         default: return true
         }
@@ -367,5 +376,33 @@ final class FileTableView: NSTableView, NSMenuItemValidation {
 
     override func keyDown(with event: NSEvent) {
         if isEditingName || pane?.handleListKey(event) != true { super.keyDown(with: event) }
+    }
+}
+
+extension NSEvent {
+    var isControlClick: Bool { type == .leftMouseDown && modifierFlags.intersection([.control, .command]) == .control }
+
+    var withoutKeys: NSEvent {
+        NSEvent.mouseEvent(with: type, location: locationInWindow, modifierFlags: [], timestamp: timestamp, windowNumber: windowNumber,
+                           context: nil, eventNumber: eventNumber, clickCount: clickCount, pressure: pressure) ?? self
+    }
+}
+
+extension NSView {
+    /// Follows the pressed pointer, scrolling at the edges, and calls back with every place it reaches once it has really moved.
+    func trackDrag(_ moved: (NSPoint) -> Void) {
+        guard let window else { return }
+        var (last, first): (NSEvent?, NSPoint?) = (nil, nil)
+        NSEvent.startPeriodicEvents(afterDelay: 0.2, withPeriod: 0.05)
+        defer { NSEvent.stopPeriodicEvents() }
+        while let event = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]), event.type != .leftMouseUp {
+            if event.type == .leftMouseDragged { last = event }
+            guard let last else { continue }
+            let start = first ?? last.locationInWindow
+            first = start
+            guard hypot(last.locationInWindow.x - start.x, last.locationInWindow.y - start.y) > 2 || event.type == .periodic else { continue }
+            autoscroll(with: last)
+            moved(convert(last.locationInWindow, from: nil))
+        }
     }
 }

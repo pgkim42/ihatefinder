@@ -122,6 +122,29 @@ final class GridTests: BrowserTestCase {
         XCTAssertTrue(browser.window?.firstResponder === pane.table)
         XCTAssertEqual(picked, ["b.txt"])
     }
+
+    func testAPressOnASelectedPictureStaysWithIt() throws {
+        pane.pick(try XCTUnwrap(pane.rows.firstIndex { $0.name == "b.txt" }))
+        try press(grid, at: try center("b.txt")) {
+            try file("left/0.txt")
+            pane.session.reload()
+        }
+        waitForRow("0.txt")
+        XCTAssertEqual(picked, ["b.txt"])
+    }
+
+    func testDraggingOneOfSeveralPicturesTakesThemAll() throws {
+        let watcher = DragWatcher(pane)
+        grid.delegate = watcher
+        defer { grid.delegate = pane }
+        for (chosen, pressed, taken) in [(["a.txt", "b.txt"], "b.txt", ["a.txt", "b.txt"]), (["a.txt"], "b.txt", ["b.txt"])] {
+            pane.table.selectRowIndexes(IndexSet(pane.rows.indices.filter { chosen.contains(pane.rows[$0].name) }), byExtendingSelection: false)
+            let place = try center(pressed)
+            try drag(grid, from: place, to: NSPoint(x: place.x + 40, y: place.y + 40))
+            XCTAssertEqual(watcher.taken, taken)
+            XCTAssertEqual(watcher.selected, taken, "and they look like it")
+        }
+    }
 }
 
 /// Searching the whole Mac, iCloud and sharing.
@@ -208,5 +231,28 @@ final class ReachTests: BrowserTestCase {
         browser.airDrop()
         XCTAssertEqual(launched, [.share([url]), .airDrop([url])])
         XCTAssertFalse(browser.left.selectionFrame.isEmpty)
+    }
+}
+
+/// Says which pictures a drag would take, and lets none of them go: a real drag needs a real mouse.
+@MainActor
+private final class DragWatcher: NSObject, NSCollectionViewDelegate {
+    private let pane: FilePaneController
+    private(set) var taken: [String] = []
+    private(set) var selected: [String] = []
+
+    init(_ pane: FilePaneController) { self.pane = pane }
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        pane.collectionView(collectionView, didSelectItemsAt: indexPaths)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
+        pane.collectionView(collectionView, didDeselectItemsAt: indexPaths)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool {
+        (taken, selected) = (indexPaths.map(\.item).sorted().map { pane.rows[$0].name }, pane.selection.map(\.name))
+        return false
     }
 }

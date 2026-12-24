@@ -1,8 +1,10 @@
 import AppKit
 import IHateFinderCore
 
-/// The sidebar's places: opening them, ejecting disks, and taking drops.
+/// The sidebar's places: opening them, ejecting disks, and keeping favorites.
 extension BrowserWindowController: NSMenuDelegate {
+    typealias Place = (title: String, url: URL, symbol: String, role: TreeNode.Role)
+
     func connectSidebar() {
         tree.ops = left.session.ops
         tree.onNavigate = { [weak self] url in
@@ -20,47 +22,43 @@ extension BrowserWindowController: NSMenuDelegate {
         }
         tree.onEject = { [weak self] in self?.eject($0) }
         tree.onDrop = { [weak self] drop in
+            guard let self else { return }
             switch drop {
-            case let .files(urls, folder, move): self?.transfer(urls, to: folder, move: move)
-            case let .favorites(urls, index): self?.placeFavorites(urls, at: index)
+            case let .files(urls, folder, move): transfer(urls, to: folder, move: move)
+            case let .favorites(urls, index): placeFavorites(urls, at: index)
             }
         }
-        let menu = Self.menu(["즐겨찾기 열기": #selector(openFavorite), "새 탭에서 열기": #selector(openInNewTab(_:)),
-                              "즐겨찾기에서 제거": #selector(removeFavorite), "즐겨찾기 위로 이동": #selector(moveFavoriteUp),
-                              "즐겨찾기 아래로 이동": #selector(moveFavoriteDown), "꺼내기": #selector(ejectDisk(_:)), "휴지통 비우기…": #selector(emptyTrash)],
-                             order: ["즐겨찾기 열기", "새 탭에서 열기", "즐겨찾기에서 제거", "즐겨찾기 위로 이동", "즐겨찾기 아래로 이동", "꺼내기", "휴지통 비우기…"])
-        menu.delegate = self
-        tree.outline.menu = menu
+        tree.outline.menu = NSMenu()
+        tree.outline.menu?.delegate = self
     }
 
-    /// Every sidebar row shares one menu; each shows only its own commands.
+    /// The menu of a sidebar row, or of the buttons that go back and forward.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        let isTrash = tree.clickedFolder()?.path == tree.ops.trashFolder.path
-        for item in menu.items {
-            item.isHidden = switch item.action {
-            case #selector(ejectDisk(_:)): tree.clickedFolder(.ejectable) == nil
-            case #selector(openInNewTab(_:)): tree.clickedFolder() == nil || isTrash
-            case #selector(emptyTrash): !isTrash
-            default: tree.clickedFolder(.favorite) == nil
-            }
-        }
+        guard menu !== tree.outline.menu else { return Self.fill(menu, tree.clickedPlace.map { sidebarMenu($0.url, $0.role) } ?? []) }
+        if let button = buttons.first(where: { $0.menu === menu }) { fillHistory(menu, back: button.action == #selector(goBack)) }
     }
 
     @objc func refreshPlaces() {
-        let cloud = tree.ops.cloudDrive.map { [("iCloud Drive", $0, "icloud")] } ?? []
-        let places = [("홈", home, "house")] + cloud + [("데스크탑", home.appendingPathComponent("Desktop"), "desktopcomputer"),
-                      ("문서", home.appendingPathComponent("Documents"), "doc.text"),
-                      ("다운로드", home.appendingPathComponent("Downloads"), "arrow.down.circle"),
-                      ("응용 프로그램", URL(fileURLWithPath: "/Applications"), "square.grid.2x2"),
-                      ("휴지통", tree.ops.trashFolder, "trash")]
-        let disks = Self.disks()
-        tree.setSections([("즐겨찾기", favorites.map { ($0.lastPathComponent.isEmpty ? $0.path : $0.lastPathComponent, $0, "star", .favorite) }),
-                          ("위치", places.map { ($0.0, $0.1, $0.2, .folder) })] + (disks.isEmpty ? [] : [("디스크", disks)]))
+        var places: [Place] = Self.homePlaces(home).map { ($0.title, $0.url, $0.symbol, .folder) }
+        // iCloud Drive comes right after the home folder.
+        let cloud: [Place] = tree.ops.cloudDrive.map { [("iCloud Drive", $0, "icloud", .folder)] } ?? []
+        places.insert(contentsOf: cloud, at: 1)
+        places.append(("휴지통", tree.ops.trashFolder, "trash", .folder))
+        let starred: [Place] = favorites.map { ($0.path == "/" ? "/" : tree.ops.name(of: $0), $0, "star", .favorite) }
+        let disks = Self.findDisks()
+        tree.setSections([("즐겨찾기", starred), ("위치", places)] + (disks.isEmpty ? [] : [("디스크", disks)]))
         tree.updateStorage()
         tree.highlight(focused.session.url)
     }
 
-    private static func disks() -> [(title: String, url: URL, symbol: String, role: TreeNode.Role)] {
+    static func homePlaces(_ home: URL) -> [(title: String, url: URL, symbol: String)] {
+        [("홈", home, "house"), ("데스크탑", home.appendingPathComponent("Desktop", isDirectory: true), "desktopcomputer"),
+         ("문서", home.appendingPathComponent("Documents", isDirectory: true), "doc.text"),
+         ("다운로드", home.appendingPathComponent("Downloads", isDirectory: true), "arrow.down.circle"),
+         ("응용 프로그램", URL(fileURLWithPath: "/Applications", isDirectory: true), "square.grid.2x2")]
+    }
+
+    private static func findDisks() -> [Place] {
         let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsBrowsableKey, .volumeIsEjectableKey, .volumeIsRemovableKey,
                                       .volumeIsInternalKey, .volumeIsLocalKey]
         return (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: .skipHiddenVolumes) ?? [])
@@ -78,9 +76,7 @@ extension BrowserWindowController: NSMenuDelegate {
 
     // MARK: Disks
 
-    @objc func ejectDisk(_ sender: NSMenuItem) {
-        (sender.representedObject as? URL).map(eject)
-    }
+    @objc func ejectDisk(_ sender: NSMenuItem) { place(of: sender).map(eject) }
 
     func eject(_ volume: URL) {
         guard !busy else { return alert("파일 작업이 남아 있습니다. 완료하거나 취소한 뒤 디스크를 꺼내십시오.") }
@@ -114,57 +110,44 @@ extension BrowserWindowController: NSMenuDelegate {
         return "\(error.localizedDescription)\n사용 중인 앱: \(app) (프로세스 \(pid))"
     }
 
-    /// Any app can eject a disk; panes showing it have nowhere to stay.
+    /// Any app can eject a disk. Panes showing it go back to where they were before, or home.
     @objc func volumesChanged(_ notification: Notification) {
         if notification.name == NSWorkspace.didUnmountNotification, let volume = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
-            for pane in [left, right] where (pane.session.url.path + "/").hasPrefix(volume.path + "/") { pane.navigate(to: home) }
+            for pane in [left, right] where Self.isOn(volume, pane.session.url) { leave(volume, pane) }
         }
         refreshPlaces()
     }
 
-    // MARK: Trash
+    nonisolated private static func isOn(_ volume: URL, _ url: URL) -> Bool { (url.path + "/").hasPrefix(volume.path + "/") }
 
-    func openTrash() {
-        readProtected("휴지통", { try $0.trashedItems() }, then: { [weak self] _ in
-            guard let self else { return }
-            open(tree.ops.trashFolder)
-        })
-    }
-
-    private func openCloudDrive(_ drive: URL) {
-        readProtected("iCloud Drive", { _ in try FileManager.default.contentsOfDirectory(atPath: drive.path) }, then: { [weak self] _ in self?.open(drive) })
-    }
-
-    /// Counts first, then deletes only what was counted.
-    @objc func emptyTrash() {
-        readProtected("휴지통", { try $0.trashedItems() }, then: { [weak self] items in
-            guard let self else { return }
-            guard !items.isEmpty else { return alert("휴지통이 비어 있습니다.") }
-            guard confirm(.emptyTrash(items.count)) else { return }
-            let operation = FileOperation("휴지통 비우기", undo: nil) { ops, job, _ in ops.deleteTrashed(items, job: job) }
-            (operation.items, operation.changesItems) = (items.map(\.url), true)
-            run(operation)
-        })
-    }
-
-    /// macOS keeps the Trash and iCloud Drive from apps without permission. Explains that instead of showing an empty folder.
-    private func readProtected<T: Sendable>(_ name: String, _ read: @escaping @Sendable (FileOps) throws -> T, then use: @escaping (T) -> Void) {
-        let ops = tree.ops
-        background({ try read(ops) }, then: { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(let found): use(found)
-            case .failure(let error):
-                paneChanged(focused)
-                guard (error as? CocoaError)?.code == .fileReadNoPermission else {
-                    return alert("\(name)을(를) 읽지 못했습니다.\n\(error.localizedDescription)")
-                }
-                if confirm(.fullDiskAccess(name)) { launch(.fullDiskAccess) }
-            }
+    /// The places before may be on a server that went away as well, which takes long to say so.
+    private func leave(_ volume: URL, _ pane: FilePaneController) {
+        let (ops, visits, behind) = (tree.ops, pane.session.visits, pane.session.placesBehind)
+        background({ behind.firstIndex { !Self.isOn(volume, $0) && ops.isFolder($0) } }, then: { [weak self, weak pane] result in
+            guard let self, let pane, pane.session.visits == visits else { return }
+            if case .success(let earlier?) = result { pane.session.goBack(earlier + 1) } else { pane.navigate(to: home) }
         })
     }
 
     // MARK: Favorites
+
+    /// What adding would add: the folder of the menu, else the selected folders, else the open one. Without those that are there already.
+    func newFavorites(_ sender: Any?) -> [URL] {
+        let folders = focused.selection.filter(\.isDirectory).map(\.url)
+        return (place(of: sender).map { [$0] } ?? (folders.isEmpty ? [focused.session.url] : folders)).filter { !favorites.contains($0) }
+    }
+
+    @objc func addFavorite(_ sender: Any? = nil) { setFavorites(favorites + newFavorites(sender)) }
+    @objc func removeFavorite(_ sender: NSMenuItem) { setFavorites(favorites.filter { $0 != place(of: sender) }) }
+    @objc func moveFavoriteUp(_ sender: NSMenuItem) { moveFavorite(sender, by: -1) }
+    @objc func moveFavoriteDown(_ sender: NSMenuItem) { moveFavorite(sender, by: 1) }
+
+    private func moveFavorite(_ sender: NSMenuItem, by offset: Int) {
+        guard let url = place(of: sender), let index = favorites.firstIndex(of: url), favorites.indices.contains(index + offset) else { return }
+        var reordered = favorites
+        reordered.swapAt(index, index + offset)
+        setFavorites(reordered)
+    }
 
     /// Puts folders at a position among the favorites; ones already there move.
     func placeFavorites(_ urls: [URL], at index: Int) {

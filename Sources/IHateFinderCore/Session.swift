@@ -195,6 +195,7 @@ public final class BrowserSession {
             // A folder reached through a link is shown at its real path; Foundation does not list a link.
             folder = URL(fileURLWithPath: url.resolvingSymlinksInPath().path, isDirectory: true)
             entries = order(try ops.list(folder, includeHidden: includeHidden))
+            FarNames.shared.read(folder)
             isRemote = (try? folder.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false
             isSameAsBefore = entries == before
             id = FileID(folder)

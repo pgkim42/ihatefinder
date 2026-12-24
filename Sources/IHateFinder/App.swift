@@ -25,8 +25,7 @@ enum OpenRequest: Equatable {
             self = .failure("‘\(first.lastPathComponent)’을(를) 찾을 수 없습니다.\n\(first.path)")
             return
         }
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-        self = values?.isDirectory == true && values?.isPackage != true ? .folder(url) : .reveal(url)
+        self = leadsToFolder(url) ? .folder(url) : .reveal(url)
     }
 }
 
@@ -35,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let clipboard: FileClipboard
     let store: Store
     let ops: FileOps
+    let shared: Shared
     var browsers: [BrowserWindowController] = []
     /// The windows last written to the store.
     var saved: [WindowState] = []
@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A copy that is cut off by a crash or a pulled disk is cleaned up later.
         ops.stages = StageLog(store.unfinishedCopies) { store.unfinishedCopies = $0 }
         self.ops = ops
+        shared = Shared(store)
     }
 
     var active: BrowserWindowController? {
@@ -58,16 +59,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleReveal(_:reply:)),
                                                      forEventClass: AEEventClass(kAEMiscStandards), andEventID: AEEventID(kAEMakeObjectsVisible))
+        let menu = Self.mainMenu(target: self)
+        NSApp.mainMenu = menu
+        // The system lists the open windows in it.
+        NSApp.windowsMenu = menu.items.last?.submenu
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = Self.mainMenu(target: self)
         restoreWindows()
         waiting.forEach { active?.handle($0) }
         waiting = []
         NSApp.activate()
         cleanUp()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(cleanUp), name: NSWorkspace.didMountNotification, object: nil)
+        // It can come on any thread.
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dayChanged() }
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -85,10 +93,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let active { active.handle(request) } else { waiting.append(request) }
     }
 
+    /// What was changed today was changed yesterday now.
+    func dayChanged() {
+        for browser in browsers { [browser.left, browser.right].forEach { $0.redrawDates() } }
+    }
+
     @objc private func cleanUp() {
         let ops = ops
         DispatchQueue.global(qos: .utility).async { ops.cleanUp() }
     }
+
+    /// Clicking the Dock icon while every window is minimized brings one back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { true }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

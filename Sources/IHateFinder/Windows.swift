@@ -9,9 +9,9 @@ extension BrowserWindowController {
         onNewTab?(workspace(showing: nil))
     }
 
-    /// The clicked sidebar folder, or the folders selected in the list.
-    @objc func openInNewTab(_ sender: NSMenuItem) {
-        let folders = (sender.representedObject as? URL).map { [$0] } ?? focused.selectedURLs
+    /// The folder of the menu, or the folders selected in the list.
+    @objc func openInNewTab(_ sender: Any?) {
+        let folders = place(of: sender).map { [$0] } ?? focused.selection.filter(\.isDirectory).map(\.url)
         guard folders.count <= 10 || confirm(.openTabs(folders.count)) else { return }
         folders.forEach { onNewTab?(workspace(showing: $0)) }
     }
@@ -57,7 +57,7 @@ extension AppDelegate {
     }
 
     private func makeBrowser(_ workspace: Workspace) -> BrowserWindowController {
-        let browser = BrowserWindowController(clipboard: clipboard, store: store, ops: ops, workspace: workspace)
+        let browser = BrowserWindowController(clipboard: clipboard, store: store, ops: ops, workspace: workspace, shared: shared)
         browser.onChange = { [weak self] in self?.saveSoon() }
         browser.onClose = { [weak self, weak browser] in
             guard let self else { return }

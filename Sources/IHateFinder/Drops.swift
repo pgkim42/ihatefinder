@@ -86,7 +86,7 @@ extension FolderTreeController {
             return operation.isEmpty ? nil : (.files(drag.files(info), to: folder, move: operation == .move), operation)
         }
         let files = drag.files(info)
-        guard node === sections.first, let place = favoritePlace(node, index), !files.isEmpty, files.allSatisfy(Self.isFolder),
+        guard node === sections.first, let place = favoritePlace(node, index), !files.isEmpty, files.allSatisfy(leadsToFolder),
               let operation = [NSDragOperation.link, .generic, .copy].first(where: info.draggingSourceOperationMask.contains) else { return nil }
         return (.favorites(files, at: place), operation)
     }
@@ -96,10 +96,5 @@ extension FolderTreeController {
         guard let section = sections.first else { return nil }
         if node === section { return index == NSOutlineViewDropOnItemIndex ? section.shown.count : index }
         return section.shown.firstIndex { $0 === node }
-    }
-
-    private static func isFolder(_ url: URL) -> Bool {
-        let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-        return values?.isDirectory == true && values?.isPackage != true
     }
 }

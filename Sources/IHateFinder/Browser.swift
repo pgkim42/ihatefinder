@@ -5,33 +5,20 @@ import Quartz
 /// One window: a sidebar and one or two panes. Every command acts on the focused pane.
 @MainActor
 final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
-    /// Outside programs this window asks to open files, apps or Terminal.
-    enum Launch: Equatable {
-        case files([URL])
-        case app(URL, [URL])
-        case terminal(URL)
-        case fullDiskAccess
-        case share([URL])
-        case airDrop([URL])
-    }
-
-    struct UndoEntry {
-        let title: String
-        let steps: [UndoStep]
-    }
-
     let left: FilePaneController
     let right: FilePaneController
     let tree = FolderTreeController()
     let clipboard: FileClipboard
+    /// Preferences and running operations, which all windows have in common.
+    let shared: Shared
     private(set) var focused: FilePaneController
     private(set) var dual: Bool
     private(set) var favorites: [URL]
-    /// The last 50 file operations of this window, newest last.
-    var undoStack: [UndoEntry] = [] { didSet { undoStack = Array(undoStack.suffix(50)) } }
     var lastOutcomes: [Outcome] = []
     /// Running and waiting file operations, in the order they were asked for.
-    var operations: [FileOperation] = []
+    var operations: [FileOperation] = [] { didSet { shared.update(operations, of: self) } }
+    /// The last 50 file operations of this tab, newest last.
+    var undoStack: [UndoEntry] = [] { didSet { undoStack = Array(undoStack.suffix(50)) } }
     /// Test seams: conflicts (nil cancels the batch), confirmations, launches, and the end of each operation.
     var decideConflict: ((URL, URL) -> Conflict?)?
     var confirm: (Confirmation) -> Bool = { $0.dialog().runModal() == .alertFirstButtonReturn }
@@ -58,22 +45,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     let operationsPopover = NSPopover()
     lazy var operationList = OperationListController { [weak self] in self?.cancel($0) }
     private let store: Store?
-    private var buttons: [NSButton] = []
-    private let panes = NSSplitViewController()
+    private(set) var buttons: [NSButton] = []
+    let panes = NSSplitViewController()
     private let outer = NSSplitViewController()
     private let content = NSViewController()
     lazy var inspector = FileInspector { [weak self] in self?.toggleInspector() }
-    var wantsInspector = true
     lazy var inspectorButton = button("미리보기 패널", "sidebar.right", #selector(toggleInspector))
     lazy var dualButton = button("양쪽 창", "rectangle.split.2x1", #selector(toggleDual))
-    private var keyMonitor: Any?
+    private var monitors: [Any] = []
     /// What this tab opened with, for a pane whose folder has not been read yet.
     private let opened: Workspace
 
-    init(clipboard: FileClipboard, store: Store?, ops: FileOps, workspace: Workspace) {
+    init(clipboard: FileClipboard, store: Store?, ops: FileOps, workspace: Workspace, shared: Shared? = nil) {
+        let shared = shared ?? Shared(store)
         let start = { (state: PaneState) in
             let fallbacks = [FileManager.default.homeDirectoryForCurrentUser, FileManager.default.temporaryDirectory]
-            return FilePaneController(session: BrowserSession(state, ops: ops, fallbacks: fallbacks), grid: state.grid)
+            let session = BrowserSession(state, ops: ops, fallbacks: fallbacks)
+            return FilePaneController(session: session, settings: shared.settings, grid: state.grid)
         }
         left = start(workspace.left)
         right = start(workspace.right)
@@ -82,6 +70,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         opened = workspace
         self.clipboard = clipboard
         self.store = store
+        self.shared = shared
         favorites = store?.favorites ?? []
         let window = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
                                    styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -107,7 +96,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     required init?(coder: NSCoder) { nil }
 
     var other: FilePaneController { focused === left ? right : left }
-    var undoTitle: String? { undoStack.last?.title }
 
     // MARK: Layout
 
@@ -116,7 +104,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let paths = Studio.row([left.pathControl, right.pathControl], spacing: 0)
         paths.setHuggingPriority(.defaultLow, for: .horizontal)
         return Studio.row([
-            button("뒤로", "chevron.left", #selector(goBack)), button("앞으로", "chevron.right", #selector(goForward)),
+            historyButton("뒤로", "chevron.left", #selector(goBack)), historyButton("앞으로", "chevron.right", #selector(goForward)),
             button("위", "chevron.up", #selector(goUp)), StudioCanvas(Studio.hairline).size(width: 1, height: 16), paths,
             button("경로 편집", "pencil", #selector(focusPath), hint: "Command-L"),
             button("이 폴더에서 이름 거르기", "magnifyingglass", #selector(find), hint: "Command-F"),
@@ -165,6 +153,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         connectSidebar()
     }
 
+    /// A right click lists where the button leads.
+    private func historyButton(_ title: String, _ symbol: String, _ action: Selector) -> NSButton {
+        let button = button(title, symbol, action, hint: "오른쪽 클릭으로 목록 보기")
+        button.menu = NSMenu()
+        button.menu?.delegate = self
+        return button
+    }
+
     private func button(_ title: String, _ symbol: String?, _ action: Selector, hint: String? = nil) -> NSButton {
         let button = StudioButton(title, symbol: symbol, action: action, hint: hint)
         button.showsState = [#selector(toggleDual), #selector(toggleInspector), #selector(toggleGrid)].contains(action)
@@ -173,42 +169,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         return button
     }
 
-    static func menu(_ actions: [String: Selector], order: [String]) -> NSMenu {
-        let menu = NSMenu()
-        order.forEach { menu.addItem(withTitle: $0, action: actions[$0], keyEquivalent: "") }
-        return menu
-    }
-
-    /// The list's context menu. Items reach the window controller through the responder chain.
-    static func contextMenu(delegate: NSMenuDelegate) -> NSMenu {
-        let menu = NSMenu()
-        menu.delegate = delegate
-        let items: [(String, Selector?)] = [
-            ("열기", #selector(openSelection)), ("다른 앱으로 열기", #selector(openWith(_:))), ("새 탭에서 열기", #selector(openInNewTab(_:))),
-            ("미리보기 (Space)", #selector(preview)), ("", nil),
-            ("새 폴더", #selector(newFolder)), ("새 텍스트 파일", #selector(newTextFile)), ("", nil),
-            ("잘라두기", #selector(cut(_:))), ("복사", #selector(copy(_:))), ("붙여넣기", #selector(paste(_:))),
-            ("반대쪽으로 복사 (F5)", #selector(copyToOther)), ("반대쪽으로 이동 (F6)", #selector(moveToOther)), ("", nil),
-            ("이름 바꾸기", #selector(beginRename)), ("휴지통으로 옮기기", #selector(trash)), ("", nil), ("압축", #selector(compress)), ("", nil),
-            ("경로 복사", #selector(copyPath)), ("원래 폴더에서 보기", #selector(revealOriginal)), ("정보 보기", #selector(showInfo)),
-            ("터미널에서 열기", #selector(openInTerminal)), ("현재 폴더를 즐겨찾기에 추가", #selector(addFavorite)), ("", nil),
-            ("공유…", #selector(share)), ("AirDrop으로 보내기", #selector(airDrop)),
-            ("지금 내려받기", #selector(download)), ("내려받은 항목 제거", #selector(evict)),
-        ]
-        for (title, action) in items {
-            menu.addItem(action == nil ? .separator() : NSMenuItem(title: title, action: action, keyEquivalent: ""))
-        }
-        menu.items[1].submenu = NSMenu()
-        return menu
-    }
-
     // MARK: Quick Look
 
     /// The panel asks the responder chain; the window answers for whichever pane and view has the focus.
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel?) -> Bool { true }
 
     override func beginPreviewPanelControl(_ panel: QLPreviewPanel?) {
-        MainActor.assumeIsolated { previewFocusedPane(in: panel) }
+        MainActor.assumeIsolated { focused.offer(to: panel) }
     }
 
     override func endPreviewPanelControl(_ panel: QLPreviewPanel?) {
@@ -218,19 +185,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
     }
 
-    private func previewFocusedPane(in panel: QLPreviewPanel?) {
-        panel?.dataSource = focused
-        panel?.delegate = focused
-        panel?.reloadData()
-    }
-
     // MARK: State
 
     private func observe() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let handled = MainActor.assumeIsolated { self?.handleKey(event) == true }
-            return handled ? nil : event
+        let watch = { [weak self] (events: NSEvent.EventTypeMask, handle: @escaping @MainActor (BrowserWindowController, NSEvent) -> Bool) in
+            NSEvent.addLocalMonitorForEvents(matching: events) { event in
+                let handled = MainActor.assumeIsolated { self.map { handle($0, event) } == true }
+                return handled ? nil : event
+            }
         }
+        monitors = [watch(.keyDown) { $0.handleKey($1) }, watch(.otherMouseUp) { $0.handleExtraButton($1) }].compactMap { $0 }
         let center = NotificationCenter.default
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
@@ -239,22 +203,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         center.addObserver(self, selector: #selector(redrawLists), name: FileClipboard.changed, object: nil)
         center.addObserver(self, selector: #selector(redrawLists), name: NSApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(favoritesChanged), name: Store.favoritesChanged, object: nil)
-    }
-
-    private func handleKey(_ event: NSEvent) -> Bool {
-        guard event.window === window, let action = KeyBinding.action(
-            code: event.keyCode, characters: event.charactersIgnoringModifiers ?? "", flags: event.modifierFlags,
-            inText: window?.firstResponder is NSTextView, inList: window?.firstResponder == focused.list) else { return false }
-        let target = NSApp.target(forAction: action, to: nil, from: self)
-        if target as? BrowserWindowController !== self || canPerform(action) { NSApp.sendAction(action, to: target, from: self) }
-        return true
+        center.addObserver(self, selector: #selector(settingsChanged), name: Settings.changed, object: shared.settings)
     }
 
     func focus(_ pane: FilePaneController) {
         focused = pane
         if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible {
             panel.updateController()
-            if panel.currentController as? BrowserWindowController === self { previewFocusedPane(in: panel) }
+            if panel.currentController as? BrowserWindowController === self { pane.offer(to: panel) }
         }
         paneChanged(pane)
     }
@@ -270,15 +226,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             let destination = other.folderName
             shortcutHint.stringValue = focused === left ? "Tab 전환    대상: \(destination) →" : "Tab 전환    ← 대상: \(destination)"
             shortcutHint.toolTip = other.session.url.path
-            copyAcross.toolTip = "복사 대상: " + other.session.url.path
-            moveAcross.toolTip = "이동 대상: " + other.session.url.path
+            copyAcross.toolTip = "복사 대상: \(other.session.url.path)\nF5 또는 Option-5"
+            moveAcross.toolTip = "이동 대상: \(other.session.url.path)\nF6 또는 Option-6"
         }
         guard pane === focused else { return }
         tree.includeHidden = pane.session.includeHidden
         tree.highlight(pane.session.url)
         window?.title = pane.folderName
         if !busy {
-            let (text, color) = pane.summary()
+            // With two panes each says this below its own list.
+            let (text, color) = dual ? ("", Studio.muted) : pane.summary()
             footer.stringValue = text
             footer.textColor = color
             footer.toolTip = text
@@ -297,7 +254,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         dualButton.state = on ? .on : .off
         updateInspector()
+        let returns = on && right.isViewLoaded && !right.session.isWatching
         panes.splitViewItems[1].isCollapsed = !on
+        right.session.isWatching = on
+        if returns { right.session.reload() }
         content.view.layoutSubtreeIfNeeded()
         if on {
             panes.splitView.setPosition(panes.splitView.bounds.width / 2, ofDividerAt: 0)
@@ -319,10 +279,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         return workspace
     }
 
-    @objc func redrawLists() {
-        for pane in [left, right] where pane.isViewLoaded && !pane.isRenaming {
-            pane.refreshCutAppearance()
-        }
+    /// Another window may have changed a preference.
+    @objc private func settingsChanged() {
+        updateInspector()
         updateButtons()
     }
 
@@ -339,101 +298,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 }
 
-/// Enablement and window lifecycle.
+/// The window's life.
 extension BrowserWindowController {
-    /// Conditions a command can require of the focused pane and window.
-    struct Need: OptionSet {
-        let rawValue: Int
-        static let idle = Need(rawValue: 1 << 0), notEditing = Need(rawValue: 1 << 1), listed = Need(rawValue: 1 << 2)
-        static let notNavigating = Need(rawValue: 1 << 3), folder = Need(rawValue: 1 << 4), searching = Need(rawValue: 1 << 5)
-        static let selection = Need(rawValue: 1 << 6), single = Need(rawValue: 1 << 7), dual = Need(rawValue: 1 << 8)
-        static let back = Need(rawValue: 1 << 9), forward = Need(rawValue: 1 << 10), notRoot = Need(rawValue: 1 << 11)
-        static let files = Need(rawValue: 1 << 12), newFavorite = Need(rawValue: 1 << 13), undoable = Need(rawValue: 1 << 14)
-        static let outsideTrash = Need(rawValue: 1 << 15), foldersOnly = Need(rawValue: 1 << 16)
-        static let remote = Need(rawValue: 1 << 17), downloaded = Need(rawValue: 1 << 18)
-        /// Free to change files in the shown folder.
-        static let ready: Need = [.notEditing, .listed, .notNavigating]
-    }
-
-    /// What each command needs; commands not listed are always available.
-    static let needs: [Selector: Need] = [
-        #selector(goBack): [.back, .notEditing], #selector(goForward): [.forward, .notEditing], #selector(goUp): [.notRoot, .notEditing],
-        #selector(refresh): [.notNavigating, .notEditing], #selector(newFolder): [.ready, .folder], #selector(newTextFile): [.ready, .folder],
-        #selector(paste(_:)): [.ready, .folder, .files], #selector(cut(_:)): [.ready, .selection], #selector(copy(_:)): [.ready, .selection],
-        #selector(trash): [.ready, .selection, .outsideTrash], #selector(beginRename): [.ready, .single],
-        #selector(compress): [.ready, .single, .outsideTrash],
-        #selector(copyToOther): [.ready, .dual, .selection], #selector(moveToOther): [.ready, .dual, .selection],
-        #selector(openSelection): .selection, #selector(openWith(_:)): .selection, #selector(copyPath): .selection,
-        #selector(preview): [.notEditing, .selection], #selector(showInfo): .single, #selector(revealOriginal): [.searching, .single],
-        #selector(addFavorite): .newFavorite, #selector(undoFileOperation): [.idle, .undoable],
-        #selector(openInNewTab(_:)): .foldersOnly, #selector(download): .remote, #selector(evict): .downloaded,
-        #selector(share): .selection, #selector(airDrop): .selection,
-    ]
-
-    /// What holds right now.
-    var facts: Need {
-        let (pane, selection) = (focused, focused.selection)
-        let count = selection.count
-        let holding: [(Need, Bool)] = [
-            (.idle, !busy), (.notEditing, !pane.isRenaming), (.listed, pane.session.state != nil), (.notNavigating, !pane.session.isNavigating),
-            (.folder, !pane.isSearching && !pane.isInTrash), (.outsideTrash, !pane.isInTrash),
-            (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual),
-            (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
-            (.files, clipboard.hasFiles), (.newFavorite, pane.session.state != nil && !favorites.contains(pane.session.url)),
-            (.undoable, !undoStack.isEmpty), (.foldersOnly, count > 0 && selection.allSatisfy(\.isDirectory)),
-            (.remote, selection.contains { $0.cloud == .remote }), (.downloaded, selection.contains { $0.cloud == .local }),
-        ]
-        return Need(holding.filter(\.1).map(\.0))
-    }
-
-    /// The one place that decides whether a command can run now: toolbar, menus and keys all ask it.
-    func canPerform(_ action: Selector) -> Bool {
-        canPerform(action, state: facts)
-    }
-
-    private func canPerform(_ action: Selector, state: Need) -> Bool {
-        if action == #selector(toggleInspector) { return canShowInspector }
-        if action == #selector(copyToOther) || action == #selector(moveToOther) {
-            guard other.session.state != nil, !other.session.isNavigating, !other.isRenaming else { return false }
-            // Only a move into the Trash means something, and not for items already there.
-            if other.isInTrash, action == #selector(copyToOther) || focused.isInTrash { return false }
-        }
-        return state.isSuperset(of: Self.needs[action] ?? [])
-    }
-
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(toggleInspector) { item.state = inspectorButton.state }
-        if item.action == #selector(toggleGrid) { item.state = focused.isGrid ? .on : .off }
-        if let column = item.action.flatMap({ Self.sorts[$0] }) { item.state = focused.session.sort.column == column ? .on : .off }
-        if item.action == #selector(copyToOther) || item.action == #selector(moveToOther) {
-            let copying = item.action == #selector(copyToOther)
-            item.title = "반대쪽 \(other.folderName)으로 \(copying ? "복사 (F5)" : "이동 (F6)")"
-            item.toolTip = other.session.url.path
-        }
-        let favoriteRules: [Selector: (Int) -> Bool] = [
-            #selector(openFavorite): { _ in true }, #selector(removeFavorite): { _ in true },
-            #selector(moveFavoriteUp): { $0 > 0 }, #selector(moveFavoriteDown): { [favorites] in $0 + 1 < favorites.count },
-        ]
-        if item.menu === tree.outline.menu, [#selector(ejectDisk(_:)), #selector(openInNewTab(_:)), #selector(emptyTrash)].contains(item.action) {
-            item.representedObject = tree.clickedFolder(item.action == #selector(ejectDisk(_:)) ? .ejectable : nil)
-            return item.representedObject != nil
-        }
-        guard let action = item.action, let rule = favoriteRules[action] else { return item.action.map(canPerform) ?? true }
-        guard let favorite = tree.clickedFolder(.favorite), let index = favorites.firstIndex(of: favorite) else { return false }
-        item.representedObject = favorite
-        return rule(index)
-    }
-
-    private func updateButtons() {
-        let state = facts
-        for button in buttons {
-            button.isEnabled = button.action.map { canPerform($0, state: state) } ?? true
-            if button.action == #selector(toggleGrid) { button.state = focused.isGrid ? .on : .off }
-        }
-    }
-
-    // MARK: Window
-
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard busy else { return true }
         alert("파일 작업이 남아 있습니다. 작업을 완료하거나 취소한 뒤 닫으십시오.")
@@ -446,9 +312,25 @@ extension BrowserWindowController {
         onChange?()
     }
 
+    @objc func redrawLists() {
+        for pane in [left, right] where pane.isViewLoaded && !pane.isRenaming {
+            pane.refreshCutAppearance()
+        }
+        updateButtons()
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) { redrawSelections() }
+    func windowDidResignMain(_ notification: Notification) { redrawSelections() }
+
+    private func redrawSelections() {
+        [left, right].filter(\.isViewLoaded).map(\.list).forEach { $0.redrawSelection() }
+    }
+
     func windowWillClose(_ notification: Notification) {
-        keyMonitor.map(NSEvent.removeMonitor)
-        keyMonitor = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        left.stop()
+        right.stop()
         onClose?()
     }
 }

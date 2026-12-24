@@ -63,14 +63,6 @@ final class ClickTests: BrowserTestCase {
         XCTAssertTrue(area.acceptsFirstMouse(for: nil), "a click that also brings the window forward counts")
     }
 
-    /// The system setting for double-clicking a title bar, for this process only.
-    private func doubleClickSetting(_ value: String) {
-        let defaults = UserDefaults.standard
-        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        arguments["AppleActionOnDoubleClick"] = value
-        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-    }
-
     func testNameClickSelectsAndDoubleClickOpensWithoutEditing() async throws {
         let url = try file("left/report.txt")
         await reload()

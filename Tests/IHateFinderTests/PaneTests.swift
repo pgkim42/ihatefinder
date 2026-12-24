@@ -115,7 +115,7 @@ final class KeyAndClipboardTests: XCTestCase {
         XCTAssertEqual(action(37, "ㅣ", .control), #selector(Browser.focusPath))
         XCTAssertEqual(action(3, "ㄹ", [.shift, .control]), #selector(Browser.search))
         XCTAssertNil(action(37, "ㅣ"), "Plain Hangul stays with the input method")
-        XCTAssertEqual(action(96), #selector(Browser.copyToOther))
+        XCTAssertEqual(action(96), #selector(Browser.copyOrRefresh))
         XCTAssertEqual(action(99), #selector(Browser.find))
         XCTAssertNil(action(53), "Escape belongs to the list itself")
         XCTAssertEqual(action(17, "ㅅ", .control, text: true), #selector(NSResponder.newWindowForTab(_:)))

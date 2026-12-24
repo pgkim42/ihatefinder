@@ -108,7 +108,7 @@ final class BrowserTests: BrowserTestCase {
         await settle { gate.signal() }
         let item = NSMenuItem(title: "", action: #selector(BrowserWindowController.copyToOther), keyEquivalent: "")
         _ = browser.validateMenuItem(item)
-        XCTAssertEqual(item.title, "반대쪽 right으로 복사 (F5)")
+        XCTAssertEqual(item.title, "반대쪽 right으로 복사 (F5, Option-5)")
     }
 
     func testOpenEntersAFolderAndLaunchesFiles() async throws {

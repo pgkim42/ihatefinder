@@ -155,11 +155,3 @@ final class WindowsTests: BrowserTestCase {
         XCTAssertTrue(NSScreen.screens.contains { $0.frame.intersects(frame) })
     }
 }
-
-/// Keeps values in memory, so tests leave no preference files behind.
-private final class MemoryDefaults: UserDefaults {
-    private var values: [String: Any] = [:]
-
-    override func set(_ value: Any?, forKey key: String) { values[key] = value }
-    override func data(forKey key: String) -> Data? { values[key] as? Data }
-}

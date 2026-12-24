@@ -1,0 +1,74 @@
+import AppKit
+import IHateFinderCore
+
+/// The mouse beyond clicking and dragging: extra buttons, swipes, the wheel with a key held down, and the menus of 뒤로 and 앞으로.
+extension BrowserWindowController {
+    /// Buttons 4 and 5 go back and forward.
+    func handleExtraButton(_ event: NSEvent) -> Bool {
+        guard event.window === window, let hit = window?.contentView?.superview?.hitTest(event.locationInWindow) else { return false }
+        let pane = pane(at: hit)
+        switch event.buttonNumber {
+        case 3, 4:
+            pane.map(giveKeyboard)
+            go(back: event.buttonNumber == 3)
+        default: return false
+        }
+        return true
+    }
+
+    private func pane(at hit: NSView) -> FilePaneController? {
+        [left, right].first { $0.isViewLoaded && hit.isDescendant(of: $0.view) }
+    }
+
+    /// Going back or forward in the other pane takes the keyboard there. The next key would act on one pane and seem to be about the other.
+    func giveKeyboard(to pane: FilePaneController) {
+        if pane !== focused { window?.makeFirstResponder(pane.list) }
+    }
+
+    /// A three-finger swipe, where the system gives those to apps.
+    override func swipe(with event: NSEvent) {
+        guard event.deltaX != 0 else { return }
+        if let hit = window?.contentView?.superview?.hitTest(event.locationInWindow) { pane(at: hit).map(giveKeyboard) }
+        go(back: event.deltaX > 0)
+    }
+
+    func go(back: Bool) {
+        let action = back ? #selector(goBack) : #selector(goForward)
+        if canPerform(action) { NSApp.sendAction(action, to: self, from: nil) }
+    }
+
+    /// The places the button leads to, nearest first.
+    func fillHistory(_ menu: NSMenu, back: Bool) {
+        let session = focused.session
+        menu.removeAllItems()
+        for (index, url) in (back ? session.placesBehind : session.placesAhead).prefix(20).enumerated() {
+            let item = Self.item(session.ops.name(of: url), back ? #selector(goBackTo(_:)) : #selector(goForwardTo(_:)))
+            (item.tag, item.toolTip, item.target) = (index + 1, url.path, self)
+            menu.addItem(item)
+        }
+    }
+
+    @objc func goBackTo(_ sender: NSMenuItem) { focused.session.goBack(sender.tag) }
+    @objc func goForwardTo(_ sender: NSMenuItem) { focused.session.goForward(sender.tag) }
+}
+
+/// The scrolling area of a list. Two fingers to the side go back and forward, as in a browser, where there is nothing to scroll that way.
+final class SwipeScrollView: NSScrollView {
+    weak var pane: FilePaneController?
+
+    override func scrollWheel(with event: NSEvent) {
+        let isSideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+        let fits = (documentView?.frame.width ?? 0) <= contentSize.width + 1
+        guard event.phase == .began, isSideways, fits, NSEvent.isSwipeTrackingFromScrollEventsEnabled, let pane, let browser = pane.browser else {
+            return super.scrollWheel(with: event)
+        }
+        let (canGoBack, canGoForward) = (pane.session.canGoBack, pane.session.canGoForward)
+        event.trackSwipeEvent(options: .lockDirection, dampenAmountThresholdMin: canGoForward ? -1 : 0, max: canGoBack ? 1 : 0) { amount, phase, _, _ in
+            guard phase == .ended, amount != 0 else { return }
+            MainActor.assumeIsolated {
+                browser.giveKeyboard(to: pane)
+                browser.go(back: amount > 0)
+            }
+        }
+    }
+}

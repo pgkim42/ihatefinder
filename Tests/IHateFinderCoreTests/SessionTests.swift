@@ -299,6 +299,22 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.windows, [])
     }
 
+    func testPreferencesKeepWhatTheyCanRead() {
+        let store = Store(defaults)
+        XCTAssertEqual(store.preferences, Preferences())
+        var chosen = Preferences()
+        chosen.showsInspector = false
+        for index in 0..<40 { chosen.visit(URL(fileURLWithPath: "/\(index % 35)")) }
+        store.preferences = chosen
+        XCTAssertEqual(store.preferences, chosen)
+        XCTAssertEqual(chosen.recentFolders.count, 30)
+        XCTAssertEqual(chosen.recentFolders.prefix(2), ["/4", "/3"])
+        defaults.set(Data(#"{"terminal":"com.googlecode.iterm2","showsInspector":"no","unknown":1}"#.utf8), forKey: "preferences.v1")
+        var expected = Preferences()
+        expected.terminal = "com.googlecode.iterm2"
+        XCTAssertEqual(store.preferences, expected)
+    }
+
     func testFavoritesAreLocalAbsoluteAndUnique() {
         let store = Store(defaults)
         store.favorites = [URL(fileURLWithPath: "/a/../b"), URL(fileURLWithPath: "/b/")] + [URL(string: "https://example.com/c")].compactMap { $0 }

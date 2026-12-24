@@ -9,7 +9,7 @@ extension FilePaneController {
     var emptyDescription: String {
         switch (session.load, lens) {
         case (.loading, _) where isOpening: "폴더를 읽는 중…"
-        case (.failed, _): "폴더를 열 수 없습니다"
+        case (.failed(let url, _), _) where url.path == session.url.path: "폴더를 열 수 없습니다"
         case (_, .search(_, .running)): "검색 중…"
         case (_, .search(_, .failed)): "검색하지 못했습니다"
         case (_, .search(let query, _)) where query.isEmpty: "찾을 말을 입력하세요"

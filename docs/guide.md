@@ -2,7 +2,7 @@
 
 [한국어](guide.ko.md) | [Back to the README](../README.md)
 
-How the commands, shortcuts, and settings work. Menu names are shown in Korean, as they appear in the app.
+How the commands, shortcuts, and settings work. Menu names are shown in Korean, as they appear in the app, with a translation where they first appear. The menus are **파일** (File), **편집** (Edit), **이동** (Go), **보기** (View), and **창** (Window).
 
 - [Install from a DMG](#install-from-a-dmg)
 - [Allow access to folders](#allow-access-to-folders)
@@ -36,91 +36,130 @@ The Trash and iCloud Drive can need **Full Disk Access**. When you open one of t
 
 ## Browse folders
 
-The **focused list** receives keyboard commands and file operations. Click a list or its path field to give it focus.
+The **focused list** receives keyboard commands and file operations. Click a list or its path field to give it focus. Menus, buttons, and shortcuts are available under the same conditions. Shortcuts also work while a Korean input source is on.
 
-Buttons above the lists expose New Folder, Cut, Copy, Paste, Rename, Trash, Quick Look, and Search Subfolders. They follow the focused list and enable according to selection and operation state. File actions are disabled during rename; creation and paste buttons are disabled in search results.
+### Move around
 
 | Shortcut | Action |
 |---|---|
-| Command-L, Control-L, or Option-D | Edit the path. |
-| Return in the path field | Open the typed path or the selected folder candidate. |
-| Return or Command-Down Arrow in the list | Open the selection. |
-| Backspace, Command-[, or Option-Left Arrow | Go back. |
+| Return, Command-Down Arrow, or Command-O | Open the selection. |
+| Backspace (Delete on a Mac keyboard), Command-[, or Option-Left Arrow | Go back. |
 | Command-] or Option-Right Arrow | Go forward. |
 | Command-Up Arrow or Option-Up Arrow | Open the parent folder and select the folder you left. |
-| Command-Shift-period | Show or hide hidden items. |
-| Command-R or Control-R | Refresh the current list and expanded sidebar folders. |
+| Command-Shift-H, D, O, U | Go to the home folder, Desktop, Documents, Applications. |
+| Command-Option-L | Go to Downloads. |
+| Command-R, Control-R, or F5 | Refresh. While two lists are shown, F5 copies to the other list instead. |
+
+On a Mac keyboard, hold **fn** for keys such as F2 and F5. To do without it, turn on **Use F1, F2, etc. keys as standard function keys** in **System Settings > Keyboard > Keyboard Shortcuts… > Function Keys**, or use these keys instead:
+
+| To do this | Without fn |
+|---|---|
+| Rename (F2) | Shift-Return |
+| Filter (F3) | Command-F |
+| Address bar (F4) | Command-L |
+| Refresh (F5) | Command-R |
+| Copy or move to the other list (F5, F6) | Option-5, Option-6 |
+| Full screen (F11) | Control-Command-F |
+
+At first, macOS uses F11 to show the Desktop. To use it here, turn off **Show Desktop** under **Mission Control** in the same **Keyboard Shortcuts…**.
+
+Back and Forward restore the selection, scroll position, and filter for each visit. The back and forward buttons of a mouse and a sideways swipe on a trackpad work too. Right-click the toolbar's back or forward button for a list of the folders you visited. **최근 폴더** (Recent Folders) in the **이동** menu holds the last 20 folders you opened.
+
+Return opens one selected folder or all selected files. In a mixed selection, it opens only the files. The app asks before opening more than 20 files. It does not open multiple selected folders together. A symbolic link or Finder alias to a folder opens that folder in the same list. To look inside a package such as an app, choose **패키지 내용 보기** (Show Package Contents).
+
+If the folder you are viewing is renamed or moved, the list follows it.
+
+### Address bar
+
+Press Command-L, Control-L, Option-D, F4, or Command-Shift-G. Type a path and press Return.
 
 Use `~` for your home folder. The path field lists matching folders as you type. Use the arrow keys to select a candidate, or press Tab to complete the path. Press Return to open it. Esc closes the candidates; press Esc again to cancel path editing.
 
-Back and Forward restore the selection, scroll position, and filter for each visit. Items that no longer exist are not selected.
+Click a folder name in the toolbar to jump to that location. Jumping to an ancestor selects the child folder on the path you left. Clicking the current folder keeps your selection and history.
 
-Expand a sidebar arrow to inspect subfolders without navigating. Click a folder name to open it in the focused list. The tree loads one level at a time in the background and follows the hidden-item setting. It excludes app packages and does not expand symbolic links. A read error appears at the affected location; Refresh retries it.
+### Sidebar
 
-**응용 프로그램** also lists the apps that come with macOS, which are stored in `/System/Applications`.
+The sidebar holds your favorites, common places, and connected disks. Click the arrow before a folder to see its subfolders without leaving the folder you are in. Click a folder name to open it in the focused list.
 
-**iCloud Drive** appears in the sidebar when this Mac uses it. Symbols next to names show items that are only in iCloud, downloading, or uploading. Right-click an item to download it now (**지금 내려받기**) or to remove its local copy (**내려받은 항목 제거**). Selecting an item does not download it; opening or copying it does. The per-app folders that Finder adds to iCloud Drive are not shown.
+**응용 프로그램** (Applications) also lists the apps that come with macOS, which are stored in `/System/Applications`.
 
-External disks, disk images, and network disks have an eject button in the sidebar. **꺼내기** is also in their right-click menu. It ejects every volume on the same device. If a disk is in use, the app says why and leaves it connected.
+**iCloud Drive** appears when this Mac uses it. Symbols next to names show items that are only in iCloud, downloading, or uploading. Right-click an item to download it now (**지금 내려받기**) or to remove its local copy (**내려받은 항목 제거**). Selecting an item does not download it; opening it, copying it, or previewing it with Space does. The per-app folders that Finder adds to iCloud Drive are not shown.
 
-Type the beginning of a name while the list has focus to select a matching visible item, including filtered lists and search results. Copy and Cut preserve the selection and scroll position.
+External disks, disk images, and network disks have an eject button. **꺼내기** (Eject) is also in their right-click menu. It ejects every volume on the same device. If a disk is in use, the app says which app is using it and leaves it connected.
 
-Return opens one selected folder or all selected files. In a mixed selection, it opens only the files. The app asks before opening more than 20 files. It does not open multiple selected folders together. A symbolic link or Finder alias to a folder opens that folder in the same list.
+### Favorites
 
-Click a folder name below the address field to jump to that location. Jumping to an ancestor selects the child folder on the path you left. Clicking the current folder keeps your selection and history.
+1. Open a folder in the focused list.
+2. Choose **현재 폴더를 즐겨찾기에 추가** (Add Current Folder to Favorites) in the **파일** menu or in the right-click menu of empty space. To add folders you have selected, choose **선택한 폴더를 즐겨찾기에 추가** (Add Selected Folders to Favorites) in the **파일** menu or **즐겨찾기에 추가** (Add to Favorites) in the right-click menu.
+3. Click the new favorite in the sidebar to open that folder.
+
+You can also drag folders to **즐겨찾기** (Favorites) in the sidebar, and drag favorites to reorder them. Right-click a favorite to remove it or move it up or down. Changes appear in other open windows and remain after restart.
+
+Removing a favorite does not change the folder. Favorites store paths; they do not track folders moved or renamed by another app.
+
+### List and grid
+
+Click a column header to sort by it, and click again to reverse the order. Sort either view from the View menu; choosing the current order again reverses it.
+
+| Shortcut | View |
+|---|---|
+| View > **격자 보기** (Grid View) | Show files as large pictures with names. Choose it again to return to the details list. |
+| Command-Shift-period | Show or hide hidden items. |
+
+The grid works like the list: select, open, rename, drag, and type a name to find it. Each list keeps its own view.
+
+Type the beginning of a name while the list has focus to select a matching item.
 
 ### Filter or search
 
 | Shortcut | Scope |
 |---|---|
-| Command-F or F3 | Filter names in the current folder. |
+| Command-F, Control-F, Control-E, or F3 | Filter names in the current folder. |
 | Command-Shift-F or Control-Shift-F | Search names in the current folder and its subfolders. |
 | Command-Option-F or Control-Option-F | Search the whole Mac with Spotlight. |
 
-For a filter, type part of a name. Only matching items stay in the list. The filter does not search subfolders. Its menu command is **이 폴더에서 이름 거르기**.
+For a filter, type part of a name. Only matching items stay in the list. The filter does not search subfolders.
 
-For a search, choose **하위 폴더에서 이름 검색** or press Command-Shift-F. Results show each item's original location. Right-click a result and choose **원래 폴더에서 보기** to open its folder and select it.
+Each result of a subfolder search shows its original location. Right-click a result and choose **원래 폴더에서 보기** (Show in Its Folder) to open its folder and select it. You can open items, move them, and send them to the Trash right from the results. They are not one folder, so you cannot create or paste items there, but you can right-click a folder among them to paste into it. The search does not look inside app packages or follow symbolic links.
 
-To search the whole Mac, choose **내 Mac** next to the search field. It finds items that contain every word, in their names or contents. Narrow the results by kind and date, or search names only. Up to 1,000 results are shown. Places that Spotlight does not index and hidden items are not found; use the subfolder search for those.
+To search the whole Mac, choose **내 Mac** (My Mac) next to the search field. It finds items that contain every word, in their names or contents. Narrow the results by kind and date, or search names only. Up to 1,000 results are shown. Places that Spotlight does not index are not found. Hidden items are found only while hidden items are shown, and only if Spotlight has indexed them. Use the subfolder search for whatever is not indexed.
 
-Subfolder search follows the hidden-item setting. If the starting folder is reached through a symbolic link, search uses its real location. It does not follow links found inside that folder or search inside app packages. You can open a result or perform file operations on the original item.
-
-Press Return in either field to return focus to the list. Press Esc to clear the filter or leave the search. A new query replaces the previous search; leaving the search cancels it. Back and Forward restore the search query and selection. Sorting results preserves the selection without searching the file system again. Changes in the folder do not restart a search; Refresh searches again. If a subfolder cannot be read, accessible results remain visible with the skipped locations and reasons.
+Press Return in either field to go to the list. Press Esc to clear the filter or leave the search. Changes in the folder do not restart a search; Refresh searches again. If subfolders cannot be read, the other results remain visible and the status text at the bottom of the window says how many were skipped. Rest the pointer on it to see where and why.
 
 ### Two lists, tabs, and windows
 
-Choose **양쪽 창** in the View menu or use the toolbar button to show a second list. Each list has its own folder and navigation history. F5 copies the selection to the other list; F6 moves it.
+Choose **양쪽 창** (Two Lists) in the **보기** menu or use the toolbar button to show a second list. Each list has its own folder and navigation history. F5 or Option-5 copies the selection to the other list; F6 or Option-6 moves it. Tab goes to the other list.
 
-Press Command-T or Control-T to open a tab in the same window, or Command-N to open a separate window. Both start in the current folder. Right-click a folder in a list or the sidebar and choose **새 탭에서 열기** to open it in a tab. Control-Tab and Control-Shift-Tab switch tabs. Drag a tab out to make it a window.
+| Shortcut | Action |
+|---|---|
+| Command-T or Control-T | Open a tab. |
+| Command-N or Control-N | Open a window. |
+| Control-Tab, Control-Shift-Tab | Go to the next or previous tab. |
+| Command-W, Control-W, or Control-F4 | Close the current tab. |
+| Command-Shift-W or Option-F4 | Close the window with all its tabs, like the red button. |
+| F11 or Control-Command-F | Turn full screen on or off. |
 
-Each tab has its own lists, selection, file operations, and undo history. The clipboard and favorites are shared.
+New tabs and windows start in the current folder. You can also right-click a folder and choose **새 탭에서 열기** (Open in New Tab). Drag a tab out to make it a window.
 
-Command-W closes the current tab. The red button or Command-Shift-W closes the window with all its tabs. Closing the last window quits the app. Finish or cancel file operations before closing their tab or quitting.
+Each tab has its own lists, selection, queue of file operations, and undo history. All windows share the clipboard and favorites. They also share the preview panel. Sorting and the grid are set for each list, and hidden items for each tab.
 
-### Favorites
-
-1. Open a folder in the focused list.
-2. Choose **현재 폴더를 즐겨찾기에 추가** in the File menu or the right-click menu.
-3. Click the new sidebar shortcut to open that folder.
-
-You can also drag folders to **즐겨찾기** in the sidebar, and drag favorites to reorder them.
-
-Right-click a favorite to open it, remove it, or move it up or down. Changes appear in other open windows and remain after restart.
-
-Adding the same path twice creates only one shortcut. Removing a shortcut does not change the folder. Favorites store paths; they do not track folders moved or renamed by another app.
+Closing the last window quits the app. Finish or cancel file operations before closing their tab or quitting.
 
 ## Inspect files
 
 | Command | Action |
 |---|---|
-| Space or Command-Y | Open or close Quick Look for the selection. |
-| Esc in Quick Look | Close Quick Look. |
-| View > **격자 보기** | Show files as large pictures with names. Choose it again to return to the details list. |
+| Space or Command-Y | Open or close Quick Look for the selection. In the menu it is **미리보기 (Space)** (Preview). |
+| Option-P | Show or hide the preview panel. |
 | Option-Return | Show information about one selected item. |
 
-The grid works like the list: select, open, rename, drag, and type a name to find it. Each list keeps its own view after restart. Sort either view from the View menu; choosing the current order again reverses it.
+While Quick Look is open, the arrow keys go on to the next item, and you can open items, rename them, or move them to the Trash. While you page through several selected items, shortcuts apply only to the one on screen, even Command-C and Command-X. Esc closes Quick Look.
+
+The preview panel appears on the right while one list is shown. It stays hidden in a narrow or low window.
 
 The info sheet shows the name, kind, dates, path, and permissions. It also shows a file's size or a folder's immediate item count. It does not calculate the total size of a folder or change permissions. App and other package sizes come from Spotlight; `—` or a missing size means Spotlight has no record.
+
+In the list, the sizes of apps and other packages come from Spotlight; `—` means Spotlight has no record.
 
 ## Work with files
 
@@ -128,17 +167,20 @@ The info sheet shows the name, kind, dates, path, and permissions. It also shows
 
 | Shortcut or mouse action | Result |
 |---|---|
-| Command-A | Select all visible items. |
-| Shift-click | Select a range. |
+| Command-A or Control-A | Select all visible items. |
+| Command-Shift-A | Select nothing. |
+| Command-Option-A | Invert the selection. |
+| Shift-click or Shift-arrow | Select a range. |
 | Command-click or Control-click | Add or remove one item from the selection. |
-| Right-click or two-finger tap | Open the context menu. |
-| F2 | Rename the selected item. |
-| Command-Shift-N | Create a folder and start editing its name. |
-| Command-Option-N | Create an empty text file and start editing its name. |
+| Drag from empty space | Select the items you pass. In the details list, everything to the right of a name counts as empty, including dates and sizes. An item that is already selected can be dragged from anywhere. |
+| Right-click, two-finger tap, or Shift-F10 | Open the context menu. |
+| F2 or Shift-Return | Rename the selected item. |
+| Command-Shift-N or Control-Shift-N | Create a folder and start editing its name. |
+| Command-Option-N or Control-Option-N | Create an empty text file and start editing its name. |
 
-Control-click changes the selection; it does not open the menu. While renaming a file, the app selects the name without its extension. Folder names and dotfile names are selected in full.
+Control-click changes the selection; it does not open the menu. When you start to rename a file, its name is selected without the extension.
 
-New items start with the names `새 폴더` and `새 텍스트 문서.txt`. If a name is already in use, the app adds a number.
+Right-click the list for **새로 만들기** (New), which creates items in the current folder.
 
 ### Copy, move, and drag
 
@@ -146,19 +188,18 @@ New items start with the names `새 폴더` and `새 텍스트 문서.txt`. If a
 |---|---|
 | Command-C, then Command-V | Copy the selection into the focused list's folder. |
 | Command-X, then Command-V | Move the selection into the focused list's folder. |
-| Esc in the list | Cancel a cut after any active filter or search is cleared. The clipboard still contains the files for copying. |
-| F5 | Copy to the other list. |
-| F6 | Move to the other list. |
+| Esc in the list | Close the filter or search, if there is one. Otherwise cancel a cut; the clipboard still contains the files for copying. |
+| Command-Shift-C or Control-Shift-C | Copy the paths of the selection as text. |
+| F5 or Option-5 | With two lists, copy to the other list. |
+| F6 or Option-6 | With two lists, move to the other list. |
 
-F5 and F6 require two visible lists. The same commands are in the Edit menu and the right-click menu, with the destination folder name.
+Finder and IHateFinder use the system file clipboard. Files copied from another app are pasted as copies, not moves. To paste into a folder of the list, right-click it.
 
-Finder and IHateFinder use the system file clipboard. Files copied from another app are pasted as copies, not moves.
-
-Drag items onto a folder, the other list, or a sidebar folder. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
+Drag items onto a folder, the other list, or the sidebar. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
 
 Copying an item into its own folder makes a numbered duplicate without asking. If a name is already in use in another folder, choose one option:
 
-- **바꾸기** (Replace): replace the destination item and send the old item to the Trash. On a disk without a Trash, the old item stays next to the new one with a numbered name, and the app says so.
+- **바꾸기** (Replace): replace the destination item and send the old item to the Trash. A folder is replaced as a whole. On a disk without a Trash, the old item stays next to the new one with a numbered name, and the app says so.
 - **건너뛰기** (Skip): leave that item unchanged.
 - **둘 다 유지** (Keep both): give the incoming item a numbered name.
 
@@ -168,31 +209,35 @@ The conflict dialog shows both paths, types, sizes, and modification times. Repl
 
 During a transfer, the app shows the current item and item count. It shows byte progress when the amount of data is known. If the destination lacks space, the app says so before it starts.
 
-You can keep working during a transfer. Copies, moves, compression, emptying the Trash, and undo run one at a time in each tab, in the order you started them. New items, renaming, and moving to the Trash do not wait. Items that a running or waiting operation uses cannot be moved, renamed, or trashed until it ends.
+You can keep working during a transfer. Long operations such as copies, moves to another disk, and compression run one at a time in each tab, in the order you started them. New items, renaming, moving to the Trash, and moves within a disk do not wait. Items that a running or waiting operation uses cannot be renamed or trashed until it ends. If it copies or compresses them, you can still move them in the same tab, and the move waits for its turn. In another tab, such a move is refused. If it moves them, no other operation can use them until it ends.
 
-When there is more than one operation, click **작업 N개** in the status bar to see and cancel each of them. When an operation ends, its results are selected only if you have not gone elsewhere or selected something else.
+When there is more than one operation, click **작업 N개** (N Operations) in the status bar to see and cancel each of them. When an operation ends, its results are selected only if you have not gone elsewhere or selected something else.
 
-Click **취소** to cancel. Completed items stay complete. Unfinished copies are cleaned up without replacing the original files. If cleanup or recovery fails, the result shows the remaining file locations.
+Click **취소** (Cancel) to cancel. Completed items stay complete. Unfinished copies are cleaned up without changing the original files. If cleanup or recovery fails, the result shows the remaining file locations.
 
 If one item fails, the others go on. The operation stops when the disk is full or disconnected. The result distinguishes completed, skipped, failed, cancelled, and unprocessed items.
 
 Moves to another disk check the original before and after copying, then send it to the Trash. While it is there, its disk gains no free space. If the original or anything in it changed or cannot be verified, or if its disk has no Trash, the original stays in place and the result says where the files are and why. Copying or moving a folder into itself is rejected even through a symbolic link.
 
-Locked items cannot be moved, renamed, replaced, or sent to the Trash. The app leaves them as they are and says so; unlock them in Finder first. Emptying the Trash also deletes locked items.
+Emptying the Trash also deletes locked items.
 
 Where supported, copies on the same APFS volume use clones. These copies initially share data blocks; later edits can require more disk space.
 
 ### Trash and undo
 
-Press Command-Delete or fn-Delete to move the selection to the Trash. Backspace alone goes back. Emptying the Trash is the only way the app deletes files permanently. If a disk does not support Trash, the app reports the problem instead.
+Press Command-Delete, fn-Delete, or Control-D to move the selection to the Trash. The Delete key of a Mac keyboard is Backspace, so on its own it goes back. If a disk does not support the Trash, the app reports the problem and deletes nothing.
 
-Click **휴지통** in the sidebar to see what is in the Trash, including the Trash of connected disks. Drag items there to send them to the Trash. To take an item out, cut and paste it or drag it to a folder.
+Click **휴지통** (Trash) in the sidebar to see what is in the Trash, including the Trash of connected disks. Drag items there to send them to the Trash. To take an item out, cut and paste it or drag it to a folder.
 
-Choose **휴지통 비우기** in the File menu, press Command-Shift-Delete, or click **비우기** while viewing the Trash to delete its contents. The app shows how many items will be deleted, including hidden ones and those on connected disks, and asks first. It deletes only the items it counted. You cannot undo this.
+Choose **휴지통 비우기…** (Empty Trash) in the **파일** menu, press Command-Shift-Delete, or click **비우기** (Empty) while viewing the Trash to delete its contents. The app shows how many items will be deleted, including hidden ones and those of connected disks, and asks first. It deletes only the items it counted. You cannot undo this. There is no command that deletes items outside the Trash for good.
 
-Command-Z or Control-Z undoes the last file operation in the current tab. Supported operations are Trash, rename, move, copy, create, and compress. Each tab keeps up to 50 operations. Closing that tab discards its history. Undo waits until running operations end.
+| Shortcut | Action |
+|---|---|
+| Command-Z or Control-Z | Undo the last file operation. |
 
-Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the undo history. Resolve the problem, then press Command-Z again. Items already restored are not repeated.
+You can undo moving to the Trash, renaming, moving, copying, creating items, and compressing. Each tab keeps up to 50 operations. Closing that tab discards its history. Undo waits until running operations end.
+
+Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the history. Resolve the problem, then press Command-Z again.
 
 Undoing a move across disks keeps edits made after the move. If the app cannot verify an item, or the path now contains a different item, it skips that item and explains why.
 
@@ -202,28 +247,36 @@ File operations have no Redo command. In a text field, Undo and Redo apply to ty
 
 The right-click menu also provides:
 
-- **다른 앱으로 열기**: choose an app that can open the selected items.
-- **압축**: create a ZIP archive from one selected item without overwriting an existing archive. You can cancel the operation or undo it afterward.
-- **공유…** and **AirDrop으로 보내기**: send the selected items with the macOS share menu or AirDrop. Both are also in the File menu.
-- **경로 복사**: copy full paths as text. This replaces the clipboard contents and cancels any cut state.
-- **정보 보기**: open the info sheet for one item.
-- **터미널에서 열기**: open Terminal for the selected folder or the current location. For a search result, it uses the original location.
+- **다른 앱으로 열기** (Open With): choose an app that can open the selected items. **항상 이 앱으로 열기** (Always Open With) changes the default app for that type.
+- **원본 위치 보기** (Show Original): go to the folder a link leads to.
+- **공유…** (Share) and **AirDrop으로 보내기** (Send with AirDrop): send the selected items with the macOS share menu or AirDrop. Both are also in the **파일** menu.
+- **압축** (Compress): create a ZIP archive from one selected item without overwriting an existing archive. You can cancel the operation or undo it afterward.
+- **경로 복사** (Copy Path): copy full paths as text. This replaces the clipboard contents and cancels any cut state.
+- **터미널에서 열기** (Open in Terminal): open a terminal in the selected folder or the current location. To use another terminal app, choose it under **터미널로 쓸 앱** (Terminal App) in the app menu.
+
+**Finder에서 열기** (Open in Finder) in the **파일** menu opens the one selected folder, or the current folder, in Finder. Use it for the things IHateFinder does not do.
 
 If Open, Open With, or Open in Terminal fails, the app shows the affected path and the reason.
 
 ### Control-key alternatives
 
-When the list has focus, Control can replace Command for C, X, V, A, L, F, Z, Shift-N, Option-N, and Shift-period.
+When the list has focus, Control works with these keys:
 
-In a text field, Command and Control both support C, X, V, A, and Z. Add Shift to Command-Z or Control-Z to redo typing.
+- C, X, V, A, Z, Y, D, L, F, E, N, T, W, R, Tab, F4
+- With Shift: Z, C, N, F, Tab, period, 1–6
+- With Option: N, F
+
+Control-D moves the selection to the Trash.
+
+In a text field, Command and Control both support C, X, V, A, and Z. Command-Shift-Z, Control-Shift-Z, and Control-Y redo typing. Home and End go to the beginning and end of the line.
 
 ## Folder updates and restart
 
-Folder reads run in the background. Changes made by other apps refresh the list. Existing selections remain on the same files; deleted files leave the selection. If the folder you are viewing is renamed or moved, the list follows it.
+Folder reads run in the background. Changes made by other apps refresh the list. Existing selections remain on the same files; deleted files leave the selection.
 
-On restart, the app reopens every window and tab that was open when you quit, with their positions and sizes. Each tab keeps its two folder paths, sort settings, hidden-item settings, and two-list setting. If a window's screen is no longer connected, it opens in the middle.
+On restart, the app reopens every window and tab that was open when you quit, with their positions and sizes. Each tab keeps its two folder paths, sort settings, hidden-item settings, view, and two-list setting. If a window's screen is no longer connected, it opens in the middle.
 
-If a saved folder is unavailable, the app tries your home folder, then the temporary folder. It shows the failed path and the reason. Cut state, transfer jobs, and file undo history are not restored.
+If a saved folder is unavailable, the app tries your home folder, then the temporary folder. It shows the failed path and the reason. Cut state, transfers, and the undo history are not restored.
 
 ## Use as the default file viewer
 

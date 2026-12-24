@@ -8,16 +8,15 @@ enum Confirmation: Equatable {
     case fullDiskAccess(String)
     case emptyTrash(Int)
 
-    private var question: (message: String, action: String) {
+    private var question: (message: String, info: String, action: String) {
         switch self {
-        case .openFiles(let count): ("파일 \(count)개를 모두 여시겠습니까?", "열기")
-        case .openTabs(let count): ("폴더 \(count)개를 각각 새 탭으로 여시겠습니까?", "열기")
+        case .openFiles(let count): ("파일 \(count)개를 모두 여시겠습니까?", "", "열기")
+        case .openTabs(let count): ("폴더 \(count)개를 각각 새 탭으로 여시겠습니까?", "", "열기")
         case .fullDiskAccess(let place):
-            ("""
-             \(place)을(를) 볼 권한이 없습니다.
-             시스템 설정의 ‘전체 디스크 접근 권한’에서 IHateFinder를 켜고 앱을 다시 실행하십시오. 지금 설정을 여시겠습니까?
-             """, "설정 열기")
-        case .emptyTrash(let count): ("휴지통에 있는 항목 \(count)개를 영구히 지우시겠습니까?\n숨김 항목을 포함한 개수입니다. 지운 항목은 되돌릴 수 없습니다.", "비우기")
+            ("\(place)을(를) 볼 권한이 없습니다.",
+             "시스템 설정의 ‘전체 디스크 접근 권한’에서 IHateFinder를 켜고 앱을 다시 실행하십시오. 지금 설정을 여시겠습니까?", "설정 열기")
+        case .emptyTrash(let count):
+            ("휴지통에 있는 항목 \(count)개를 영구히 지우시겠습니까?", "숨김 항목을 포함한 개수입니다. 지운 항목은 되돌릴 수 없습니다.", "비우기")
         }
     }
 
@@ -25,7 +24,7 @@ enum Confirmation: Equatable {
     @MainActor
     func dialog() -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = question.message
+        (alert.messageText, alert.informativeText) = (question.message, question.info)
         let accept = alert.addButton(withTitle: question.action)
         alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
         if case .emptyTrash = self {
@@ -38,7 +37,7 @@ enum Confirmation: Equatable {
 }
 
 extension BrowserWindowController {
-    func alert(_ message: String, details: String? = nil) {
+    func alert(_ message: String, details: String? = nil, offer: (title: String, action: () -> Void)? = nil) {
         let alert = NSAlert()
         alert.messageText = message
         if let details {
@@ -50,7 +49,12 @@ extension BrowserWindowController {
             scroll.documentView = text
             alert.accessoryView = scroll
         }
-        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        if let offer {
+            alert.addButton(withTitle: "확인")
+            alert.addButton(withTitle: offer.title)
+        }
+        let answer = { (response: NSApplication.ModalResponse) in if response == .alertSecondButtonReturn { offer?.action() } }
+        if let window { alert.beginSheetModal(for: window, completionHandler: answer) } else { answer(alert.runModal()) }
     }
 
     /// Asks once per name clash; "apply to the rest" answers the remaining clashes of the operation.

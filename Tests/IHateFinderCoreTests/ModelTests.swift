@@ -45,6 +45,19 @@ final class ModelTests: XCTestCase {
         guard case .open(_, false) = OpenPlan((1...20).map { entry("f\($0)") }) else { return XCTFail("20 files open directly") }
     }
 
+    func testAnAppIsShownByTheNameTheSystemGivesIt() throws {
+        let calculator = try XCTUnwrap(FileEntry(URL(fileURLWithPath: "/System/Applications/Calculator.app"), includeHidden: false))
+        XCTAssertEqual(calculator.name, "Calculator.app")
+        XCTAssertTrue(calculator.isPackage)
+        XCTAssertFalse(calculator.isDirectory)
+        XCTAssertFalse(calculator.title.hasSuffix(".app"), "the end of its name says nothing: \(calculator.title)")
+    }
+
+    func testSmallSizesAreGivenOnce() {
+        XCTAssertFalse(sizeText(999).contains("("))
+        XCTAssertTrue(sizeText(1_234_567).hasSuffix("(\(1_234_567.formatted())바이트)"))
+    }
+
     func testPermissionText() {
         XCTAssertEqual(permissionText(0o755), "rwxr-xr-x (755)")
         XCTAssertEqual(permissionText(0o100_640), "rw-r----- (640)")
@@ -71,7 +84,7 @@ final class ModelTests: XCTestCase {
         XCTAssertNil(folderRows["크기"])
         let fileRows = Dictionary(uniqueKeysWithValues: infoRows(file))
         XCTAssertEqual(fileRows["권한"], "rw-r----- (640)")
-        XCTAssertTrue(fileRows["크기"]?.hasSuffix("(5바이트)") == true)
+        XCTAssertEqual(fileRows["크기"], sizeText(5))
         XCTAssertEqual(infoRows(folder.appendingPathComponent("missing")).last?.1, "정보를 읽지 못했습니다.")
     }
 

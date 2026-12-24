@@ -1,9 +1,10 @@
 import AppKit
 import IHateFinderCore
 
-/// User commands. Each acts on the focused pane; file changes all go through `run(_:)`.
+/// Commands that change files. Each acts on the focused pane; the changes all go through `run(_:)`.
 extension BrowserWindowController {
-    // MARK: File commands
+    /// The folder a menu item was made for, such as the one under the pointer; without one a command acts on the pane.
+    func place(of sender: Any?) -> URL? { (sender as? NSMenuItem)?.representedObject as? URL }
 
     func transfer(_ urls: [URL], to folder: URL, move: Bool, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
         if move, focused.session.ops.isInTrash(folder) { return moveToTrash(urls) }
@@ -14,12 +15,18 @@ extension BrowserWindowController {
         }
         (operation.items, operation.destination, operation.changesItems) = (urls, folder, move)
         (operation.selectsResults, operation.finish) = (true, finish)
+        // Moving within a disk only changes names, so it does not have to wait until a long copy is done.
+        let (ops, sources) = (focused.session.ops, Set(urls.map { $0.deletingLastPathComponent() }))
+        if move { operation.isFast = { sources.allSatisfy { ops.sameVolume($0, folder) } } }
         run(operation)
     }
 
     @objc func paste(_ sender: Any?) {
+        let folder = place(of: sender) ?? focused.session.url
         guard let contents = clipboard.read() else { return }
-        transfer(contents.urls, to: focused.session.url, move: contents.isCut) { [clipboard] outcomes in
+        transfer(contents.urls, to: folder, move: contents.isCut) { [clipboard] outcomes in
+            // Where the files are already, pasting only ends the cut.
+            if outcomes.allSatisfy({ $0.destination == $0.source }) { return clipboard.release(contents) }
             clipboard.consume(outcomes.compactMap { $0.destination == nil ? nil : $0.source }, from: contents)
         }
     }
@@ -27,33 +34,41 @@ extension BrowserWindowController {
     @objc func copyToOther() { transfer(focused.selectedURLs, to: other.session.url, move: false) }
     @objc func moveToOther() { transfer(focused.selectedURLs, to: other.session.url, move: true) }
 
-    @objc func newFolder() { create(folder: true) }
-    @objc func newTextFile() { create(folder: false) }
+    /// F5 copies across where there is another pane, and otherwise means what it does in Explorer.
+    @objc func copyOrRefresh() {
+        guard dual else { return refresh() }
+        if canPerform(#selector(copyToOther)) { copyToOther() }
+    }
 
-    private func create(folder: Bool) {
-        let (pane, parent) = (focused, focused.session.url)
+    // MARK: Making new items
+
+    @objc func newFolder(_ sender: Any? = nil) { create(folder: true, in: place(of: sender)) }
+    @objc func newTextFile(_ sender: Any? = nil) { create(folder: false, in: place(of: sender)) }
+
+    /// Starts renaming what was made. A folder that is not on screen is opened for that.
+    private func create(folder: Bool, in place: URL?) {
+        let (pane, parent, origin) = (focused, place ?? focused.session.url, focused.session.url)
         let operation = FileOperation("새로 만들기", undo: "새로 만들기") { ops, _, _ in [ops.create(folder: folder, in: parent)] }
         (operation.items, operation.isQuick) = ([parent], true)
         operation.finish = { outcomes in
-            guard let made = outcomes.first?.destination, pane.session.url == parent else { return }
-            pane.reveal(made, rename: true)
+            guard let made = outcomes.first?.destination, pane.session.url == origin else { return }
+            pane.name(made)
         }
         run(operation)
     }
+
+    // MARK: Trash and names
 
     @objc func trash() { moveToTrash(focused.selectedURLs) }
 
-    private func moveToTrash(_ urls: [URL]) {
+    func moveToTrash(_ urls: [URL]) {
         let operation = FileOperation("\(FileOperation.name(urls)) 휴지통으로 보내기", undo: "휴지통으로 보내기") { ops, _, _ in ops.trash(urls) }
         (operation.items, operation.changesItems, operation.isQuick) = (urls, true, true)
-        run(operation)
-    }
-
-    func rename(_ url: URL, to name: String) {
-        let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, _, resolve in
-            ops.rename(url, to: name, resolve: resolve)
+        // Finder can ask for a password where this app is refused.
+        operation.offer = { [weak self] outcomes in
+            guard let self, let refused = outcomes.first(where: { $0.label == "실패" }) else { return nil }
+            return ("Finder에서 폴더 열기", { self.launch(.finder(refused.source.deletingLastPathComponent())) })
         }
-        (operation.items, operation.changesItems, operation.isQuick, operation.selectsResults) = ([url], true, true, true)
         run(operation)
     }
 
@@ -64,16 +79,18 @@ extension BrowserWindowController {
         run(operation)
     }
 
-    /// Undoes the last file operation. Steps blocked by an occupied or missing place stay on top to try again.
-    @objc func undoFileOperation() {
-        guard canPerform(#selector(undoFileOperation)), let entry = undoStack.popLast() else { return }
-        let operation = FileOperation("실행 취소: \(entry.title)", undo: nil) { ops, job, _ in ops.undo(entry.steps, job: job) }
-        (operation.items, operation.changesItems, operation.selectsResults) = (entry.steps.map(\.item), true, true)
-        operation.finish = { [weak self] outcomes in
-            let retry = outcomes.compactMap(\.retry)
-            if !retry.isEmpty { self?.undoStack.append(UndoEntry(title: entry.title, steps: retry.reversed())) }
+    /// `selects` the item again under its new name, as long as nobody chooses another one.
+    func rename(_ url: URL, to name: String, selects: Bool = true) {
+        let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, _, resolve in
+            ops.rename(url, to: name, resolve: resolve)
         }
+        (operation.items, operation.changesItems, operation.isQuick, operation.selectsResults) = ([url], true, true, selects)
         run(operation)
+    }
+
+    @objc func beginRename() {
+        window?.makeFirstResponder(focused.list)
+        focused.beginRename()
     }
 
     // MARK: iCloud and sharing
@@ -101,178 +118,11 @@ extension BrowserWindowController {
         if !clipboard.write(focused.selectedURLs, cut: cut) { alert("클립보드에 파일을 기록하지 못했습니다.") }
     }
 
-    /// Paths as text, one per line. This replaces copied files and ends a cut.
-    @objc func copyPath() {
-        if !clipboard.write(text: focused.selectedURLs.map(\.path).joined(separator: "\n")) { alert("클립보드에 경로를 기록하지 못했습니다.") }
-    }
-
-    // MARK: Opening
-
-    @objc func openSelection() {
-        let (pane, folder, selection) = (focused, focused.session.url, focused.selection)
-        guard selection.contains(where: \.isLink) else { return carryOut(OpenPlan(selection), in: pane) }
-        // Following a link can wait on a slow disk.
-        background({ selection.map(\.followed) }, then: { [weak self] result in
-            guard pane.session.url == folder, case .success(let entries) = result else { return }
-            self?.carryOut(OpenPlan(entries), in: pane)
-        })
-    }
-
-    private func carryOut(_ plan: OpenPlan?, in pane: FilePaneController) {
-        switch plan {
-        case .enter(let url): pane.navigate(to: url)
-        case let .open(urls, ask): if !ask || confirm(.openFiles(urls.count)) { launch(.files(urls)) }
-        case .refuse(let message): alert(message)
-        case nil: break
-        }
-    }
-
-    @objc func openWith(_ sender: NSMenuItem) {
-        if let app = sender.representedObject as? URL { launch(.app(app, focused.selectedURLs)) }
-    }
-
-    /// At the one selected folder, else at the folder shown.
-    @objc func openInTerminal() {
-        let selection = focused.selection
-        launch(.terminal(selection.count == 1 && selection[0].isDirectory ? selection[0].url : focused.session.url))
-    }
-
-    func systemLaunch(_ launch: Launch) {
-        let report: @Sendable (URL, Error?) -> Void = { [weak self] url, error in
-            guard let error else { return }
-            DispatchQueue.main.async { self?.alert("‘\(url.lastPathComponent)’을(를) 열지 못했습니다.\n\(url.path)\n\(error.localizedDescription)") }
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
-        switch launch {
-        case .files(let urls):
-            urls.forEach { url in NSWorkspace.shared.open(url, configuration: configuration) { _, error in report(url, error) } }
-        case let .app(app, urls):
-            NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: configuration) { _, error in report(app, error) }
-        case .fullDiskAccess:
-            let settings = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
-            settings.map { url in NSWorkspace.shared.open(url, configuration: configuration) { _, error in report(url, error) } }
-        case .share(let urls):
-            let picker = NSSharingServicePicker(items: urls)
-            sharing = picker
-            picker.show(relativeTo: focused.selectionFrame, of: focused.list, preferredEdge: .maxY)
-        case .airDrop(let urls):
-            guard let airDrop = NSSharingService(named: .sendViaAirDrop), airDrop.canPerform(withItems: urls) else {
-                return alert("AirDrop을 쓸 수 없습니다. Wi-Fi와 Bluetooth가 켜져 있는지 확인하십시오.")
-            }
-            airDrop.perform(withItems: urls)
-        case .terminal(let folder):
-            guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
-                return alert("터미널 앱을 찾을 수 없습니다. /System/Applications/Utilities/Terminal.app을 확인해 주세요.")
-            }
-            NSWorkspace.shared.open([folder], withApplicationAt: terminal, configuration: configuration) { _, error in report(folder, error) }
-        }
-    }
-
-    @objc func showInfo() {
-        guard let url = focused.selectedURLs.first else { return }
-        let alert = NSAlert()
-        alert.messageText = url.lastPathComponent
-        alert.icon = NSWorkspace.shared.icon(forFile: url.path)
-        alert.addButton(withTitle: "닫기")
-        let rows = Studio.column([Studio.label("읽는 중…")]).size(width: 460)
-        alert.accessoryView = rows
-        background({ infoRows(url) }, then: { result in
-            rows.setViews((try? result.get())?.map { label, value in
-                let detail = Studio.label(value, color: Studio.ink)
-                detail.isSelectable = true
-                detail.lineBreakMode = .byCharWrapping
-                return Studio.row([Studio.label(label, font: Studio.headerFont).size(width: 72), detail], spacing: 12)
-            } ?? [], in: .top)
-        })
-        if let window { alert.beginSheetModal(for: window) }
-    }
-
-    @objc func preview() {
-        window?.makeFirstResponder(focused.list)
-        focused.toggleQuickLook()
-    }
-
-    // MARK: Navigation and view
-
-    func open(_ url: URL) {
-        focused.navigate(to: url)
-        window?.makeFirstResponder(focused.list)
-    }
-
-    @objc func goBack() { focused.session.goBack() }
-    @objc func goForward() { focused.session.goForward() }
-    @objc func goUp() { focused.goUp() }
-    @objc func focusPath() { focused.focusPath() }
-    @objc func find() { focused.showFilter() }
-    @objc func search() { focused.showSearch() }
-    @objc func revealOriginal() { focused.revealOriginal() }
-    @objc func searchMac() { focused.showMacSearch() }
-    @objc func toggleGrid() {
-        focused.setGrid(!focused.isGrid)
-        onChange?()
-    }
-
-    static let sorts: [Selector: SortColumn] = [
-        #selector(sortByName): .name, #selector(sortByModified): .modified, #selector(sortByKind): .kind, #selector(sortBySize): .size,
-    ]
-    @objc func sortByName() { focused.sort(by: .name) }
-    @objc func sortByModified() { focused.sort(by: .modified) }
-    @objc func sortByKind() { focused.sort(by: .kind) }
-    @objc func sortBySize() { focused.sort(by: .size) }
-    @objc func toggleDual() { setDual(!dual) }
-
-    @objc func beginRename() {
-        window?.makeFirstResponder(focused.list)
-        focused.beginRename()
-    }
-
-    @objc func refresh() {
-        focused.refresh()
-        tree.refresh()
-    }
-
-    @objc func toggleHidden() {
-        let hidden = !focused.session.includeHidden
-        [left, right].forEach { $0.session.includeHidden = hidden }
-        reload()
-    }
-
-    /// Another app asked to show a folder, or a file in its folder. Navigation and selection only.
-    func handle(_ request: OpenRequest) {
-        window?.deminiaturize(nil)
-        showWindow(nil)
-        NSApp.activate()
-        switch request {
-        case .failure(let message): alert(message)
-        case .folder(let url): open(url)
-        case .reveal(let url):
-            open(url.deletingLastPathComponent())
-            focused.reveal(url, rename: false)
-        }
-    }
-
-    // MARK: Favorites
-
-    @objc func addFavorite() {
-        setFavorites(favorites + [focused.session.url])
-    }
-
-    @objc func openFavorite(_ sender: NSMenuItem) {
-        (sender.representedObject as? URL).map(open)
-    }
-
-    @objc func removeFavorite(_ sender: NSMenuItem) {
-        setFavorites(favorites.filter { $0 != sender.representedObject as? URL })
-    }
-
-    @objc func moveFavoriteUp(_ sender: NSMenuItem) { moveFavorite(sender, by: -1) }
-    @objc func moveFavoriteDown(_ sender: NSMenuItem) { moveFavorite(sender, by: 1) }
-
-    private func moveFavorite(_ sender: NSMenuItem, by offset: Int) {
-        guard let url = sender.representedObject as? URL, let index = favorites.firstIndex(of: url),
-              favorites.indices.contains(index + offset) else { return }
-        var reordered = favorites
-        reordered.swapAt(index, index + offset)
-        setFavorites(reordered)
+    /// Paths as text, one per line; of the open folder when nothing is selected. This replaces copied files and ends a cut.
+    @objc func copyPath(_ sender: Any? = nil) {
+        let urls = place(of: sender).map { [$0] } ?? (focused.selectedURLs.isEmpty ? [focused.session.url] : focused.selectedURLs)
+        // Other programs show names spelled in pieces letter by letter.
+        let text = urls.map(\.path.precomposedStringWithCanonicalMapping).joined(separator: "\n")
+        if !clipboard.write(text: text) { alert("클립보드에 경로를 기록하지 못했습니다.") }
     }
 }

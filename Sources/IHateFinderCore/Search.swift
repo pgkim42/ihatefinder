@@ -24,6 +24,7 @@ private func walk(_ start: URL, for query: String, includeHidden: Bool, job: Fil
     var entries: [FileEntry] = []
     while !job.isCancelled, let url = walker.nextObject() as? URL {
         guard url.lastPathComponent.localizedStandardContains(query) else { continue }
+        if url.lastPathComponent.hasPrefix("._"), isSidecar(url.path) { continue }
         do {
             if let entry = try FileEntry(url, includeHidden: includeHidden) { entries.append(entry) }
         } catch {

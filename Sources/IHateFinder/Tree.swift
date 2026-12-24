@@ -53,7 +53,7 @@ final class TreeNode {
 final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     typealias Loader = @Sendable (URL, Bool) throws -> [(url: URL, expandable: Bool)]
 
-    let outline = NSOutlineView()
+    let outline = SidebarView()
     private let disk = Studio.label("", font: .systemFont(ofSize: 12, weight: .semibold), color: Studio.ink)
     private let capacity = Studio.label("")
     private let usage = NSProgressIndicator()
@@ -156,11 +156,11 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         if let row { outline.selectRowIndexes([row], byExtendingSelection: false) } else { outline.deselectAll(nil) }
     }
 
-    /// The folder under the clicked row, if it has `role` when one is given, for the sidebar menu.
-    func clickedFolder(_ role: TreeNode.Role? = nil) -> URL? {
+    /// The folder that a menu of the sidebar is for: the one under the pointer, or else the selected one.
+    var clickedPlace: (url: URL, role: TreeNode.Role)? {
         let row = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
-        guard case .folder(let url, _, let found, _)? = (outline.item(atRow: row) as? TreeNode)?.kind else { return nil }
-        return role == nil || role == found ? url : nil
+        guard case let .folder(url, _, role, _)? = (outline.item(atRow: row) as? TreeNode)?.kind else { return nil }
+        return (url, role)
     }
 
     @objc private func ejectClicked(_ sender: NSButton) {
@@ -197,10 +197,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     nonisolated static func subfolders(_ url: URL, includeHidden: Bool) throws -> [(url: URL, expandable: Bool)] {
         try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isSymbolicLinkKey],
                                                     options: includeHidden ? [] : [.skipsHiddenFiles])
-            .filter { item in
-                let values = try? item.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-                return values?.isDirectory == true && values?.isPackage != true
-            }
+            .filter(leadsToFolder)
             .map { ($0.standardizedFileURL, (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true) }
             .sorted { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending }
     }
