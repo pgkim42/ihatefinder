@@ -32,13 +32,15 @@ public final class BrowserSession {
         }
     }
 
-    private enum Step { case reload, visit, back, forward }
+    private enum Step: Equatable { case reload, visit, back(Int), forward(Int) }
 
     private struct Request {
         let url: URL
         let step: Step
         var leaving: View?
         var arriving: View?
+        /// Goes to the closest folder above that still exists when this one is gone.
+        var climbs = false
     }
 
     public let ops: FileOps
@@ -57,10 +59,23 @@ public final class BrowserSession {
     public var captureView: (() -> View)?
     private var backStack: [(url: URL, view: View?)] = []
     private var forwardStack: [(url: URL, view: View?)] = []
+    /// Whether the folder is on a server, where every question takes a while.
+    public private(set) var isRemote = false
+    /// Whether the listing just committed holds the same items as the one before it.
+    public private(set) var isSameAsBefore = false
+    /// Off while nobody can see the folder. Whoever shows it again reads it again.
+    public var isWatching = true { didSet { if !isWatching { observer = nil } } }
     private var ticket = 0
+    private var sorting = 0
     private var pending: Request?
     private var changedWhileLoading = false
-    private var observer: DirectoryObserver?
+    /// A folder that keeps changing is not read again before this.
+    private var rest = DispatchTime.now()
+    private var isResting = false
+    private(set) var observer: DirectoryObserver?
+    /// Holds on to the folder itself, so that it can be found under another name.
+    private var handle: FolderHandle?
+    private var id: FileID?
     /// The saved folder and the fallbacks still to try at startup.
     private var restoring: (original: URL, fallbacks: [URL], failure: String?)?
 
@@ -76,8 +91,15 @@ public final class BrowserSession {
     public var isLoading: Bool { pending != nil }
     /// On the way to another place. Reading the same folder again leaves what is shown valid.
     public var isNavigating: Bool { pending.map { $0.step != .reload } ?? false }
+    /// How often someone asked for another place.
+    public private(set) var visits = 0
+    /// Where the session is going, or where it is.
+    public var destination: URL { pending?.url ?? url }
     public var canGoBack: Bool { !backStack.isEmpty }
     public var canGoForward: Bool { !forwardStack.isEmpty }
+    /// Where going back and forward leads, nearest first.
+    public var placesBehind: [URL] { backStack.reversed().map(\.url) }
+    public var placesAhead: [URL] { forwardStack.reversed().map(\.url) }
 
     /// Nil until a listing has been committed, so an unread startup folder never replaces a saved one.
     public var state: PaneState? {
@@ -88,30 +110,53 @@ public final class BrowserSession {
         start(pending ?? Request(url: url, step: .reload))
     }
 
-    public func navigate(to target: URL) {
+    public func navigate(to target: URL) { navigate(to: target, climbs: false) }
+
+    private func navigate(to target: URL, climbs: Bool) {
         let destination = URL(fileURLWithPath: target.standardizedFileURL.path, isDirectory: true)
         let leaving = captureView?()
-        guard destination != url || leaving?.lens.isSearch == true else { return reload() }
+        guard destination != url || leaving?.lens.isSearch == true else {
+            // Coming back to where we are gives up the way elsewhere.
+            return isNavigating && revision > 0 ? start(Request(url: url, step: .reload)) : reload()
+        }
         // Leaving a search for its own folder is still a new visit.
-        start(Request(url: destination, step: .visit, leaving: leaving, arriving: destination == url ? View() : nil))
+        start(Request(url: destination, step: .visit, leaving: leaving, arriving: destination == url ? View() : nil, climbs: climbs))
     }
 
+    /// Goes on from the folder that is being opened, so that pressing twice goes up twice. Skips folders that are gone.
     @discardableResult
     public func goUp() -> Bool {
-        let parent = url.deletingLastPathComponent().standardizedFileURL
-        guard parent != url else { return false }
-        navigate(to: parent)
+        let parent = destination.deletingLastPathComponent().standardizedFileURL
+        guard parent != destination else { return false }
+        // A server that does not answer must not stop the windows, so the disk is asked in the background.
+        navigate(to: parent, climbs: true)
         return true
     }
 
-    public func goBack() {
-        guard let visit = backStack.last else { return }
-        start(Request(url: visit.url, step: .back, leaving: captureView?(), arriving: visit.view))
+    /// Goes back as many visits, all at once.
+    public func goBack(_ count: Int = 1) { go(-count) }
+
+    public func goForward(_ count: Int = 1) { go(count) }
+
+    /// Moves through the visits, on from where a move under way will end. Going back from a folder that is not open yet stays here.
+    private func go(_ count: Int) {
+        let sum = switch pending?.step {
+        case .back(let more): count - more
+        case .forward(let more): count + more
+        case .visit where revision > 0: count < 0 ? count + 1 : count
+        case .visit, .reload, nil: count
+        }
+        guard sum != 0 else { return start(Request(url: url, step: .reload)) }
+        let (visits, count) = (sum < 0 ? backStack : forwardStack, abs(sum))
+        guard visits.count >= count, let visit = visits.suffix(count).first else { return }
+        start(Request(url: visit.url, step: sum < 0 ? .back(count) : .forward(count), leaving: captureView?(), arriving: visit.view))
     }
 
-    public func goForward() {
-        guard let visit = forwardStack.last else { return }
-        start(Request(url: visit.url, step: .forward, leaving: captureView?(), arriving: visit.view))
+    /// The closest folder above that still exists.
+    public nonisolated static func nearestFolder(above url: URL) -> URL {
+        var parent = url.deletingLastPathComponent().standardizedFileURL
+        while parent.path != "/", !FileOps().isFolder(parent) { parent = parent.deletingLastPathComponent().standardizedFileURL }
+        return parent
     }
 
     /// Re-sorts off the main thread without reading the folder again.
@@ -119,61 +164,145 @@ public final class BrowserSession {
         guard sort != self.sort else { return }
         self.sort = sort
         guard !isLoading, revision > 0 else { return reload() }
-        ticket += 1
-        let (ticket, entries) = (ticket, entries)
-        background({ entries.sorted(by: sort) }, then: { [weak self] result in
-            guard let self, ticket == self.ticket, case .success(let sorted) = result else { return }
+        sortAgain()
+    }
+
+    private var order: @Sendable ([FileEntry]) -> [FileEntry] {
+        { [sort] entries in entries.sorted(by: sort) }
+    }
+
+    private func sortAgain() {
+        sorting += 1
+        let (ticket, sorting, entries, order) = (ticket, sorting, entries, order)
+        background({ order(entries) }, then: { [weak self] result in
+            guard let self, ticket == self.ticket, sorting == self.sorting, case .success(let sorted) = result else { return }
             self.entries = sorted
             self.onChange?()
         })
     }
 
+    /// What reading a folder found.
+    private struct Listing: Sendable {
+        let folder: URL
+        let entries: [FileEntry]
+        let isRemote: Bool
+        let isSameAsBefore: Bool
+        let id: FileID?
+        /// Something was written so lately that more of it may follow. The system only says so when that ends.
+        let isGrowing: Bool
+
+        init(_ url: URL, _ ops: FileOps, includeHidden: Bool, before: [FileEntry], order: ([FileEntry]) -> [FileEntry]) throws {
+            // A folder reached through a link is shown at its real path; Foundation does not list a link.
+            folder = URL(fileURLWithPath: url.resolvingSymlinksInPath().path, isDirectory: true)
+            entries = order(try ops.list(folder, includeHidden: includeHidden))
+            isRemote = (try? folder.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false
+            isSameAsBefore = entries == before
+            id = FileID(folder)
+            let now = Date()
+            isGrowing = entries.contains { !$0.isDirectory && (-1...5).contains(now.timeIntervalSince($0.modified)) }
+        }
+    }
+
+    /// Why a folder could not be read.
+    private struct Loss: Error {
+        let message: String
+        /// There is no such folder.
+        let isGone: Bool
+        /// Where the folder on screen is now, when it was moved.
+        let moved: URL?
+
+        init(_ error: Error, _ handle: FolderHandle?, _ ops: FileOps) {
+            message = Problem(error).message
+            isGone = (error as? CocoaError)?.code == .fileReadNoSuchFile
+            moved = isGone ? handle?.url.flatMap { !ops.isInTrash($0) && ops.isFolder($0) ? $0 : nil } : nil
+        }
+    }
+
     private func start(_ request: Request) {
-        if request.step != .reload { restoring = nil; notice = nil }
+        if request.step != .reload { restoring = nil; notice = nil; visits += 1 }
         ticket += 1
         pending = request
-        load = .loading(request.url)
+        // Why another folder could not be opened stays to be read while this one is read again.
+        if request.step != .reload || !hasFailedElsewhere { load = .loading(request.url) }
         onChange?()
-        let (ticket, ops, hidden, sort) = (ticket, ops, includeHidden, sort)
-        let since = FSEventsGetCurrentEventId()
+        let (ticket, ops, hidden, before, order) = (ticket, ops, includeHidden, entries, order)
+        let (since, started) = (FSEventsGetCurrentEventId(), DispatchTime.now())
+        let handle = request.step == .reload && request.url == url ? handle : nil
         background({
-            // A folder reached through a link is shown at its real path; Foundation does not list a link.
-            let folder = URL(fileURLWithPath: request.url.resolvingSymlinksInPath().path, isDirectory: true)
-            return (folder, try ops.list(folder, includeHidden: hidden).sorted(by: sort))
-        }, then: { [weak self] (result: Result<(URL, [FileEntry]), Error>) in
+            let folder = request.climbs && !ops.isFolder(request.url) ? Self.nearestFolder(above: request.url) : request.url
+            do { return try Listing(folder, ops, includeHidden: hidden, before: before, order: order) } catch { throw Loss(error, handle, ops) }
+        }, then: { [weak self] result in
             guard let self, ticket == self.ticket else { return }
             self.pending = nil
             switch result {
-            case let .success((folder, entries)): self.commit(request, at: folder, entries, since: since)
-            case .failure(let error): self.fail(request, Problem(error).message)
+            case .success(let listing): self.commit(request, listing, since: since)
+            case .failure(let error): self.fail(request, error as? Loss ?? Loss(error, nil, ops))
             }
+            // Reading and showing a folder that never stops changing takes a tenth of the time at most.
+            self.rest = .now() + .nanoseconds(Int(min(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds, 300_000_000) * 10))
+            if self.changedWhileLoading { self.folderChanged() }
+            if case .success(let listing) = result, listing.isGrowing { self.lookAgain(after: ticket) }
         })
     }
 
-    private func commit(_ request: Request, at folder: URL, _ entries: [FileEntry], since: FSEventStreamEventId) {
+    /// Shows how far a download is, unless the folder is read again anyway before that.
+    private func lookAgain(after ticket: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, ticket == self.ticket else { return }
+            folderChanged()
+        }
+    }
+
+    private func commit(_ request: Request, _ listing: Listing, since: FSEventStreamEventId) {
+        let folder = listing.folder
         if let restoring, let failure = restoring.failure {
             notice = "이전 폴더 \(restoring.original.path)를 열 수 없습니다: \(failure). 대신 \(folder.path)를 열었습니다."
         }
         restoring = nil
         let left = (url: url, view: request.leaving)
+        // A link can lead to where one is already. That only makes a difference when it ends a search.
+        let (staysHere, endsSearch) = (request.step == .visit && folder == url, request.leaving?.lens.isSearch == true)
         switch request.step {
         case .reload: break
-        case .visit where revision == 0: break
+        case .visit where revision == 0 || (staysHere && !endsSearch): break
         case .visit: backStack.append(left); forwardStack.removeAll()
-        case .back: backStack.removeLast(); forwardStack.append(left)
-        case .forward: forwardStack.removeLast(); backStack.append(left)
+        case .back(let count): Self.move(count, from: &backStack, to: &forwardStack, leaving: left)
+        case .forward(let count): Self.move(count, from: &forwardStack, to: &backStack, leaving: left)
         }
-        if observer == nil || url != folder {
+        if isWatching, observer == nil || url != folder {
             observer = DirectoryObserver(folder, since: since) { [weak self] in self?.folderChanged() }
         }
-        (url, self.entries, arrived, load) = (folder, entries, request.arriving, .idle)
+        // Another folder can have taken the place of the one that was here.
+        if url != folder || listing.id != id { (handle, id) = (FolderHandle(folder), listing.id) }
+        isSameAsBefore = listing.isSameAsBefore && url == folder && revision > 0
+        if request.step != .reload || !hasFailedElsewhere { load = .idle }
+        (url, entries, isRemote) = (folder, listing.entries, listing.isRemote)
+        arrived = request.arriving ?? (staysHere && endsSearch ? View() : nil)
         revision += 1
         onChange?()
-        if changedWhileLoading { folderChanged() }
     }
 
-    private func fail(_ request: Request, _ message: String) {
-        changedWhileLoading = false
+    private var hasFailedElsewhere: Bool {
+        if case .failed(let failed, _) = load { failed.path != url.path } else { false }
+    }
+
+    /// The reason why a visit failed has been seen. A folder that cannot be read itself keeps it.
+    public func dismissFailure() {
+        notice = nil
+        if hasFailedElsewhere { load = .idle }
+    }
+
+    /// The visits passed over change sides as well; the last of them is where the session goes.
+    private static func move(_ count: Int, from: inout [(url: URL, view: View?)], to: inout [(url: URL, view: View?)], leaving: (url: URL, view: View?)) {
+        to.append(leaving)
+        to += from.suffix(count).dropFirst().reversed()
+        from.removeLast(count)
+    }
+
+    private func fail(_ request: Request, _ loss: Loss) {
+        let message = loss.message
+        // A folder that cannot be read is not tried again and again. The one on screen may have changed during a visit elsewhere.
+        if request.step == .reload { changedWhileLoading = false }
         if var restoring {
             restoring.failure = restoring.failure ?? message
             if let next = restoring.fallbacks.first {
@@ -185,13 +314,34 @@ public final class BrowserSession {
             notice = "이전 폴더 \(restoring.original.path)와 대체 폴더를 열 수 없습니다. 위치를 직접 선택해 주세요."
             self.restoring = nil
         }
-        load = .failed(request.url, message)
+        // It can also have been moved to where nobody may read it.
+        if request.step == .reload, revision > 0, loss.isGone || request.url != url {
+            if let moved = loss.moved {
+                notice = "열어 둔 폴더가 ‘\(moved.path)’(으)로 옮겨져 따라왔습니다."
+                return start(Request(url: moved, step: .reload))
+            }
+            // What was here is gone with it. The folder is watched on, in case it is made again.
+            (entries, notice) = ([], nil)
+        }
+        // The next step back or forward leads past a folder that is gone.
+        switch request.step {
+        case .back(let count) where loss.isGone: backStack.remove(at: backStack.count - count)
+        case .forward(let count) where loss.isGone: forwardStack.remove(at: forwardStack.count - count)
+        default: break
+        }
+        load = .failed(request.step == .reload && revision > 0 ? url : request.url, message)
         onChange?()
     }
 
     private func folderChanged() {
         changedWhileLoading = isLoading
-        if !isLoading { reload() }
+        guard isWatching, !isLoading, !isResting else { return }
+        guard rest > .now() else { return reload() }
+        isResting = true
+        DispatchQueue.main.asyncAfter(deadline: rest) { [weak self] in
+            self?.isResting = false
+            self?.folderChanged()
+        }
     }
 }
 
@@ -215,6 +365,8 @@ final class DirectoryObserver {
     }
 
     private let stream: FSEventStreamRef
+    /// Every event under the parent folder passes here, and only those that matter go on to the main thread.
+    private static let queue = DispatchQueue(label: "study.ihatefinder.events", qos: .userInitiated)
 
     /// Replays events since `since`, so a change made while the folder was being read is not lost.
     init?(_ url: URL, since: FSEventStreamEventId, onChange: @escaping @MainActor @Sendable () -> Void) {
@@ -236,13 +388,19 @@ final class DirectoryObserver {
                 flags[index] & history == 0 && (flags[index] & rescan != 0 || paths[index] == box.path
                     || (paths[index] as NSString).deletingLastPathComponent == box.path)
             }
-            if relevant { MainActor.assumeIsolated { box.onChange() } }
+            let report = box.onChange
+            if relevant { DispatchQueue.main.async { report() } }
         }, &context, [(path as NSString).deletingLastPathComponent] as CFArray, since, 0.15, FSEventStreamCreateFlags(flags)) else {
             box.release()
             return nil
         }
-        FSEventStreamSetDispatchQueue(stream, .main)
-        FSEventStreamStart(stream)
+        FSEventStreamSetDispatchQueue(stream, Self.queue)
+        // The system watches only so many folders for one app. The next reading tries again.
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return nil
+        }
         self.stream = stream
     }
 

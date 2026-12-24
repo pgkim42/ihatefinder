@@ -55,6 +55,7 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         guard notification.object as? NSTableView === table else { return }
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().dataSource === self { QLPreviewPanel.shared().reloadData() }
         showSelectionInGrid()
+        if !isShowing { session.dismissFailure() }
         updateStatus()
     }
 

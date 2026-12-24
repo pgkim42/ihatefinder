@@ -53,6 +53,49 @@ final class SessionTests: TempTestCase {
         guard case .failed(let url, _) = pane.load, url.path == missing.path else { return XCTFail("expected a failure, got \(pane.load)") }
     }
 
+    func testTheReasonOfAFailedVisitGoesAwayOnceSeen() async throws {
+        let a = try folder("a")
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        await settle(pane) { pane.navigate(to: self.root.appendingPathComponent("missing")) }
+        pane.dismissFailure()
+        XCTAssertEqual(pane.load, .idle)
+        try fm.removeItem(at: a)
+        await settle(pane, until: { pane.load != .idle }, after: { pane.reload() })
+        pane.dismissFailure()
+        XCTAssertNotEqual(pane.load, .idle, "a folder that cannot be read itself keeps saying why")
+    }
+
+    func testAListingSaysWhetherAnythingChanged() async throws {
+        let a = try folder("a")
+        try file("a/one.txt")
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        XCTAssertFalse(pane.isSameAsBefore, "there was nothing before")
+        await settle(pane) { pane.reload() }
+        XCTAssertTrue(pane.isSameAsBefore)
+        pane.isWatching = false
+        try file("a/two.txt")
+        await settle(pane) { pane.reload() }
+        XCTAssertFalse(pane.isSameAsBefore)
+        XCTAssertEqual(pane.entries.count, 2)
+        await settle(pane) { pane.navigate(to: self.root) }
+        XCTAssertFalse(pane.isSameAsBefore)
+    }
+
+    func testAFolderNobodySeesIsNotWatched() async throws {
+        let pane = session(at: try folder("a"))
+        await settle(pane) { pane.reload() }
+        XCTAssertNotNil(pane.observer)
+        pane.isWatching = false
+        XCTAssertNil(pane.observer, "the system watches only so many folders for one app")
+        await settle(pane) { pane.reload() }
+        XCTAssertNil(pane.observer)
+        pane.isWatching = true
+        await settle(pane) { pane.reload() }
+        await settle(pane, until: { pane.entries.count == 1 }, after: { _ = try? self.file("a/one.txt") })
+    }
+
     func testOnlyTheLastRequestIsCommitted() async throws {
         let (a, b, c) = (try folder("a"), try folder("b"), try folder("c"))
         let pane = session(at: a)
@@ -64,6 +107,72 @@ final class SessionTests: TempTestCase {
         XCTAssertEqual(pane.url, c)
         await settle(pane) { pane.goBack() }
         XCTAssertEqual(pane.url, a, "the superseded folder never entered the history")
+    }
+
+    func testALinkToWhereOneIsAlreadyIsNoOtherPlace() async throws {
+        let (a, link) = (try folder("a"), root.appendingPathComponent("a/link"))
+        try fm.createSymbolicLink(at: link, withDestinationURL: a)
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        await settle(pane) { pane.navigate(to: link) }
+        XCTAssertEqual(pane.url, a)
+        XCTAssertFalse(pane.canGoBack)
+        XCTAssertNil(pane.arrived, "what is selected stays")
+        let results = BrowserSession.View(lens: .search(.subfolders("link")))
+        pane.captureView = { results }
+        await settle(pane) { pane.navigate(to: link) }
+        XCTAssertEqual(pane.arrived, BrowserSession.View(), "from its results it leads to the folder")
+        await settle(pane) { pane.goBack() }
+        XCTAssertEqual(pane.arrived, results)
+    }
+
+    func testSeveralVisitsAtOnce() async throws {
+        let places = [try folder("a"), try folder("b"), try folder("c"), try folder("d")]
+        let pane = session(at: places[0])
+        await settle(pane) { pane.reload() }
+        for place in places.dropFirst() { await settle(pane) { pane.navigate(to: place) } }
+        XCTAssertEqual(pane.placesBehind, [places[2], places[1], places[0]], "nearest first")
+        await settle(pane) { pane.goBack(2) }
+        XCTAssertEqual(pane.url, places[1])
+        XCTAssertEqual([pane.placesBehind, pane.placesAhead], [[places[0]], [places[2], places[3]]])
+        await settle(pane) { pane.goForward(2) }
+        XCTAssertEqual([pane.placesBehind, pane.placesAhead], [[places[2], places[1], places[0]], []])
+        pane.goBack(9)
+        XCTAssertFalse(pane.isLoading, "there are not as many")
+    }
+
+    func testPressingTwiceBeforeTheFolderIsThereGoesTwice() async throws {
+        let (a, b, c) = (try folder("a"), try folder("a/b"), try folder("a/b/c"))
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        for place in [b, c] { await settle(pane) { pane.navigate(to: place) } }
+        await settle(pane, until: { pane.url == a }, after: { pane.goBack(); pane.goBack() })
+        XCTAssertEqual(pane.placesAhead, [b, c])
+        await settle(pane, until: { pane.url == c }, after: { pane.goForward(); pane.goForward() })
+        await settle(pane, until: { pane.url == a }, after: { pane.goUp(); pane.goUp() })
+        XCTAssertEqual(pane.placesBehind, [c, b, a])
+        await settle(pane) { pane.navigate(to: c); pane.goBack() }
+        XCTAssertEqual(pane.url, a, "going back from a folder that is not open yet stays")
+        XCTAssertEqual(pane.placesBehind.count, 3)
+        await settle(pane) { pane.navigate(to: b); pane.goUp() }
+        XCTAssertEqual(pane.url, a)
+    }
+
+    func testARenamedFolderIsFollowedAndADeletedOneIsEmpty() async throws {
+        let (a, renamed) = (try folder("x/a"), root.appendingPathComponent("x/b", isDirectory: true))
+        try file("x/a/one.txt")
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        await settle(pane, until: { pane.url.path == renamed.path }, after: { try? self.fm.moveItem(at: a, to: renamed) })
+        XCTAssertEqual(pane.entries.map(\.name), ["one.txt"])
+        XCTAssertTrue(pane.notice?.contains(renamed.path) == true)
+        XCTAssertFalse(pane.canGoBack)
+        await settle(pane, until: { pane.entries.isEmpty }, after: { try? self.fm.removeItem(at: renamed) })
+        guard case .failed = pane.load else { return XCTFail("expected a failure, got \(pane.load)") }
+        await settle(pane, until: { pane.load == .idle }, after: { _ = try? self.file("x/b/again.txt") })
+        XCTAssertEqual(pane.entries.map(\.name), ["again.txt"], "a folder made again comes back")
+        try fm.removeItem(at: root.appendingPathComponent("x"))
+        await settle(pane, until: { pane.url.path == self.root.path }, after: { pane.goUp() })
     }
 
     func testGoingUpStopsAtTheRoot() async throws {
@@ -78,8 +187,59 @@ final class SessionTests: TempTestCase {
         XCTAssertEqual(pane.url, home)
         XCTAssertTrue(pane.notice?.contains("gone") == true)
         XCTAssertTrue(pane.notice?.contains("대신 \(home.path)") == true)
-        await settle(pane) { pane.navigate(to: root) }
+        await settle(pane) { pane.reload() }
+        XCTAssertNotNil(pane.notice, "nobody has seen it yet")
+        pane.dismissFailure()
         XCTAssertNil(pane.notice)
+    }
+
+    func testGoingBackLeadsPastAFolderThatIsGone() async throws {
+        let (a, b, c) = (try folder("a"), try folder("b"), try folder("c"))
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        for place in [b, c] { await settle(pane) { pane.navigate(to: place) } }
+        try fm.removeItem(at: b)
+        await settle(pane) { pane.goBack() }
+        XCTAssertEqual(pane.url, c, "it says why and stays")
+        XCTAssertNotEqual(pane.load, .idle)
+        await settle(pane, until: { pane.url == a }, after: { pane.goBack() })
+        XCTAssertEqual(pane.placesAhead, [c])
+    }
+
+    func testAFolderThatCannotBeReadWhereItWasMovedSaysSoAndRests() async throws {
+        let (a, moved) = (try folder("x/a"), root.appendingPathComponent("x/b", isDirectory: true))
+        try file("x/a/one.txt")
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: moved.path) }
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: a.path)
+        await settle(pane, until: { pane.load != .idle && pane.entries.isEmpty }, after: { try? self.fm.moveItem(at: a, to: moved) })
+        guard case .failed(let url, _) = pane.load else { return XCTFail("expected a failure, got \(pane.load)") }
+        XCTAssertEqual(url.path, a.path)
+        XCTAssertNil(pane.notice, "nobody was taken there")
+        XCTAssertFalse(pane.isLoading, "it is not tried again and again")
+    }
+
+    func testAnotherFolderInTheSamePlaceIsTheOneThatCounts() async throws {
+        let (a, old) = (try folder("x/a"), root.appendingPathComponent("x/old", isDirectory: true))
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        try fm.moveItem(at: a, to: old)
+        await settle(pane, until: { pane.entries.map(\.name) == ["new.txt"] }, after: { _ = try? self.file("x/a/new.txt"); pane.reload() })
+        await settle(pane, until: { pane.entries.isEmpty }, after: { try? self.fm.removeItem(at: a) })
+        XCTAssertEqual(pane.url.path, a.path, "the folder that was here first is not followed any more")
+        XCTAssertNil(pane.notice)
+    }
+
+    func testTheReasonOfAFailedVisitOutlastsChangesInTheFolder() async throws {
+        let a = try folder("a")
+        let pane = session(at: a)
+        await settle(pane) { pane.reload() }
+        await settle(pane) { pane.navigate(to: self.root.appendingPathComponent("missing")) }
+        await settle(pane, until: { pane.entries.count == 1 }, after: { _ = try? self.file("a/download.part") })
+        guard case .failed = pane.load else { return XCTFail("nobody has seen it yet") }
+        pane.dismissFailure()
+        XCTAssertEqual(pane.load, .idle)
     }
 
     func testSortingReordersWithoutAnotherVisit() async throws {
@@ -108,11 +268,7 @@ final class SessionTests: TempTestCase {
 }
 
 final class StoreTests: XCTestCase {
-    private var defaults: UserDefaults!
-
-    override func setUp() {
-        defaults = UserDefaults(suiteName: "ihf-store-\(UUID())")
-    }
+    private let defaults: UserDefaults = MemoryDefaults()
 
     /// Exactly what the previous release wrote.
     func testReadsTheStoredFormatOfThePreviousRelease() {

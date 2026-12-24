@@ -53,20 +53,38 @@ public struct FileOps: Sendable {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    /// A folder's items. As in Finder, Applications includes the apps macOS keeps apart, and the Trash includes other disks' Trash.
+    /// A folder's items. As in Finder, Applications includes the apps macOS keeps apart, and the Trash includes that of other disks.
     public func list(_ folder: URL, includeHidden: Bool) throws -> [FileEntry] {
         // Asking every file about iCloud is only worth it where iCloud is.
         let inCloud = (try? folder.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
-        let keys = Array(FileEntry.keys.union(inCloud ? CloudStatus.keys : []))
-        let read = { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: keys) }
-        var items = try read(folder)
+        let read = { (place: URL) in try read(place, includeHidden: includeHidden, inCloud: inCloud) }
+        var entries = try read(folder)
         if let system = Self.systemApplications(for: folder) {
-            let names = Set(items.map(\.lastPathComponent))
-            items += try read(system).filter { !names.contains($0.lastPathComponent) }
+            let names = Set(entries.map(\.name))
+            entries += try read(system).filter { !names.contains($0.name) }
         }
         // A disk from another Mac may keep its Trash to itself.
-        if folder.path == trashFolder.path { items += otherTrashes().flatMap { (try? read($0)) ?? [] } }
-        return try items.compactMap { try FileEntry($0, includeHidden: includeHidden, inCloud: inCloud) }
+        if folder.path == trashFolder.path { entries += otherTrashes().flatMap { (try? read($0)) ?? [] } }
+        return entries
+    }
+
+    private func read(_ place: URL, includeHidden: Bool, inCloud: Bool) throws -> [FileEntry] {
+        let (standard, keys) = (place.standardizedFileURL, Array(FileEntry.keys.union(inCloud ? CloudStatus.keys : [])))
+        var unknown: [URL] = []
+        let unmentioned = includeHidden ? try names(in: place).filter { $0.hasPrefix("._") }.map(place.appendingPathComponent) : []
+        let items = try FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: keys) + unmentioned
+        let entries = items.compactMap { item -> FileEntry? in
+            do {
+                return try FileEntry(item, includeHidden: includeHidden, inCloud: inCloud, in: standard)
+            } catch {
+                unknown.append(item)
+                return nil
+            }
+        }
+        guard !unknown.isEmpty else { return entries }
+        // It may be gone by now. One that the system cannot describe, such as a name that is too long for it, does not hide the rest.
+        let there = Set(try names(in: place))
+        return entries + unknown.filter { there.contains($0.lastPathComponent) }.map { FileEntry(url: $0, name: $0.lastPathComponent, isDirectory: false) }
     }
 
     /// Where macOS keeps its own apps for an applications folder.

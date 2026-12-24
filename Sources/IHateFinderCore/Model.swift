@@ -1,5 +1,6 @@
 import CoreServices
 import Foundation
+import UniformTypeIdentifiers
 
 public enum SortColumn: String, Codable, CaseIterable, Sendable {
     case name, modified, kind, size
@@ -30,21 +31,26 @@ public struct FileEntry: Equatable, Sendable {
     public let cloud: CloudStatus?
 
     static let keys: Set<URLResourceKey> = [
-        .nameKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isAliasFileKey,
-        .fileSizeKey, .contentModificationDateKey, .localizedTypeDescriptionKey,
+        .nameKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isAliasFileKey, .fileSizeKey, .contentTypeKey,
+        .contentModificationDateKey,
     ]
 
-    /// Nil for a hidden item when `includeHidden` is false.
-    public init?(_ url: URL, includeHidden: Bool, inCloud: Bool = false) throws {
+    /// Nil for a hidden item when `includeHidden` is false. `folder` is the item's folder in standard form, when that is known.
+    public init?(_ url: URL, includeHidden: Bool, inCloud: Bool = false, in folder: URL? = nil) throws {
         let values = try url.resourceValues(forKeys: inCloud ? Self.keys.union(CloudStatus.keys) : Self.keys)
         name = values.name ?? url.lastPathComponent
         guard includeHidden || !(values.isHidden == true || name.hasPrefix(".")) else { return nil }
-        self.url = url.standardizedFileURL
         isDirectory = values.isDirectory == true && values.isPackage != true
         isLink = values.isAliasFile == true
+        // Standardizing looks at the disk again, which takes longer than reading the folder. Only links can differ from their folder.
+        self.url = if let folder, !isLink {
+            folder.appendingPathComponent(url.lastPathComponent, isDirectory: values.isDirectory == true)
+        } else {
+            url.standardizedFileURL
+        }
         size = values.isDirectory == true ? (isDirectory ? nil : Self.packageSize(url)) : values.fileSize.map(Int64.init)
         modified = values.contentModificationDate ?? .distantPast
-        kind = values.localizedTypeDescription ?? (isDirectory ? "폴더" : "파일")
+        kind = KindNames.shared.name(url, values) ?? (isDirectory ? "폴더" : "파일")
         cloud = inCloud ? CloudStatus(values) : nil
     }
 
@@ -93,6 +99,22 @@ extension URL {
         guard let path = realpath(path, nil) else { return self }
         defer { free(path) }
         return URL(fileURLWithPath: String(cString: path))
+    }
+}
+
+/// The system's words for kinds of files. Asking for every file takes most of the time a listing needs, so each type is asked once.
+private final class KindNames: @unchecked Sendable {
+    static let shared = KindNames()
+    private let lock = NSLock()
+    private var names: [String: String] = [:]
+
+    func name(_ url: URL, _ values: URLResourceValues) -> String? {
+        // Apps can name extensions of one type apart.
+        let key = "\(values.contentType?.identifier ?? "")/\(url.pathExtension.lowercased())/\(values.isAliasFile == true)"
+        if let known = lock.withLock({ names[key] }) { return known }
+        let name = try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey]).localizedTypeDescription
+        lock.withLock { names[key] = name }
+        return name
     }
 }
 

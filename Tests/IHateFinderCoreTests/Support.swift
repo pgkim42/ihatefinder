@@ -86,3 +86,11 @@ final class Answer: @unchecked Sendable {
         }
     }
 }
+
+/// Preferences that nobody else sees. A suite of its own would leave a file in the library after every run.
+final class MemoryDefaults: UserDefaults {
+    private var values: [String: Any] = [:]
+
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func data(forKey key: String) -> Data? { values[key] as? Data }
+}

@@ -26,6 +26,8 @@ final class FileOpsTests: TempTestCase {
     func testNamesThatBeginLikeSidecarsAreItemsLikeAnyOther() throws {
         for path in ["src/album/._a.txt", "src/album/a.txt", "dest/album/b.txt", ".bin/._old"] { try file(path) }
         let (album, dest) = (root.appendingPathComponent("src/album"), root.appendingPathComponent("dest"))
+        XCTAssertEqual(try ops().list(album, includeHidden: true).map(\.name).sorted(), ["._a.txt", "a.txt"])
+        XCTAssertEqual(try ops().list(album, includeHidden: false).map(\.name), ["a.txt"])
         XCTAssertEqual(try ops().trashedItems().map(\.url.lastPathComponent), ["._old"], "emptying the Trash leaves nothing in it")
         let copied = ops().transfer([album], to: dest, move: false, job: FileJob(), resolve: Answer(.keepBoth).resolve)
         XCTAssertEqual(Set(copied.map(\.label)), ["완료"])

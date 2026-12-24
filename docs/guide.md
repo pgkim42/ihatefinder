@@ -219,7 +219,7 @@ In a text field, Command and Control both support C, X, V, A, and Z. Add Shift t
 
 ## Folder updates and restart
 
-Folder reads run in the background. Changes made by other apps refresh the list. Existing selections remain on the same files; deleted files leave the selection.
+Folder reads run in the background. Changes made by other apps refresh the list. Existing selections remain on the same files; deleted files leave the selection. If the folder you are viewing is renamed or moved, the list follows it.
 
 On restart, the app reopens every window and tab that was open when you quit, with their positions and sizes. Each tab keeps its two folder paths, sort settings, hidden-item settings, and two-list setting. If a window's screen is no longer connected, it opens in the middle.
 

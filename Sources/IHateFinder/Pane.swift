@@ -74,6 +74,8 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var candidates: [URL] = []
     private(set) var isGrid = false
     private var pendingReveal: (urls: [URL], rename: Bool)?
+    /// The rows are changing, and the selection with them. Nobody chose that.
+    private(set) var isShowing = false
     /// Called after the list is redrawn.
     var onShow: (() -> Void)?
     let drag = DragReader()
@@ -276,6 +278,8 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     func showRows(selecting selection: Set<URL>, scroll position: Scroll) {
         guard !isRenaming else { return }
+        isShowing = true
+        defer { isShowing = false }
         let previous = offset
         shown.entries = session.entries
         rows = switch lens {
@@ -347,7 +351,7 @@ extension FilePaneController {
     }
 
     func goUp() {
-        let origin = session.url
+        let origin = session.destination
         if session.goUp() { pendingReveal = ([origin], false) }
     }
 
