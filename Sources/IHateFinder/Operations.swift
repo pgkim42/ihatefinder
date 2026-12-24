@@ -1,10 +1,26 @@
 import AppKit
 import IHateFinderCore
 
+/// What a running operation can ask. It waits for the answer off the main thread, and the app goes on meanwhile.
+struct Questions: Sendable {
+    let resolve: Resolve
+    /// Whether locked items may be unlocked.
+    let unlock: @Sendable ([URL]) -> Bool
+
+    /// Takes the locks off items that are about to change. False when the user would rather keep them.
+    func mayChange(_ urls: [URL], _ ops: FileOps) -> Bool {
+        let locked = ops.locked(urls)
+        guard !locked.isEmpty else { return true }
+        guard unlock(locked) else { return false }
+        locked.forEach { ops.setLocked($0, false) }
+        return true
+    }
+}
+
 /// One file operation of a tab, from the request until its result has been shown.
 @MainActor
 final class FileOperation {
-    typealias Work = @Sendable (FileOps, FileJob, @escaping Resolve) -> [Outcome]
+    typealias Work = @Sendable (FileOps, FileJob, Questions) -> [Outcome]
 
     /// Where a pane was, and what it had selected, when an operation was asked for.
     struct Place {
@@ -44,6 +60,10 @@ final class FileOperation {
     fileprivate(set) var progress: FileJob.Progress?
     /// The answer for the remaining name clashes.
     var remembered: Conflict?
+    /// What it is waiting to hear, and where the answer goes.
+    var question: (dialog: NSAlert, answer: (NSApplication.ModalResponse) -> Void)?
+    /// When someone asked for it, or last answered a question of it.
+    var asked = ProcessInfo.processInfo.systemUptime
     fileprivate var places: [Place] = []
     private var started = 0.0
     private var activity: NSObjectProtocol?
@@ -80,6 +100,7 @@ final class FileOperation {
     var status: String {
         guard let job else { return "대기 중" }
         guard !job.isCancelled else { return "취소하는 중… 완료된 항목은 유지합니다." }
+        guard question == nil else { return "대답을 기다리는 중" }
         guard let progress else { return "진행 중" }
         let text = "완료 \(progress.item)/\(progress.total) · \(progress.file.lastPathComponent)"
         guard case let .copying(bytes, total?) = progress.phase, total > 0 else { return text }
@@ -152,6 +173,11 @@ extension BrowserWindowController {
     func cancel(_ operation: FileOperation) {
         if let job = operation.job {
             job.cancel()
+            // The question may not have come up yet.
+            if let question = operation.question {
+                let sheet = question.dialog.window
+                if let parent = sheet.sheetParent { parent.endSheet(sheet, returnCode: .cancel) } else { question.answer(.cancel) }
+            }
         } else if operations.contains(where: { $0 === operation }) {
             operations.removeAll { $0 === operation }
             operation.drop()
@@ -184,11 +210,8 @@ extension BrowserWindowController {
             }
         }
         operation.begin(job)
-        let resolve: Resolve = { [weak self] source, existing in
-            DispatchQueue.main.sync { self?.resolve(source, existing, in: operation) ?? .skip }
-        }
-        let (work, ops) = (operation.work, focused.session.ops)
-        background({ work(ops, job, resolve) }, then: { [weak self] result in
+        let (work, ops, questions) = (operation.work, focused.session.ops, questions(of: operation))
+        background({ work(ops, job, questions) }, then: { [weak self] result in
             guard let self, case .success(let outcomes) = result else { return }
             finished(operation, outcomes)
         })
@@ -205,7 +228,7 @@ extension BrowserWindowController {
         operation.finish(outcomes)
         reload(searchingAgain: operation.changesItems || operation.selectsResults)
         if let report = report(outcomes) {
-            alert("파일 작업 결과 · \(report.summary)", details: report.details, offer: operation.offer(outcomes))
+            alert("파일 작업 결과 · \(report.summary)", details: report.details, since: operation.asked, offer: operation.offer(outcomes))
         }
         if operation.tookLong, !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         startNext()
@@ -243,7 +266,7 @@ extension BrowserWindowController {
     /// The one the status bar follows: whose turn it is, or a quick one when nothing else runs.
     var current: FileOperation? { operations.first { !$0.isQuick && $0.job != nil } ?? operations.first }
 
-    /// Called when an operation starts, ends or is cancelled.
+    /// Called when an operation starts, ends, asks something or is cancelled.
     func showOperations() {
         progress.isHidden = current == nil
         cancelButton.isHidden = current?.canCancel != true
@@ -262,7 +285,7 @@ extension BrowserWindowController {
         progress.isIndeterminate = current.fraction == nil
         progress.doubleValue = current.fraction ?? 0
         if current.fraction == nil { progress.startAnimation(nil) }
-        footer.stringValue = current.progress == nil && current.job?.isCancelled == false ? current.title : current.status
+        footer.stringValue = current.progress == nil && current.question == nil && current.job?.isCancelled == false ? current.title : current.status
         footer.textColor = Studio.muted
         footer.toolTip = current.title
     }

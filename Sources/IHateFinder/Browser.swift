@@ -19,6 +19,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     var operations: [FileOperation] = [] { didSet { shared.update(operations, of: self) } }
     /// Test seams: conflicts (nil cancels the batch), confirmations, launches, and the end of each operation.
     var decideConflict: ((URL, URL) -> Conflict?)?
+    var decideUnlock: ((Confirmation) -> Bool)?
     var confirm: (Confirmation) -> Bool = { $0.dialog().runModal() == .alertFirstButtonReturn }
     lazy var launch: (Launch) -> Void = { [unowned self] in self.systemLaunch($0) }
     /// Unmounts a disk and reports why it could not.
@@ -53,6 +54,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var monitors: [Any] = []
     /// What this tab opened with, for a pane whose folder has not been read yet.
     private let opened: Workspace
+    private(set) var isClosed = false
 
     init(clipboard: FileClipboard, store: Store?, ops: FileOps, workspace: Workspace, shared: Shared? = nil) {
         let shared = shared ?? Shared(store)
@@ -300,7 +302,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 extension BrowserWindowController {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard busy else { return true }
-        alert("파일 작업이 남아 있습니다. 작업을 완료하거나 취소한 뒤 닫으십시오.")
+        refuse("파일 작업이 남아 있습니다. 작업을 완료하거나 취소한 뒤 닫으십시오.")
         return false
     }
 
@@ -325,6 +327,7 @@ extension BrowserWindowController {
     }
 
     func windowWillClose(_ notification: Notification) {
+        isClosed = true
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         left.stop()

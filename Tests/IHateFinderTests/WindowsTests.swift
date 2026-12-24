@@ -148,6 +148,37 @@ final class WindowsTests: BrowserTestCase {
         XCTAssertEqual(paths(app.store.windows), [["left", "bin"]], "the last window comes back with its tabs")
     }
 
+    // MARK: Ending the app
+
+    private func restoreOne() async throws -> BrowserWindowController {
+        app.store.windows = [WindowState(tabs: [tab(left)])]
+        app.restoreWindows()
+        let browser = try XCTUnwrap(app.browsers.first)
+        await loaded(browser.left)
+        return browser
+    }
+
+    func testWhatWentWrongIsSaidBeforeTheAppEnds() async throws {
+        let browser = try await restoreOne()
+        var told: [String] = []
+        app.ask = { told.append($0.messageText); return .alertFirstButtonReturn }
+        app.shared.lastKey = .greatestFiniteMagnitude
+        browser.transfer([left.appendingPathComponent("gone.txt")], to: right, move: false)
+        browser.alert("나중에 말해도 되는 것", since: 0)
+        await look { !browser.busy }
+        XCTAssertNil(browser.window?.attachedSheet, "someone is typing")
+        XCTAssertEqual(app.applicationShouldTerminate(.shared), .terminateNow)
+        XCTAssertEqual(told.count, 1, "\(told)")
+        XCTAssertTrue(told.first?.hasPrefix("파일 작업 결과") == true)
+        app.shared.lastKey = 0
+        await look { browser.window?.attachedSheet != nil }
+        browser.window?.attachedSheet.map { browser.window?.endSheet($0) }
+        let again = expectation(forNotification: NSWindow.willBeginSheetNotification, object: browser.window)
+        again.isInverted = true
+        await fulfillment(of: [again], timeout: 0.5)
+        XCTAssertTrue(app.shared.reports.isEmpty)
+    }
+
     func testAWindowOffEveryScreenIsBroughtBack() throws {
         app.store.windows = [WindowState(frame: CGRect(x: 90_000, y: 90_000, width: 900, height: 600), tabs: [tab(left)])]
         app.restoreWindows()

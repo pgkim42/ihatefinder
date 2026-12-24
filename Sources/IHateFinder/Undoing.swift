@@ -15,7 +15,9 @@ extension BrowserWindowController {
         let history = shared.history
         guard let entry = shared.entry(direction) else { return }
         let (steps, ops) = (entry.steps, focused.session.ops)
-        let operation = FileOperation("\(direction.title): \(entry.title)", undo: nil) { ops, job, _ in ops.undo(steps, job: job) }
+        let operation = FileOperation("\(direction.title): \(entry.title)", undo: nil) { ops, job, questions in
+            questions.mayChange(steps.map(\.item), ops) ? ops.undo(steps, job: job) : []
+        }
         let id = operation.id
         // Where they go back to is in use as well.
         (operation.items, operation.changesItems, operation.selectsResults) = (steps.map(\.item) + steps.compactMap(\.origin), true, true)
@@ -31,6 +33,8 @@ extension BrowserWindowController {
         }
         operation.drop = { history.push(entry, direction: direction) }
         operation.finish = { [weak operation] outcomes in
+            // The items are locked and stay so.
+            guard !outcomes.isEmpty else { return history.push(entry, direction: direction) }
             let (retry, done) = (outcomes.compactMap(\.retry), outcomes.flatMap(\.undo))
             if !retry.isEmpty { history.push(.init(id: id, title: entry.title, steps: retry.reversed()), direction: direction) }
             // Someone who has settled it by hand needs a way to the operations before this one.

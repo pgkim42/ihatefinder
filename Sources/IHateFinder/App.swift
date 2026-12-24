@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var saved: [WindowState] = []
     var savePending = false
     private var waiting: [OpenRequest] = []
+    /// Test seam: a dialog that belongs to no window.
+    var ask: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
 
     init(clipboard: FileClipboard = FileClipboard(), store: Store = Store(), ops: FileOps = FileOps(clone: true)) {
         self.clipboard = clipboard
@@ -109,7 +111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let busy = browsers.first(where: \.busy) else { return .terminateNow }
+        guard let busy = browsers.first(where: \.busy) else {
+            // The app also ends with its last window, so these do not come up in one.
+            while let report = shared.takeReport() { report.answer(ask(report.dialog)) }
+            return .terminateNow
+        }
         busy.window?.makeKeyAndOrderFront(nil)
         busy.alert("파일 작업이 남아 있습니다. 작업을 완료하거나 취소한 뒤 다시 종료하십시오.")
         return .terminateCancel

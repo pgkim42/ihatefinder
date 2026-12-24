@@ -62,12 +62,13 @@ extension FilePaneController {
     func revealOriginal() {
         guard let entry = selection.first else { return }
         guard !isSearching else { return show([entry.url]) }
+        let asked = ProcessInfo.processInfo.systemUptime
         lookUp({
             let original = try URL(resolvingAliasFileAt: entry.url, options: [.withoutUI, .withoutMounting])
             return (original.path == entry.url.path ? original.resolvingSymlinksInPath() : original).standardizedFileURL
         }, then: { [weak self] (result: Result<URL, Error>) in
             guard case .success(let original) = result, original.path != entry.url.path else {
-                self?.browser?.alert("‘\(entry.name)’의 원본을 찾을 수 없습니다.")
+                self?.browser?.alert("‘\(entry.name)’의 원본을 찾을 수 없습니다.", since: asked)
                 return
             }
             self?.show([original])

@@ -199,11 +199,12 @@ Drag items onto a folder, the other list, or the sidebar. On the same disk, the 
 
 Copying an item into its own folder makes a numbered duplicate without asking. If a name is already in use in another folder, choose one option:
 
+- **둘 다 유지** (Keep both): give the incoming item a numbered name.
 - **바꾸기** (Replace): replace the destination item and send the old item to the Trash. A folder is replaced as a whole. On a disk without a Trash, the old item stays next to the new one with a numbered name, and the app says so.
 - **건너뛰기** (Skip): leave that item unchanged.
-- **둘 다 유지** (Keep both): give the incoming item a numbered name.
+- **전체 작업 취소** (Cancel all): keep completed items and stop the rest.
 
-The conflict dialog shows both paths, types, sizes, and modification times. Replacing a folder replaces the whole destination folder; it does not merge contents. You can apply the same choice to the remaining conflicts, or choose **전체 작업 취소** to cancel the transfer while keeping completed items.
+The conflict dialog shows a picture, the path, type, size, and modification time of both items, and marks the larger and the newer one. Replacing a folder replaces the whole destination folder; it does not merge contents. Turn on **남은 항목에도 모두 적용** (Apply to All Remaining Items) to use the same answer for the rest.
 
 ### Transfer progress and cancellation
 
@@ -211,7 +212,7 @@ During a transfer, the app shows the current item and item count. It shows byte 
 
 You can keep working during a transfer. Long operations such as copies, moves to another disk, and compression run one at a time in each tab, in the order you started them. New items, renaming, moving to the Trash, and moves within a disk do not wait. Items that a running or waiting operation uses cannot be renamed or trashed until it ends. If it copies or compresses them, you can still move them in the same tab, and the move waits for its turn. In another tab, such a move is refused. If it moves them, no other operation can use them until it ends.
 
-When there is more than one operation, click **작업 N개** (N Operations) in the status bar to see and cancel each of them. When an operation ends, its results are selected only if you have not gone elsewhere or selected something else.
+An operation that has a question brings its tab or window forward to ask it. While you are editing a name, typing, or have a menu open, it waits until you are done. When there is more than one operation, click **작업 N개** (N Operations) in the status bar to see and cancel each of them. When an operation ends, its results are selected only if you have not gone elsewhere or selected something else.
 
 Click **취소** (Cancel) to cancel. Completed items stay complete. Unfinished copies are cleaned up without changing the original files. If cleanup or recovery fails, the result shows the remaining file locations.
 
@@ -219,7 +220,7 @@ If one item fails, the others go on. The operation stops when the disk is full o
 
 Moves to another disk check the original before and after copying, then send it to the Trash. While it is there, its disk gains no free space. If the original or anything in it changed or cannot be verified, or if its disk has no Trash, the original stays in place and the result says where the files are and why. Copying or moving a folder into itself is rejected even through a symbolic link.
 
-Emptying the Trash also deletes locked items.
+Before it moves or renames a locked item or sends it to the Trash, the app asks whether to unlock it. Emptying the Trash also deletes locked items, without this question.
 
 Where supported, copies on the same APFS volume use clones. These copies initially share data blocks; later edits can require more disk space.
 

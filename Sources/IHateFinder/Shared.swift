@@ -34,11 +34,29 @@ final class Settings {
 final class Shared {
     let settings: Settings
     let history = History()
+    /// When a key was last pressed, in whichever window.
+    var lastKey: TimeInterval = 0
+    /// What went wrong with files and waits to be said until it is not in the way.
+    private(set) var reports: [Report] = []
     /// The running and waiting operations of each tab.
     private var operations: [ObjectIdentifier: [FileOperation]] = [:]
 
     init(_ store: Store? = nil) {
         settings = Settings(store)
+    }
+
+    /// A dialog, and what its answer does.
+    struct Report {
+        let dialog: NSAlert
+        let answer: (NSApplication.ModalResponse) -> Void
+    }
+
+    func keep(_ report: Report) { reports.append(report) }
+
+    /// The one with this dialog, or else the first. Nobody else gets it after that.
+    func takeReport(_ dialog: NSAlert? = nil) -> Report? {
+        guard let index = reports.firstIndex(where: { dialog == nil || $0.dialog === dialog }) else { return nil }
+        return reports.remove(at: index)
     }
 
     var allOperations: [FileOperation] { operations.values.flatMap { $0 } }

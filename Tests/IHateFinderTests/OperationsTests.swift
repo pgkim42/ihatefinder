@@ -120,4 +120,21 @@ final class OperationsTests: BrowserTestCase {
         await settle { gate.signal() }
         XCTAssertTrue(browser.windowShouldClose(window))
     }
+
+    /// Everything else that comes up waits for the end of a name. By then nobody would know what this was about.
+    func testABusyTabSaysAtOnceWhyItStaysEvenWhileANameIsEdited() async throws {
+        browser.showWindow(nil)
+        await drainMainQueue()
+        let gate = hold()
+        select("a.txt")
+        browser.beginRename()
+        let editor = browser.window?.firstResponder as? NSTextView
+        editor?.string = "z.txt"
+        editor?.didChangeText()
+        browser.closeTab(nil)
+        XCTAssertTrue(dismissAlert())
+        await look { browser.operations.count == 1 }
+        XCTAssertEqual(names(left), ["b.txt", "box", "c.txt", "z.txt"])
+        await settle { gate.signal() }
+    }
 }

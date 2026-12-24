@@ -83,6 +83,7 @@ final class KeyTests: BrowserTestCase {
         (dialog.accessoryView, field.delegate) = (field, LineKeys.shared)
         dialog.addButton(withTitle: "취소")
         let window = try XCTUnwrap(browser.window)
+        browser.shared.lastKey = 7
         try await answer("취소", prepare: { sheet in
             field.stringValue = "여름 사진"
             sheet.makeFirstResponder(field)
@@ -90,6 +91,7 @@ final class KeyTests: BrowserTestCase {
             text.selectedRange = NSRange(location: 2, length: 0)
             NSApp.sendEvent(try key(0, "a", .control, isRepeat: false, in: sheet))
             XCTAssertEqual(text.selectedRange, NSRange(location: 0, length: 5))
+            XCTAssertEqual(browser.shared.lastKey, 7, "who answers a question is not busy with something else")
             for (command, place) in [(#selector(NSResponder.scrollToEndOfDocument(_:)), 5), (#selector(NSResponder.scrollToBeginningOfDocument(_:)), 0)] {
                 text.doCommand(by: command)
                 XCTAssertEqual(text.selectedRange, NSRange(location: place, length: 0), "Home and End")

@@ -119,6 +119,8 @@ struct KeyBinding {
 /// Keys on their way to the commands.
 extension BrowserWindowController {
     func handleKey(_ event: NSEvent) -> Bool {
+        // Who holds the key of a command a little longer is not typing, nor is who answers a question.
+        if !event.isARepeat, event.window?.sheetParent == nil { shared.lastKey = event.timestamp }
         if let panel = event.window as? QLPreviewPanel { return panel.dataSource === focused && focused.previewCommand(event, in: panel) }
         if let sheet = window?.attachedSheet, event.window === sheet { return edit(event, in: sheet) }
         guard event.window === window else { return false }

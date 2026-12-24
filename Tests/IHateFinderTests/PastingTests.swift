@@ -30,6 +30,20 @@ final class PastingTests: BrowserTestCase {
         XCTAssertNil(browser.undoTitle)
     }
 
+    func testALockedFileThatStaysLockedIsStillCut() async throws {
+        let item = left.appendingPathComponent("a.txt")
+        try fm.setAttributes([.immutable: true], ofItemAtPath: item.path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: item.path) }
+        browser.decideUnlock = { _ in false }
+        select("a.txt")
+        browser.cut(nil)
+        browser.setDual(true)
+        browser.focus(browser.right)
+        await settle { self.browser.paste(nil) }
+        XCTAssertEqual(names(right), [])
+        XCTAssertEqual(browser.clipboard.read()?.isCut, true, "nothing has happened yet, so it can be pasted again")
+    }
+
     func testF5CopiesAcrossOrReadsTheFolderAgain() async throws {
         select("a.txt")
         await loaded(browser.left, until: { !self.browser.busy }, after: { self.browser.copyOrRefresh() })

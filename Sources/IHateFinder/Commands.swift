@@ -10,8 +10,9 @@ extension BrowserWindowController {
         if move, focused.session.ops.isInTrash(folder) { return moveToTrash(urls) }
         let verb = move ? "이동" : "복사"
         let title = "\(FileOperation.name(urls)) \(verb) → \(focused.session.ops.name(of: folder))"
-        let operation = FileOperation(title, undo: move ? "옮기기" : "복사") { ops, job, resolve in
-            ops.transfer(urls, to: folder, move: move, job: job, resolve: resolve)
+        let operation = FileOperation(title, undo: move ? "옮기기" : "복사") { ops, job, questions in
+            guard !move || questions.mayChange(urls, ops) else { return [] }
+            return ops.transfer(urls, to: folder, move: move, job: job, resolve: questions.resolve)
         }
         (operation.items, operation.destination, operation.changesItems) = (urls, folder, move)
         (operation.selectsResults, operation.finish) = (true, finish)
@@ -25,8 +26,8 @@ extension BrowserWindowController {
         let folder = place(of: sender) ?? focused.session.url
         guard let contents = clipboard.read() else { return }
         transfer(contents.urls, to: folder, move: contents.isCut) { [clipboard] outcomes in
-            // Where the files are already, pasting only ends the cut.
-            if outcomes.allSatisfy({ $0.destination == $0.source }) { return clipboard.release(contents) }
+            // Where the files are already, pasting only ends the cut. Nothing happens when they are locked and stay so.
+            if !outcomes.isEmpty, outcomes.allSatisfy({ $0.destination == $0.source }) { return clipboard.release(contents) }
             clipboard.consume(outcomes.compactMap { $0.destination == nil ? nil : $0.source }, from: contents)
         }
     }
@@ -62,11 +63,14 @@ extension BrowserWindowController {
     @objc func trash() { moveToTrash(focused.selectedURLs) }
 
     func moveToTrash(_ urls: [URL]) {
-        let operation = FileOperation("\(FileOperation.name(urls)) 휴지통으로 보내기", undo: "휴지통으로 보내기") { ops, _, _ in ops.trash(urls) }
+        let operation = FileOperation("\(FileOperation.name(urls)) 휴지통으로 보내기", undo: "휴지통으로 보내기") { ops, _, questions in
+            questions.mayChange(urls, ops) ? ops.trash(urls) : []
+        }
         (operation.items, operation.changesItems, operation.isQuick) = (urls, true, true)
         // Finder can ask for a password where this app is refused.
         operation.offer = { [weak self] outcomes in
             guard let self, let refused = outcomes.first(where: { $0.label == "실패" }) else { return nil }
+            // It still works when the tab was closed before anyone read this.
             return ("Finder에서 폴더 열기", { self.launch(.finder(refused.source.deletingLastPathComponent())) })
         }
         run(operation)
@@ -81,8 +85,8 @@ extension BrowserWindowController {
 
     /// `selects` the item again under its new name, as long as nobody chooses another one.
     func rename(_ url: URL, to name: String, selects: Bool = true) {
-        let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, _, resolve in
-            ops.rename(url, to: name, resolve: resolve)
+        let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, _, questions in
+            questions.mayChange([url], ops) ? ops.rename(url, to: name, resolve: questions.resolve) : []
         }
         (operation.items, operation.changesItems, operation.isQuick, operation.selectsResults) = ([url], true, true, selects)
         run(operation)
