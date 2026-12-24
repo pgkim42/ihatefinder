@@ -37,6 +37,8 @@ final class FileOperation {
     /// A second button for the report of what went wrong.
     var offer: ([Outcome]) -> (title: String, action: () -> Void)? = { _ in nil }
     var finish: ([Outcome]) -> Void = { _ in }
+    /// Called instead of `finish` when it is cancelled before its turn has come.
+    var drop: () -> Void = {}
     /// Nil while it waits.
     private(set) var job: FileJob?
     fileprivate(set) var progress: FileJob.Progress?
@@ -152,6 +154,7 @@ extension BrowserWindowController {
             job.cancel()
         } else if operations.contains(where: { $0 === operation }) {
             operations.removeAll { $0 === operation }
+            operation.drop()
             // The next one may only have waited for this one.
             startNext()
         }
@@ -196,7 +199,7 @@ extension BrowserWindowController {
         operations.removeAll { $0 === operation }
         lastOutcomes = outcomes
         let steps = outcomes.flatMap(\.undo)
-        if let title = operation.undo, !steps.isEmpty { undoStack.append(UndoEntry(title: title, steps: steps)) }
+        if let title = operation.undo, !steps.isEmpty { shared.history.record(.init(id: operation.id, title: title, steps: steps)) }
         [left, right].forEach { $0.follow(outcomes) }
         updateSelection(after: operation, outcomes)
         operation.finish(outcomes)

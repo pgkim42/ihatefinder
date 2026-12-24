@@ -34,7 +34,7 @@ If those habits never left you after switching to a Mac, IHateFinder is the file
 | Type a path | **Command-L**, **Option-D**, or **F4** |
 | Refresh | **F5** |
 | With two lists, copy or move to the other side | **F5** or **F6** |
-| Take back the last file operation | **Command-Z** |
+| Undo or redo a file operation | **Command-Z** or **Command-Shift-Z** |
 
 Still reaching for Control? **Control-C, X, V, A, Z, Y, F, L, N, T, and W** work too.
 
@@ -75,7 +75,7 @@ Switch any list to a grid. Selecting, renaming, and dragging work the same way i
 
 ## Made to be hard to lose files with
 
-- **Undo covers file operations.** Moves, copies, renames, new items, ZIP archives, and trips to the Trash can all be taken back, up to 50 per tab.
+- **Undo covers file operations.** Moves, copies, renames, new items, ZIP archives, and trips to the Trash can be undone and redone, up to the last 50.
 - **Replaced files go to the Trash.** When names clash, you see both files and choose to replace, skip, or keep both.
 - **A cancelled copy cleans up after itself.** Your original files stay as they were.
 - **Only emptying the Trash deletes for good.** The app counts the items and asks first.
@@ -95,7 +95,7 @@ macOS asks before the app reads folders such as Desktop and Downloads. The Trash
 ### Before you switch
 
 - The app's menus and messages are in Korean only.
-- There is no column view, and file operations have no Redo.
+- There is no column view.
 - Files on a disk without a Trash cannot be deleted here. The app says why and offers a button that opens their folder in Finder.
 - Finder still runs the Desktop, and the system Open and Save dialogs do not change. IHateFinder can take over ["Show in Finder" and opening disks](docs/guide.md#use-as-the-default-file-viewer), but macOS 26.4 or later keeps opening folders from other apps in Finder.
 

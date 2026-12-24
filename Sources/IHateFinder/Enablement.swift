@@ -10,7 +10,7 @@ extension BrowserWindowController {
         static let folder = Need(rawValue: 1 << 3), searching = Need(rawValue: 1 << 4), selection = Need(rawValue: 1 << 5)
         static let single = Need(rawValue: 1 << 6), dual = Need(rawValue: 1 << 7), back = Need(rawValue: 1 << 8)
         static let forward = Need(rawValue: 1 << 9), notRoot = Need(rawValue: 1 << 10), pasteable = Need(rawValue: 1 << 11)
-        static let newFavorite = Need(rawValue: 1 << 12), undoable = Need(rawValue: 1 << 13)
+        static let newFavorite = Need(rawValue: 1 << 12), undoable = Need(rawValue: 1 << 13), redoable = Need(rawValue: 1 << 14)
         static let outsideTrash = Need(rawValue: 1 << 15), foldersOnly = Need(rawValue: 1 << 16), remote = Need(rawValue: 1 << 17)
         static let downloaded = Need(rawValue: 1 << 18)
         static let elsewhere = Need(rawValue: 1 << 21), package = Need(rawValue: 1 << 22), rows = Need(rawValue: 1 << 23)
@@ -30,7 +30,7 @@ extension BrowserWindowController {
         #selector(preview): [.notEditing, .selection], #selector(revealOriginal): [.elsewhere, .single], #selector(showContents): .package,
         #selector(showInfo): .single,
         #selector(addFavorite(_:)): .newFavorite,
-        #selector(undoFileOperation): [.undoable, .notEditing],
+        #selector(undoFileOperation): [.undoable, .notEditing], #selector(redoFileOperation): [.redoable, .notEditing],
         #selector(openInNewTab(_:)): .foldersOnly,
         #selector(download): .remote, #selector(evict): .downloaded, #selector(share): .selection, #selector(airDrop): .selection,
         #selector(invertSelection): .rows, #selector(deselect): .selection, #selector(copyOrRefresh): .notEditing,
@@ -46,7 +46,7 @@ extension BrowserWindowController {
             (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual), (.rows, !pane.rows.isEmpty),
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
             (.pasteable, clipboard.hasFiles), (.newFavorite, pane.session.state != nil && !newFavorites(nil).isEmpty),
-            (.undoable, !busy && !undoStack.isEmpty),
+            (.undoable, shared.entry(.undo) != nil), (.redoable, shared.entry(.redo) != nil),
             (.foldersOnly, count > 0 && selection.allSatisfy(\.isDirectory)),
             (.elsewhere, pane.isSearching || selection.first?.isLink == true), (.package, count == 1 && selection[0].isPackage),
             (.remote, selection.contains { $0.cloud == .remote }), (.downloaded, selection.contains { $0.cloud == .local }),

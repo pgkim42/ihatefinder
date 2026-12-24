@@ -141,7 +141,7 @@ Choose **양쪽 창** (Two Lists) in the **보기** menu or use the toolbar butt
 
 New tabs and windows start in the current folder. You can also right-click a folder and choose **새 탭에서 열기** (Open in New Tab). Drag a tab out to make it a window.
 
-Each tab has its own lists, selection, queue of file operations, and undo history. All windows share the clipboard and favorites. They also share the preview panel. Sorting and the grid are set for each list, and hidden items for each tab.
+Each tab has its own lists, selection, and queue of file operations. All windows share the clipboard, favorites, and undo history. They also share the preview panel. Sorting and the grid are set for each list, and hidden items for each tab.
 
 Closing the last window quits the app. Finish or cancel file operations before closing their tab or quitting.
 
@@ -234,14 +234,13 @@ Choose **휴지통 비우기…** (Empty Trash) in the **파일** menu, press Co
 | Shortcut | Action |
 |---|---|
 | Command-Z or Control-Z | Undo the last file operation. |
+| Command-Shift-Z or Control-Y | Redo what you undid. |
 
-You can undo moving to the Trash, renaming, moving, copying, creating items, and compressing. Each tab keeps up to 50 operations. Closing that tab discards its history. Undo waits until running operations end.
+You can undo moving to the Trash, renaming, moving, copying, creating items, and compressing. All windows and tabs share one history of up to 50 operations. It survives closing a tab and is gone when the app quits.
 
-Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the history. Resolve the problem, then press Command-Z again.
+Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the history. Resolve the problem and press Command-Z again, or discard that entry in the result dialog.
 
 Undoing a move across disks keeps edits made after the move. If the app cannot verify an item, or the path now contains a different item, it skips that item and explains why.
-
-File operations have no Redo command. In a text field, Undo and Redo apply to typing instead.
 
 ### Other file commands
 
@@ -266,7 +265,7 @@ When the list has focus, Control works with these keys:
 - With Shift: Z, C, N, F, Tab, period, 1–6
 - With Option: N, F
 
-Control-D moves the selection to the Trash.
+Control-D moves the selection to the Trash. Control-Y and Control-Shift-Z redo.
 
 In a text field, Command and Control both support C, X, V, A, and Z. Command-Shift-Z, Control-Shift-Z, and Control-Y redo typing. Home and End go to the beginning and end of the line.
 

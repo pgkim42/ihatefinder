@@ -138,7 +138,7 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
     // MARK: Undo
 
     @objc func undo(_ sender: Any?) { pane?.browser?.undoFileOperation() }
-    @objc func redo(_ sender: Any?) {}
+    @objc func redo(_ sender: Any?) { pane?.browser?.redoFileOperation() }
 
     /// While renaming, undo and redo belong to the text being edited.
     override func responds(to selector: Selector?) -> Bool {

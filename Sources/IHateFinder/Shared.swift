@@ -33,6 +33,7 @@ final class Settings {
 @MainActor
 final class Shared {
     let settings: Settings
+    let history = History()
     /// The running and waiting operations of each tab.
     private var operations: [ObjectIdentifier: [FileOperation]] = [:]
 
@@ -52,5 +53,11 @@ final class Shared {
         return operations.lazy.flatMap { id, others in
             others.lazy.filter { $0 !== operation }.compactMap { $0.clash(with: operation, sideBySide: id != own) }
         }.first
+    }
+
+    /// Undoing means the last thing the user asked for, so it has to wait while that is still under way.
+    func entry(_ direction: History.Direction) -> History.Entry? {
+        guard let entry = history.last(direction), allOperations.allSatisfy({ $0.id < entry.id }) else { return nil }
+        return entry
     }
 }

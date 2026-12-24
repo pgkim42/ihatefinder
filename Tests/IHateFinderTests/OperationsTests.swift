@@ -63,7 +63,11 @@ final class OperationsTests: BrowserTestCase {
         await settle { [self] in browser.transfer([url("a.txt")], to: right, move: true) }
         XCTAssertEqual(names(right), ["a.txt"])
         XCTAssertEqual(browser.operations.map(\.status), ["진행 중"], "the copy goes on")
-        await finishAll(1) { gate.signal() }
+        browser.undoFileOperation()
+        XCTAssertEqual(browser.operations.count, 2, "what was asked for last can be undone meanwhile")
+        await finishAll(2) { gate.signal() }
+        XCTAssertTrue(names(left).contains("a.txt"))
+        XCTAssertNotNil(browser.redoTitle)
     }
 
     func testProgressKeepsTheCancelButtonsInPlace() async throws {

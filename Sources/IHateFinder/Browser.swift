@@ -9,7 +9,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     let right: FilePaneController
     let tree = FolderTreeController()
     let clipboard: FileClipboard
-    /// Preferences and running operations, which all windows have in common.
+    /// Preferences, undo history and running operations, which all windows have in common.
     let shared: Shared
     private(set) var focused: FilePaneController
     private(set) var dual: Bool
@@ -17,8 +17,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     var lastOutcomes: [Outcome] = []
     /// Running and waiting file operations, in the order they were asked for.
     var operations: [FileOperation] = [] { didSet { shared.update(operations, of: self) } }
-    /// The last 50 file operations of this tab, newest last.
-    var undoStack: [UndoEntry] = [] { didSet { undoStack = Array(undoStack.suffix(50)) } }
     /// Test seams: conflicts (nil cancels the batch), confirmations, launches, and the end of each operation.
     var decideConflict: ((URL, URL) -> Conflict?)?
     var confirm: (Confirmation) -> Bool = { $0.dialog().runModal() == .alertFirstButtonReturn }

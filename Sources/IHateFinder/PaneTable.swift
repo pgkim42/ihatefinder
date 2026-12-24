@@ -350,7 +350,7 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
     // MARK: Undo and keys
 
     @objc func undo(_ sender: Any?) { pane?.browser?.undoFileOperation() }
-    @objc func redo(_ sender: Any?) {}
+    @objc func redo(_ sender: Any?) { pane?.browser?.redoFileOperation() }
 
     /// View-based tables report no `editedRow`; editing shows as the field editor working for one of our cells.
     var isEditingName: Bool {
@@ -369,7 +369,9 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
         case #selector(undo(_:)):
             item.title = ["실행 취소", browser.undoTitle].compactMap { $0 }.joined(separator: " ")
             return browser.canPerform(#selector(BrowserWindowController.undoFileOperation))
-        case #selector(redo(_:)): return false
+        case #selector(redo(_:)):
+            item.title = ["다시 실행", browser.redoTitle].compactMap { $0 }.joined(separator: " ")
+            return browser.canPerform(#selector(BrowserWindowController.redoFileOperation))
         default: return true
         }
     }
