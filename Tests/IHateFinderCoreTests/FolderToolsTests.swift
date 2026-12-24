@@ -1,7 +1,7 @@
 import XCTest
 @testable import IHateFinderCore
 
-/// Putting back, grouping, linking and measuring.
+/// Putting back, renaming several items, grouping, linking and measuring.
 final class FolderToolsTests: TempTestCase {
     // MARK: Putting back
 
@@ -82,6 +82,79 @@ final class FolderToolsTests: TempTestCase {
         var loop = good
         loop.replaceSubrange(8196..<8200, with: [0, 0, 0, 2])
         XCTAssertThrowsError(try FolderRecords(loop), "a block that leads to itself")
+    }
+
+    // MARK: Renaming
+
+    func testNamesCanGoRound() throws {
+        let items = try ["a", "b", "c"].map { try file("n/\($0).txt", $0) }
+        let outcomes = ops().rename(items, to: ["b.txt", "c.txt", "a.txt"], job: FileJob())
+        XCTAssertEqual(Set(outcomes.map(\.label)), ["완료"])
+        XCTAssertEqual(items.map(text), ["c", "a", "b"])
+        XCTAssertEqual(names(root.appendingPathComponent("n")), ["a.txt", "b.txt", "c.txt"])
+        XCTAssertEqual(Set(ops().undo(outcomes.flatMap(\.undo)).map(\.label)), ["완료"])
+        XCTAssertEqual(items.map(text), ["a", "b", "c"])
+    }
+
+    func testNumbersCanAllMoveUpOrDownByOne() throws {
+        let numbers = Array(1...30)
+        for step in [1, -1] {
+            let items = try numbers.map { try file("n/\($0 + 1).txt", "\($0)") }
+            let outcomes = ops().rename(items, to: numbers.map { "\($0 + 1 + step).txt" }, job: FileJob())
+            XCTAssertEqual(outcomes.count, 30, "none has to step aside")
+            XCTAssertEqual(numbers.map { text(root.appendingPathComponent("n/\($0 + 1 + step).txt")) }, numbers.map(String.init))
+            try fm.removeItem(at: root.appendingPathComponent("n"))
+        }
+    }
+
+    func testANameThatIsTakenChangesNothing() throws {
+        let items = try ["a.txt", "b.txt"].map { try file("n/\($0)", $0) }
+        try file("n/c.txt")
+        for (wanted, reason) in [(["c.txt", "d.txt"], "이미 있는"), (["x", "X"], "같아집니다"), (["e.txt", ""], "비어"), (["a/b", "f"], "‘/’")] {
+            guard case .failed(_, let problem)? = ops().rename(items, to: wanted, job: FileJob()).first else { return XCTFail("expected a failure") }
+            XCTAssertTrue(problem.message.contains(reason), problem.message)
+        }
+        XCTAssertEqual(names(root.appendingPathComponent("n")), ["a.txt", "b.txt", "c.txt"])
+        XCTAssertEqual(ops().rename(items, to: ["a.txt", "B.txt"], job: FileJob()).map(\.label), ["완료"], "unchanged names are left alone")
+        XCTAssertEqual(names(root.appendingPathComponent("n")), ["B.txt", "a.txt", "c.txt"])
+    }
+
+    /// They may count on the name that it was to give up.
+    func testWhatFollowsAnItemThatKeepsItsNameStaysAsItIs() throws {
+        let items = try ["a", "b", "c"].map { try file("box/" + $0) }
+        try fm.setAttributes([.immutable: true], ofItemAtPath: items[1].path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: items[1].path) }
+        let outcomes = ops().rename(items, to: ["1", "2", "b"], job: FileJob())
+        XCTAssertEqual(outcomes.map(\.label), ["완료", "실패", "미처리"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.appendingPathComponent("box").path).sorted(), ["1", "b", "c"])
+    }
+
+    func testANameThatStaysCanBeOneThatNobodyWouldType() throws {
+        let odd = [" a ", "b\nc"]
+        let items = try (odd + ["d"]).map { try file("n/\($0)") }
+        XCTAssertEqual(ops().rename(items, to: odd + ["e "], job: FileJob()).map(\.label), ["완료"])
+        XCTAssertEqual(names(root.appendingPathComponent("n")), odd + ["e"])
+        let entries = try items.dropLast().compactMap { try FileEntry($0, includeHidden: true) }
+        XCTAssertEqual(BatchName.problems(odd, for: entries, others: []), [:])
+        XCTAssertEqual(Array(BatchName.problems(["a\n", "b"], for: entries, others: []).keys), [0])
+    }
+
+    func testAFolderAndSomethingInItCanBothBeRenamed() throws {
+        let inner = try file("old/old.txt", "x")
+        let outcomes = ops().rename([inner.deletingLastPathComponent(), inner], to: ["new", "new.txt"], job: FileJob())
+        XCTAssertEqual(outcomes.map(\.label), ["완료", "완료"])
+        XCTAssertEqual(text(root.appendingPathComponent("new/new.txt")), "x")
+        XCTAssertEqual(ops().undo(outcomes.flatMap(\.undo)).map(\.label), ["완료", "완료"])
+        XCTAssertEqual(text(inner), "x")
+        // The folder waits for all of them, even for those that wait for each other.
+        for (names, wanted) in [(["x (2)", "y", "x (1)"], ["x (1)", "x (2)", "x (3)"]), (["a", "b"], ["b", "a"])] {
+            let items = try names.map { try file("box/\($0)", $0) }
+            let renamed = ops().rename(items + [root.appendingPathComponent("box")], to: wanted + ["new box"], job: FileJob())
+            XCTAssertEqual(Set(renamed.map(\.label)), ["완료"], "\(names)")
+            XCTAssertEqual(wanted.map { text(root.appendingPathComponent("new box/\($0)")) }, names)
+            XCTAssertEqual(Set(ops().undo(renamed.flatMap(\.undo)).map(\.label)), ["완료"])
+            try fm.removeItem(at: root.appendingPathComponent("box"))
+        }
     }
 
     // MARK: Grouping, linking and measuring

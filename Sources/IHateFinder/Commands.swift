@@ -137,9 +137,10 @@ extension BrowserWindowController {
         run(operation)
     }
 
+    /// Edits the name of one item in place, and of several in a sheet.
     @objc func beginRename() {
         window?.makeFirstResponder(focused.list)
-        focused.beginRename()
+        if focused.selection.count == 1 { focused.beginRename() } else { showBatchRename() }
     }
 
     // MARK: iCloud and sharing

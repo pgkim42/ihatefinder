@@ -27,7 +27,7 @@ extension BrowserWindowController {
         #selector(paste(_:)): [.ready, .folder, .pasteable], #selector(cut(_:)): [.ready, .selection], #selector(copy(_:)): [.ready, .selection],
         #selector(trash): [.ready, .selection], #selector(deleteForever): [.ready, .trashed], #selector(putBack): [.ready, .trashed],
         // Under another name an item in the Trash would not find its way back.
-        #selector(beginRename): [.ready, .single, .outsideTrash], #selector(compress): [.ready, .single, .outsideTrash],
+        #selector(beginRename): [.ready, .selection, .outsideTrash], #selector(compress): [.ready, .single, .outsideTrash],
         #selector(copyToOther): [.ready, .dual, .selection], #selector(moveToOther): [.ready, .dual, .selection],
         #selector(openSelection): .selection, #selector(openWith(_:)): .selection, #selector(chooseApp): .selection, #selector(alwaysOpenWith(_:)): .selection,
         #selector(preview): [.notEditing, .selection], #selector(revealOriginal): [.elsewhere, .single], #selector(showContents): .package,

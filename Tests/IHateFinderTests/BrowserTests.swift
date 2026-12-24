@@ -98,7 +98,7 @@ final class BrowserTests: BrowserTestCase {
         XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.copy(_:))))
         select("a.txt", "b.txt")
         XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.trash)))
-        XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.beginRename)))
+        XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.beginRename)), "several items are renamed together")
         XCTAssertFalse(browser.canPerform(#selector(BrowserWindowController.copyToOther)))
         browser.setDual(true)
         XCTAssertTrue(browser.canPerform(#selector(BrowserWindowController.copyToOther)))

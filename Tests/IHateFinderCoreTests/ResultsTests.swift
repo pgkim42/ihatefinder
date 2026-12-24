@@ -31,9 +31,7 @@ final class ResultsTests: TempTestCase {
     /// Of two items that swap their names one steps aside first, and then the folder they are in gets another name as well.
     func testItemsAreFollowedThroughEveryStep() throws {
         let found = try entries(["a", "b"].map { try file("box/\($0)", "was \($0)") })
-        let renamed = [("box/a", "c"), ("box/b", "a"), ("box/c", "b"), ("box", "new box")].flatMap { path, name in
-            ops().rename(root.appendingPathComponent(path), to: name) { _, _ in .skip }
-        }
+        let renamed = ops().rename(found.map(\.url) + [root.appendingPathComponent("box")], to: ["b", "a", "new box"], job: FileJob())
         let result = ops().update(found, after: renamed, sort: Sort()) { _ in false }
         XCTAssertEqual(result.entries.map { text($0.url) }, ["was b", "was a"])
         XCTAssertEqual(found.map { result.moved[$0.url].flatMap(text) }, ["was a", "was b"])

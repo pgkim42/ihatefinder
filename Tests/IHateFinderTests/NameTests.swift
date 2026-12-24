@@ -3,7 +3,7 @@ import XCTest
 import IHateFinderCore
 @testable import IHateFinder
 
-/// Renaming, one after the other, and making things next to others.
+/// Renaming, one after the other and all at once, and making things next to others.
 @MainActor
 final class NameTests: BrowserTestCase {
     override var initialFiles: [String] { ["left/a.txt", "left/b.txt", "left/c.txt"] }
@@ -69,6 +69,32 @@ final class NameTests: BrowserTestCase {
         browser.beginRename()
         await settle { self.type("B.TXT", then: self.enter) }
         XCTAssertEqual(asked.count, 1, "capital letters are the same extension")
+    }
+
+    func testSeveralItemsAreRenamedTogether() async throws {
+        select("a.txt", "b.txt")
+        let settled = expectation(description: "operation")
+        browser.onSettled = { settled.fulfill() }
+        try await answer("이름 바꾸기", prepare: { sheet in
+            let form = try XCTUnwrap(sheet.contentViewController as? BatchRenameController)
+            XCTAssertEqual(form.names, ["a (1).txt", "a (2).txt"])
+            let modes = form.modes
+            modes.selectedSegment = 1
+            NSApp.sendAction(try XCTUnwrap(modes.action), to: form, from: modes)
+            (form.first.stringValue, form.second.stringValue) = ("a", "c")
+            form.update()
+            XCTAssertFalse(form.accept.isEnabled, "c.txt is another item")
+            XCTAssertTrue(form.message.stringValue.contains("이미 있는"), form.message.stringValue)
+            modes.selectedSegment = 0
+            NSApp.sendAction(try XCTUnwrap(modes.action), to: form, from: modes)
+            form.first.stringValue = "사진"
+            form.update()
+            XCTAssertEqual(form.message.stringValue, "이름 2개가 바뀝니다.")
+        }, after: { browser.beginRename() })
+        await fulfillment(of: [settled], timeout: 5)
+        XCTAssertEqual(names(left), ["c.txt", "사진 (1).txt", "사진 (2).txt"])
+        await settle { self.browser.undoFileOperation() }
+        XCTAssertEqual(names(left), ["a.txt", "b.txt", "c.txt"], "one step takes all of it back")
     }
 
     func testCopiesAndLinksAreMadeNextToTheItem() async throws {

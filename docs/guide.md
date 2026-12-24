@@ -197,13 +197,15 @@ In the list, the sizes of apps and other packages come from Spotlight; `—` mea
 | Command-click or Control-click | Add or remove one item from the selection. |
 | Drag from empty space | Select the items you pass. In the details list, everything to the right of a name counts as empty, including dates and sizes. An item that is already selected can be dragged from anywhere. |
 | Right-click, two-finger tap, or Shift-F10 | Open the context menu. |
-| F2 or Shift-Return | Rename the selected item. |
+| F2 or Shift-Return | Rename the selection. |
 | Command-Shift-N or Control-Shift-N | Create a folder and start editing its name. |
 | Command-Option-N or Control-Option-N | Create an empty text file and start editing its name. |
 | Control-Command-N | Put the selected items into a new folder. |
 | Command-D | Duplicate the selection. |
 
 Control-click changes the selection; it does not open the menu. When you start to rename a file, its name is selected without the extension. Press Tab to accept the name and go on to the next item. The app asks before it changes an extension.
+
+Select several items and press F2 to rename them together. You can number them, replace text, or add text before or after the names. All new names are shown first, and nothing is renamed while one of them clashes or cannot be used.
 
 Right-click the list for **새로 만들기** (New), which creates items in the current folder. Documents you use often can be templates there: choose **템플릿 폴더 열기** (Open Template Folder) and put files in that folder.
 
@@ -298,7 +300,7 @@ When the list has focus, Control works with these keys:
 
 Control-D moves the selection to the Trash. Control-Y and Control-Shift-Z redo.
 
-In a text field, Command and Control both support C, X, V, A, and Z. Command-Shift-Z, Control-Shift-Z, and Control-Y redo typing. Home and End go to the beginning and end of the line.
+In a text field, Command and Control both support C, X, V, A, and Z. Command-Shift-Z, Control-Shift-Z, and Control-Y redo typing. Home and End go to the beginning and end of the line. The same keys work in the sheet that renames several items.
 
 ## Folder updates and restart
 

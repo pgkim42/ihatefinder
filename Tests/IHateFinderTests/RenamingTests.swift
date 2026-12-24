@@ -312,7 +312,7 @@ final class RenamingTests: BrowserTestCase {
         XCTAssertEqual(names(left), ["b.txt", "c.txt"])
         preview("b.txt", "c.txt")
         pressInPreview(120)
-        XCTAssertEqual(editor?.string, "b.txt", "the first of them")
+        XCTAssertEqual(editor?.string, "b.txt", "one name, and not the sheet for several")
         XCTAssertEqual(picked, ["b.txt"])
         editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     }

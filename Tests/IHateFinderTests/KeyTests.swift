@@ -101,14 +101,12 @@ final class KeyTests: BrowserTestCase {
 
     /// Sheets have text as well, and the keys for it come from Windows there too.
     func testKeysForTextWorkInSheets() async throws {
-        let (dialog, field) = (NSAlert(), NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24)))
-        (dialog.accessoryView, field.delegate) = (field, LineKeys.shared)
-        dialog.addButton(withTitle: "취소")
-        let window = try XCTUnwrap(browser.window)
+        select("a.txt", "b.txt")
         browser.shared.lastKey = 7
         try await answer("취소", prepare: { sheet in
-            field.stringValue = "여름 사진"
-            sheet.makeFirstResponder(field)
+            let form = try XCTUnwrap(sheet.contentViewController as? BatchRenameController)
+            form.first.stringValue = "여름 사진"
+            sheet.makeFirstResponder(form.first)
             let text = try XCTUnwrap(sheet.firstResponder as? NSTextView)
             text.selectedRange = NSRange(location: 2, length: 0)
             NSApp.sendEvent(try key(0, "a", .control, isRepeat: false, in: sheet))
@@ -118,6 +116,7 @@ final class KeyTests: BrowserTestCase {
                 text.doCommand(by: command)
                 XCTAssertEqual(text.selectedRange, NSRange(location: place, length: 0), "Home and End")
             }
-        }, after: { dialog.beginSheetModal(for: window) { _ in } })
+        }, after: { browser.beginRename() })
+        XCTAssertEqual(names(left), ["a.txt", "b.txt", "box"])
     }
 }

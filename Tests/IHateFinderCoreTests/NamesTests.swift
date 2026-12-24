@@ -85,4 +85,29 @@ final class NamesTests: XCTestCase {
         let cases = ["보고서.hwp": "hwp", "a.tar.gz": "gz", "보고서 1.2 최종": "", "메모 v1.3": "", "mp3.7z": "7z", "사진.2024": "2024", ".env": "", "이름": ""]
         for (name, type) in cases { XCTAssertEqual(name.fileExtension, type, name) }
     }
+
+    func testBatchNamesThatCannotBeUsedAreMarked() {
+        let entry = { (path: String) in FileEntry(url: URL(fileURLWithPath: path), name: (path as NSString).lastPathComponent, isDirectory: false) }
+        let entries = ["/x/a", "/x/b", "/x/c"].map(entry)
+        let problems = { (names: [String], others: [String]) in BatchName.problems(names, for: entries, others: others).keys.sorted() }
+        XCTAssertEqual(problems(["b", "c", "a"], ["a", "b", "c"]), [], "names can go round")
+        XCTAssertEqual(problems(["1", "2", "1"], []), [0, 2])
+        XCTAssertEqual(problems(["New", "NEW", "c"], []), [0, 1], "the disk makes no difference between the two")
+        XCTAssertEqual(problems(["taken", "", "x/y"], ["TAKEN"]), [0, 1, 2])
+        XCTAssertEqual(problems(["보고서".decomposedStringWithCanonicalMapping, "2", "3"], ["보고서"]), [0])
+        let apart = ["/x/a", "/y/a"].map(entry)
+        XCTAssertTrue(BatchName.problems(["n", "n"], for: apart, others: []).isEmpty, "each has a folder of its own")
+    }
+
+    func testBatchNamesKeepExtensions() {
+        let entries = ["IMG_1.jpg", "img_2.JPG", ".env"].map { FileEntry(url: URL(fileURLWithPath: "/x/\($0)"), name: $0, isDirectory: false) }
+            + [FileEntry(url: URL(fileURLWithPath: "/x/v1.0"), name: "v1.0", isDirectory: true)]
+        XCTAssertEqual(BatchName.replace("img", with: "휴가").names(for: entries), ["휴가_1.jpg", "휴가_2.JPG", ".env", "v1.0"])
+        XCTAssertEqual(BatchName.replace("", with: "x").names(for: entries), entries.map(\.name))
+        XCTAssertEqual(BatchName.add(before: "a ", after: "-z").names(for: entries), ["a IMG_1-z.jpg", "a img_2-z.JPG", "a .env-z", "a v1.0-z"])
+        XCTAssertEqual(BatchName.number("사진", start: 1, digits: 1).names(for: entries), ["사진 (1).jpg", "사진 (2).JPG", "사진 (3)", "사진 (4)"])
+        XCTAssertEqual(BatchName.number("p", start: 9, digits: 3).names(for: entries).prefix(2), ["p 009.jpg", "p 010.JPG"])
+        let decomposed = FileEntry(url: URL(fileURLWithPath: "/x/a"), name: "보고서.txt".decomposedStringWithCanonicalMapping, isDirectory: false)
+        XCTAssertEqual(BatchName.replace("보고", with: "계획").names(for: [decomposed]), ["계획서.txt"])
+    }
 }
