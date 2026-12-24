@@ -2,6 +2,8 @@ import Foundation
 
 public enum Conflict: Equatable, Sendable {
     case replace, skip, keepBoth
+    /// Puts what is in the folder into the one that is there. Only for two folders.
+    case merge
 }
 
 /// Asked on the worker thread for `(source, existing item)`. To stop the whole batch, cancel the job.
@@ -116,6 +118,7 @@ public struct FileOps: Sendable {
     }
 
     /// Copies or moves each item into `folder`. Goes on after a failure, unless nothing else can work either.
+    /// Merging folders reports what was in them as well, before the folder itself.
     public func transfer(_ items: [URL], to folder: URL, move: Bool, job: FileJob, resolve: Resolve) -> [Outcome] {
         // Someone who takes everything in a folder to one of its folders means everything else.
         let others = items.count > 1 ? items.filter { $0.path != folder.path } : items

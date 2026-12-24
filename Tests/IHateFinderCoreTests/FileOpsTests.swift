@@ -29,9 +29,9 @@ final class FileOpsTests: TempTestCase {
         XCTAssertEqual(try ops().list(album, includeHidden: true).map(\.name).sorted(), ["._a.txt", "a.txt"])
         XCTAssertEqual(try ops().list(album, includeHidden: false).map(\.name), ["a.txt"])
         XCTAssertEqual(try ops().trashedItems().map(\.url.lastPathComponent), ["._old"], "emptying the Trash leaves nothing in it")
-        let copied = ops().transfer([album], to: dest, move: false, job: FileJob(), resolve: Answer(.keepBoth).resolve)
-        XCTAssertEqual(Set(copied.map(\.label)), ["완료"])
-        XCTAssertEqual(try fm.subpathsOfDirectory(atPath: dest.path).sorted(), ["album", "album (1)", "album (1)/._a.txt", "album (1)/a.txt", "album/b.txt"])
+        let merged = ops().transfer([album], to: dest, move: false, job: FileJob(), resolve: Answer(.merge).resolve)
+        XCTAssertEqual(Set(merged.map(\.label)), ["완료"])
+        XCTAssertEqual(try fm.subpathsOfDirectory(atPath: dest.path).sorted(), ["album", "album/._a.txt", "album/a.txt", "album/b.txt"])
     }
 
     /// Reads the real folders: every macOS keeps Calculator in /System/Applications and Terminal in its Utilities.

@@ -70,6 +70,43 @@ final class OperationsTests: BrowserTestCase {
         XCTAssertNotNil(browser.redoTitle)
     }
 
+    /// Merges the box on the left into the one on the right until the gate opens, and has the way back wait for that.
+    private func mergeAndWait() throws -> DispatchSemaphore {
+        try file("right/box/other.txt")
+        let gate = DispatchSemaphore(value: 0)
+        let merging = FileOperation("합치기", undo: nil) { _, _, _ in
+            gate.wait()
+            return []
+        }
+        (merging.items, merging.destination, merging.changesItems, merging.isQuick) = ([url("box")], right, true, true)
+        browser.run(merging)
+        browser.decideConflict = { _, _ in .merge }
+        browser.transfer([right.appendingPathComponent("box")], to: left, move: true)
+        XCTAssertEqual(browser.operations.map(\.status), ["진행 중", "대기 중"])
+        XCTAssertTrue(browser.current === merging)
+        return gate
+    }
+
+    /// Merged one way and then back, each of two equal files would be thrown away because of the other.
+    func testWhatIsBeingMergedIntoIsNotMovedAwayMeanwhile() async throws {
+        let gate = try mergeAndWait()
+        await settle { [self] in browser.transfer([url("a.txt")], to: other, move: true) }
+        XCTAssertEqual(browser.operations.map(\.status), ["진행 중", "대기 중"], "what has nothing to do with it goes on")
+        await finishAll(2) { gate.signal() }
+        XCTAssertEqual(names(url("box")), ["inner.txt", "other.txt"])
+        XCTAssertEqual(names(right), [])
+    }
+
+    func testWhatStoodBehindACancelledOperationBegins() async throws {
+        let gate = try mergeAndWait()
+        browser.transfer([url("a.txt")], to: right, move: false)
+        XCTAssertEqual(browser.operations.map(\.status), ["진행 중", "대기 중", "대기 중"])
+        await settle { [self] in browser.cancel(browser.operations[1]) }
+        XCTAssertEqual(names(right), ["a.txt", "box"])
+        XCTAssertEqual(browser.operations.map(\.status), ["진행 중"])
+        await finishAll(1) { gate.signal() }
+    }
+
     func testProgressKeepsTheCancelButtonsInPlace() async throws {
         let gate = hold()
         browser.transfer([url("a.txt")], to: right, move: false)

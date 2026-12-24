@@ -125,6 +125,8 @@ final class SafetyTests: TempTestCase {
             XCTAssertTrue(fm.fileExists(atPath: inner.appendingPathComponent("a.txt").path))
         }
         XCTAssertEqual(names(root), names(root).filter { !$0.hasPrefix(".") })
+        XCTAssertEqual(Set(transfer([inner], to: root, move: true, ops(), .merge).map(\.label)), ["완료"], "merging takes the inner folder away")
+        XCTAssertEqual(try fm.subpathsOfDirectory(atPath: root.appendingPathComponent("프로젝트").path), ["a.txt"])
     }
 
     func testANumberComesAfterTheWholeNameOfAFolder() throws {

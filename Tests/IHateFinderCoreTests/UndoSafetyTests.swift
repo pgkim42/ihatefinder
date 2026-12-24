@@ -72,6 +72,16 @@ final class UndoSafetyTests: TempTestCase {
         XCTAssertEqual([names(dest), names(item.deletingLastPathComponent())], [[], ["a.txt"]])
     }
 
+    func testAFolderThatCannotBeWrittenToDoesNotStopAMerge() throws {
+        for path in ["src/자료/closed/1.txt", "src/자료/open/2.txt", "src/자료/z.txt"] { try file(path) }
+        let (dest, closed) = (root.appendingPathComponent("dest"), try folder("dest/자료/closed"))
+        try setMode(0o500, closed)
+        defer { try? setMode(0o700, closed) }
+        let outcomes = transfer([root.appendingPathComponent("src/자료")], to: dest, ops(), .merge)
+        XCTAssertEqual(outcomes.filter { $0.label != "완료" }.map(\.source.lastPathComponent), ["1.txt"])
+        XCTAssertEqual(names(dest.appendingPathComponent("자료")), ["closed", "open", "z.txt"])
+    }
+
     // MARK: Copies under way
 
     func testWhatAnotherTabIsCopyingStaysOutOfCopies() throws {

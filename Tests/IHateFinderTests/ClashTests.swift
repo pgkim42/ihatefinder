@@ -17,7 +17,7 @@ final class ClashTests: BrowserTestCase {
     }
 
     private func titles(_ source: String, _ existing: String) -> [String] {
-        Clash(root.appendingPathComponent(source), root.appendingPathComponent(existing)).dialog().buttons.map(\.title)
+        Clash(root.appendingPathComponent(source), root.appendingPathComponent(existing), browser.left.session.ops).dialog().buttons.map(\.title)
     }
 
     private func applyToAll(_ sheet: NSWindow) throws {
@@ -26,7 +26,8 @@ final class ClashTests: BrowserTestCase {
 
     func testReturnNeverThrowsAnythingAway() throws {
         XCTAssertEqual(titles("left/a.txt", "right/a.txt"), ["둘 다 유지", "바꾸기", "건너뛰기", "전체 작업 취소"])
-        let dialog = Clash(left.appendingPathComponent("a.txt"), right.appendingPathComponent("a.txt")).dialog()
+        XCTAssertEqual(titles("left/자료", "right/자료"), ["합치기", "바꾸기", "건너뛰기", "둘 다 유지", "전체 작업 취소"])
+        let dialog = Clash(left.appendingPathComponent("a.txt"), right.appendingPathComponent("a.txt"), browser.left.session.ops).dialog()
         XCTAssertEqual(dialog.buttons.first?.keyEquivalent, "\r")
         XCTAssertEqual(dialog.buttons.last?.keyEquivalent, "\u{1b}")
     }
@@ -34,14 +35,14 @@ final class ClashTests: BrowserTestCase {
     func testTheDialogTellsTheTwoApart() throws {
         let (new, old) = (try file("left/a.txt", "longer than before"), right.appendingPathComponent("a.txt"))
         try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -86_400)], ofItemAtPath: old.path)
-        let view = try XCTUnwrap(Clash(new, old).dialog().accessoryView)
+        let view = try XCTUnwrap(Clash(new, old, browser.left.session.ops).dialog().accessoryView)
         let texts = view.all(NSTextField.self).map(\.stringValue)
         XCTAssertEqual(texts.filter { $0.contains("더 큼") }.count, 1, texts.joined(separator: "\n"))
         XCTAssertEqual(texts.filter { $0.contains("더 최신") }.count, 1)
         XCTAssertTrue(texts.contains(left.path))
     }
 
-    func testAnAnswerForAllCoversTheRest() async throws {
+    func testAnAnswerForAllCoversFilesButNotFolders() async throws {
         browser.left.table.selectAll(nil)
         let settled = expectation(description: "operation")
         browser.onSettled = { settled.fulfill() }
@@ -50,12 +51,13 @@ final class ClashTests: BrowserTestCase {
             let texts = sheet.contentView?.all(NSTextField.self).map(\.stringValue) ?? []
             asked += texts.filter { $0.contains("이미 있습니다") }
         }
-        try await answer("건너뛰기", prepare: note, after: { browser.copyToOther() })
+        try await answer("합치기", prepare: note, after: { browser.copyToOther() })
         try await answer("건너뛰기", prepare: { note($0); try self.applyToAll($0) })
         await fulfillment(of: [settled], timeout: 5)
-        XCTAssertEqual(asked.count, 2, "the third one has its answer: \(asked)")
+        XCTAssertEqual(asked.count, 2, "one for the folders and one for the files: \(asked)")
         XCTAssertEqual(names(right), ["a.txt", "b.txt", "자료"])
-        XCTAssertEqual(names(right.appendingPathComponent("자료")), ["two.txt"])
+        XCTAssertEqual(names(right.appendingPathComponent("자료")), ["one.txt", "two.txt"], "what only one of them had is kept")
+        XCTAssertEqual(names(left.appendingPathComponent("자료")), ["one.txt"])
         browser.onSettled = nil
     }
 

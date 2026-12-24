@@ -21,7 +21,22 @@ extension FileOps {
         case .keepBoth:
             let free = freeName(target.lastPathComponent, in: target.deletingLastPathComponent(), from: 1, isFolder: isPlainFolder(source))
             return [try put(source, at: free, move: move, replace: false, job: job)]
+        case .merge:
+            return try merge(source, into: target, move: move, job: job, resolve: resolve)
         }
+    }
+
+    /// Whether what is in one item can be put into the other: both are folders, and neither is a link or a package.
+    public func canMerge(_ source: URL, _ target: URL) -> Bool {
+        isPlainFolder(source) && isPlainFolder(target)
+    }
+
+    /// Puts one item of a merged folder in its place: folders in it merge without another question,
+    /// and a file that is there already stays.
+    private func placeInside(_ target: URL, _ source: URL, move: Bool, job: FileJob, resolve: Resolve) throws -> [Outcome] {
+        if canMerge(source, target) { return try merge(source, into: target, move: move, job: job, resolve: resolve) }
+        guard try sameFile(source, target, job: job) != nil else { return try place(source, at: target, move: move, job: job, resolve: resolve) }
+        return [.done(source, to: target, undo: move ? [.move(Mark(try putInTrash(source)), back: source)] : [])]
     }
 
     /// The size of two files with the same contents. Size and date alone are not enough: files written together often share both.
@@ -44,6 +59,32 @@ extension FileOps {
         return Int64(a.st_size)
     }
 
+    /// Puts what is in a folder into another one, item by item; a name taken there is settled like any other clash.
+    /// A folder emptied by a move goes to the Trash last, so that undoing brings it back first.
+    private func merge(_ source: URL, into target: URL, move: Bool, job: FileJob, resolve: Resolve) throws -> [Outcome] {
+        guard canMerge(source, target) else { throw Problem("폴더끼리만 합칠 수 있습니다.") }
+        let children = { try names(in: source).filter { $0 != ".DS_Store" && !Stage.isStage($0) }.sorted() }
+        let outcomes = each(try children().map(source.appendingPathComponent)) { _, child in
+            job.phase(.preparing, file: child)
+            try job.check()
+            return try placeInside(target.appendingPathComponent(child.lastPathComponent), child, move: move, job: job, resolve: resolve)
+        }
+        guard !outcomes.contains(where: \.stops) else { return outcomes }
+        guard move else { return outcomes + [.done(source, to: target, undo: [])] }
+        let left: [String]
+        // What has been moved by now is still worth telling, and undoing.
+        do { left = try children() } catch { return outcomes + [.failed(source, Problem(error))] }
+        guard left.isEmpty else {
+            return outcomes + [.skipped(source, reason: "옮기지 않은 항목이 있어 원본 폴더를 남겨 두었습니다.")]
+        }
+        do {
+            return outcomes + [.done(source, to: target, undo: [.move(Mark(try putInTrash(source)), back: source)])]
+        } catch {
+            let warning = Problem("내용은 모두 옮겼지만 빈 원본 폴더를 휴지통으로 보내지 못했습니다: \(error.localizedDescription)", keep: [source])
+            return outcomes + [.done(source, to: target, undo: [], warning: warning)]
+        }
+    }
+
     /// Copies are staged on the destination volume, so a cancelled or failed copy never touches the target.
     /// A replaced item is moved aside, then trashed once the new one is in place.
     /// A move across volumes trashes the source only after the copy and an unchanged-source check.
@@ -59,7 +100,7 @@ extension FileOps {
             return .done(source, to: target, undo: [.move(Mark(target), back: source)])
         }
         if replace, try isInside(source.deletingLastPathComponent(), target) {
-            throw Problem("‘\(source.lastPathComponent)’은(는) 바꾸려는 폴더 안에 있습니다. 둘 다 유지를 고르십시오.")
+            throw Problem("‘\(source.lastPathComponent)’은(는) 바꾸려는 폴더 안에 있습니다. 합치기나 둘 다 유지를 고르십시오.")
         }
         let snapshot = move && !local ? try Snapshot(source, job: job) : nil
         var stage = try Stage(beside: target, in: stages)

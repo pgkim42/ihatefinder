@@ -214,12 +214,13 @@ Drag items onto a folder, the other list, or the sidebar. On the same disk, the 
 
 Copying an item into its own folder makes a numbered duplicate without asking. If a name is already in use in another folder, choose one option:
 
+- **합치기** (Merge): put the contents of both folders into one. Files with the same name are asked about only when their contents differ. This is offered when both items are folders.
 - **둘 다 유지** (Keep both): give the incoming item a numbered name.
 - **바꾸기** (Replace): replace the destination item and send the old item to the Trash. A folder is replaced as a whole. On a disk without a Trash, the old item stays next to the new one with a numbered name, and the app says so.
 - **건너뛰기** (Skip): leave that item unchanged.
 - **전체 작업 취소** (Cancel all): keep completed items and stop the rest.
 
-The conflict dialog shows a picture, the path, type, size, and modification time of both items, and marks the larger and the newer one. Replacing a folder replaces the whole destination folder; it does not merge contents. Turn on **남은 항목에도 모두 적용** (Apply to All Remaining Items) to use the same answer for the rest.
+The conflict dialog shows a picture, the path, type, size, and modification time of both items, and marks the larger and the newer one. Turn on **남은 파일에도 모두 적용** (Apply to All Remaining Files) or **남은 폴더에도 모두 적용** (Apply to All Remaining Folders) to use the same answer for the rest. Files and folders have separate answers.
 
 ### Transfer progress and cancellation
 

@@ -47,7 +47,7 @@ final class FileOperation {
     var isQuick = false
     /// Whether it turns out to be quick. That is up to the disks it is about, which are not asked on the main thread.
     var isFast: (@Sendable () -> Bool)?
-    /// What is quick is over before anyone could cancel it, but a move can stop at a name that is taken.
+    /// What is quick is over before anyone could cancel it, but a move can have folders to merge.
     var canCancel: Bool { !isQuick || destination != nil }
     var selectsResults = false
     /// A second button for the report of what went wrong.
@@ -58,8 +58,8 @@ final class FileOperation {
     /// Nil while it waits.
     private(set) var job: FileJob?
     fileprivate(set) var progress: FileJob.Progress?
-    /// The answer for the remaining name clashes.
-    var remembered: Conflict?
+    /// The answers for the remaining name clashes: one for folders that can be merged and one for everything else.
+    var remembered: [Bool: Conflict] = [:]
     /// What it is waiting to hear, and where the answer goes.
     var question: (dialog: NSAlert, answer: (NSApplication.ModalResponse) -> Void)?
     /// When someone asked for it, or last answered a question of it.
@@ -124,7 +124,7 @@ final class FileOperation {
         }
         guard overtakes else { return nil }
         let theirs = Set(other.items.map(\.standardizedFileURL.path))
-        // An item with the name of a copied one can be the one it replaces.
+        // A folder with the name of a copied one can be the one it is merged with.
         let places = destination.map { folder in items.map { folder.appendingPathComponent($0.lastPathComponent) } } ?? []
         return (items + [destination].compactMap { $0 } + places).first { Self.isInside($0, theirs) }
             ?? other.items.first { Self.isInside($0, Set(places.map(\.standardizedFileURL.path))) }

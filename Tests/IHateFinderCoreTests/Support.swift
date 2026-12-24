@@ -73,16 +73,18 @@ final class Held<Value>: @unchecked Sendable {
 /// Answers every conflict the same way and records the names asked about. Folders can get another answer than files.
 final class Answer: @unchecked Sendable {
     let choice: Conflict
+    let folders: Conflict
     private(set) var asked: [String] = []
 
-    init(_ choice: Conflict) {
+    init(_ choice: Conflict, folders: Conflict? = nil) {
         self.choice = choice
+        self.folders = folders ?? choice
     }
 
     var resolve: Resolve {
         { [self] _, existing in
             asked.append(existing.lastPathComponent)
-            return choice
+            return FileOps().isFolder(existing) ? folders : choice
         }
     }
 }

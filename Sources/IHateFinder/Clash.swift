@@ -6,12 +6,14 @@ import QuickLookThumbnailing
 struct Clash: Sendable {
     let source: URL
     let existing: URL
+    /// Both are folders whose contents can go together.
+    let merges: Bool
     private let new: FileEntry?
     private let old: FileEntry?
     private let counts: [Int?]
 
-    init(_ source: URL, _ existing: URL) {
-        (self.source, self.existing) = (source, existing)
+    init(_ source: URL, _ existing: URL, _ ops: FileOps) {
+        (self.source, self.existing, merges) = (source, existing, ops.canMerge(source, existing))
         (new, old) = (try? FileEntry(source, includeHidden: true), try? FileEntry(existing, includeHidden: true))
         counts = [new, old].map { entry in
             guard let entry, entry.isDirectory else { return nil }
@@ -21,7 +23,8 @@ struct Clash: Sendable {
 
     /// The first one is what Return means, and it never throws anything away.
     private var answers: [(title: String, answer: Conflict?)] {
-        [("둘 다 유지", .keepBoth), ("바꾸기", .replace), ("건너뛰기", .skip), ("전체 작업 취소", nil)]
+        [merges ? ("합치기", .merge) : ("둘 다 유지", .keepBoth), ("바꾸기", .replace), ("건너뛰기", .skip)]
+            + (merges ? [("둘 다 유지", .keepBoth)] : []) + [("전체 작업 취소", nil)]
     }
 
     func answer(_ response: NSApplication.ModalResponse) -> Conflict? {
@@ -32,14 +35,15 @@ struct Clash: Sendable {
     @MainActor
     func dialog() -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = "‘\(existing.lastPathComponent)’이(가) 이미 있습니다"
-        alert.informativeText = old?.isDirectory == true
-            ? "바꾸면 이미 있는 폴더는 통째로 휴지통으로 갑니다. 두 폴더의 내용을 합치지 않습니다."
+        alert.messageText = merges ? "‘\(existing.lastPathComponent)’ 폴더가 이미 있습니다" : "‘\(existing.lastPathComponent)’이(가) 이미 있습니다"
+        alert.informativeText = merges
+            ? "합치면 두 폴더의 내용이 한 폴더에 모입니다. 안에 든 폴더도 합치고, 이름이 같은 파일은 내용이 다를 때만 다시 묻습니다. "
+                + "바꾸면 이미 있는 폴더는 통째로 휴지통으로 갑니다."
             : "바꾸면 이미 있는 항목은 휴지통으로 갑니다."
         answers.forEach { alert.addButton(withTitle: $0.title) }
         alert.buttons.last?.keyEquivalent = "\u{1b}"
         alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "남은 항목에도 모두 적용"
+        alert.suppressionButton?.title = merges ? "남은 폴더에도 모두 적용" : "남은 파일에도 모두 적용"
         let rows = Studio.column([row("넣을 항목", source, new, comparedTo: old, count: counts[0]),
                                   row("이미 있는 항목", existing, old, comparedTo: new, count: counts[1])], spacing: 12).size(width: 420)
         rows.frame.size = rows.fittingSize
@@ -117,8 +121,9 @@ private func answer<Value: Sendable>(_ ask: @escaping @MainActor @Sendable (@esc
 /// The questions of running operations.
 extension BrowserWindowController {
     func questions(of operation: FileOperation) -> Questions {
-        Questions(resolve: { [weak self, weak operation] source, existing in
-            let clash = Clash(source, existing)
+        let ops = focused.session.ops
+        return Questions(resolve: { [weak self, weak operation] source, existing in
+            let clash = Clash(source, existing, ops)
             return answer { reply in
                 guard let self, let operation else { return reply(.skip) }
                 self.settle(clash, in: operation, then: reply)
@@ -137,9 +142,9 @@ extension BrowserWindowController {
         ask(question.dialog(), in: operation) { reply($0 == .alertFirstButtonReturn) }
     }
 
-    /// Asks once per name clash; "apply to the rest" answers the remaining clashes of the operation.
+    /// Asks once per name clash; "apply to the rest" answers the remaining clashes of the same kind.
     func settle(_ clash: Clash, in operation: FileOperation, then reply: @escaping (Conflict) -> Void) {
-        if let remembered = operation.remembered { return reply(remembered) }
+        if let remembered = operation.remembered[clash.merges] { return reply(remembered) }
         if let decideConflict {
             let choice = decideConflict(clash.source, clash.existing)
             if choice == nil { cancel(operation) }
@@ -151,7 +156,7 @@ extension BrowserWindowController {
                 self?.cancel(operation)
                 return reply(.skip)
             }
-            if dialog.suppressionButton?.state == .on { operation.remembered = choice }
+            if dialog.suppressionButton?.state == .on { operation.remembered[clash.merges] = choice }
             reply(choice)
         }
     }
