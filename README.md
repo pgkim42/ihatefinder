@@ -42,7 +42,7 @@ On a Mac keyboard, hold **fn** for the F-keys. To do without it, press **Shift-R
 
 ## Type where you want to go
 
-The address bar suggests folders as you type. Tab completes the name and Return opens it.
+Click the empty space next to the path and start typing. The address bar suggests folders as you go. Tab completes the name and Return opens it. Paste the path of a file to have it selected, or type `\\server\share` to connect to a server.
 
 <p>
 <picture>
@@ -81,7 +81,7 @@ Switch any list to a grid and turn the wheel with Control held down to resize th
 - **What you threw away finds its way back.** Items in the Trash can return to the folder they came from.
 - **Only what is in the Trash can be deleted for good.** The app shows the name or the number of items and asks first.
 
-You also get tabs, windows that come back after a restart, disk ejecting, iCloud Drive, and AirDrop. The [user guide](docs/guide.md) covers all of it.
+You also get tabs, windows that come back after a restart, disk ejecting, server connections, iCloud Drive, and AirDrop. The [user guide](docs/guide.md) covers all of it.
 
 ## Download
 

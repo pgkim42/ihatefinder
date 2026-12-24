@@ -21,7 +21,7 @@ extension BrowserWindowController {
     }
 
     private func pane(at hit: NSView) -> FilePaneController? {
-        [left, right].first { $0.isViewLoaded && hit.isDescendant(of: $0.view) }
+        [left, right].first { $0.isViewLoaded && hit.isDescendant(of: $0.view) || hit === $0.pathControl }
     }
 
     /// Going back or forward in the other pane takes the keyboard there. The next key would act on one pane and seem to be about the other.
@@ -32,6 +32,7 @@ extension BrowserWindowController {
     private func folder(under event: NSEvent, _ hit: NSView, _ pane: FilePaneController?) -> URL? {
         if hit.isDescendant(of: tree.outline) { return tree.folder(under: event) }
         guard let pane else { return nil }
+        if hit === pane.pathControl { return pane.pathControl.folder(under: event) }
         return entry(under: event, hit, pane).flatMap { $0.isDirectory ? $0.url : nil }
     }
 

@@ -37,12 +37,14 @@ extension FilePaneController {
         configure(field: pathField, placeholder: "경로를 입력하거나 Command-L을 누르세요")
         configure(search: filterField, placeholder: "이 폴더에서 이름 거르기")
         configure(search: searchField, placeholder: "찾을 말")
+        pathControl.pane = self
         pathControl.isEditable = false
         pathControl.focusRingType = .none
         pathControl.setAccessibilityLabel("현재 폴더 경로")
         pathControl.target = self
         pathControl.action = #selector(openPathComponent)
         pathControl.setDraggingSourceOperationMask([], forLocal: true)
+        pathControl.registerForDraggedTypes([.fileURL])
         root.pin(listLayout())
         (emptyMessage.font, emptyMessage.textColor, emptyMessage.alignment) = (Studio.nameFont, Studio.muted, .center)
         emptyMessage.translatesAutoresizingMaskIntoConstraints = false
@@ -66,8 +68,12 @@ extension FilePaneController {
         completions.dataSource = self
         completions.delegate = self
         completions.target = self
-        completions.doubleAction = #selector(commitCompletion)
+        completions.action = #selector(commitCompletion)
+        // A click must not take the keyboard from the address: leaving it closes this list.
+        completions.refusesFirstResponder = true
+        completions.backgroundColor = Studio.card
         completionScroll.documentView = completions
+        completionScroll.borderType = .lineBorder
         completionScroll.isHidden = true
     }
 
@@ -97,7 +103,7 @@ extension FilePaneController {
         for field in [heading, pathControl, pathField, filterField, searchField] as [NSView] {
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        pathControl.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        pathControl.setContentHuggingPriority(.init(1), for: .horizontal)
         create.target = browser
         create.toolTip = "새 폴더 (Command-Shift-N)"
         empty.target = browser

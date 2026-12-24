@@ -73,11 +73,18 @@ public func folderCompletions(_ text: String, base: URL, includeHidden: Bool) th
     let prefix = whole ? "" : path.lastPathComponent
     let folder = whole ? path : path.deletingLastPathComponent()
     let options: FileManager.DirectoryEnumerationOptions = includeHidden || prefix.hasPrefix(".") ? [] : [.skipsHiddenFiles]
+    // The last syllable may still be growing: 하 leads to 한글, and 한 to 하늘.
+    let strokes = Hangul.strokes(prefix.plainUnits)
     return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: options)
         .filter { url in
-            prefix.isEmpty || url.lastPathComponent.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+            let name = url.lastPathComponent
+            return prefix.isEmpty || name.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+                || Hangul.strokes(name.plainUnits).starts(with: strokes)
         }
-        .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        .filter { url in
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            return values?.isDirectory == true && values?.isPackage != true
+        }
         .map(\.standardizedFileURL)
         .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
 }

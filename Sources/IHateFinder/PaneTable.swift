@@ -19,13 +19,7 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        guard tableView === table else {
-            let url = candidates[row]
-            let label = Studio.label(url.lastPathComponent + "/", color: Studio.ink)
-            label.lineBreakMode = .byTruncatingMiddle
-            label.toolTip = url.path
-            return label
-        }
+        guard tableView === table else { return completionLabel(candidates[row]) }
         guard let column else { return nil }
         let entry = rows[row]
         let cell = tableView.makeView(withIdentifier: column.identifier, owner: self) as? NameCell ?? NameCell(column.identifier, delegate: self)
@@ -55,6 +49,21 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
             show(icon)
         })
         return NSWorkspace.shared.icon(for: entry.isDirectory ? .folder : UTType(filenameExtension: entry.url.pathExtension) ?? .data)
+    }
+
+    /// Folders of the one being typed go by their name; others need the whole way, and servers their address.
+    private func completionLabel(_ url: URL) -> NSView {
+        let isNear = url.deletingLastPathComponent().path == completionFolder?.path
+        let place = isNear ? url.lastPathComponent + "/" : (url.path as NSString).abbreviatingWithTildeInPath
+        let address = url.absoluteString.removingPercentEncoding ?? url.absoluteString
+        let label = Studio.label(url.isFileURL ? place : address, color: Studio.ink)
+        label.lineBreakMode = .byTruncatingMiddle
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let cell = NSTableCellView()
+        cell.textField = label
+        cell.toolTip = url.isFileURL ? url.path : address
+        cell.pin(Studio.row([label], inset: 2))
+        return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {

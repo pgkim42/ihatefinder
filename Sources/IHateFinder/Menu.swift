@@ -76,6 +76,7 @@ extension AppDelegate {
         .init("문서", #selector(Browser.goToDocuments), "o", [.command, .shift]), .init("다운로드", #selector(Browser.goToDownloads), "l", [.command, .option]),
         .init("응용 프로그램", #selector(Browser.goToApplications), "u", [.command, .shift]), .init("휴지통", #selector(Browser.openTrash)),
         .init(submenu: "최근 폴더"), .line,
+        .init("서버에 연결…", #selector(Browser.connectToServer), "k"),
         .init("사이드바에서 현재 폴더 보기 (Control-Shift-E)", #selector(Browser.showSidebarFolder)),
     ]
 

@@ -49,13 +49,14 @@ extension FilePaneController {
         if child.deletingLastPathComponent() == target { pendingReveal = Reveal(urls: [child]) }
     }
 
-    func focusPath() {
-        if pathField.currentEditor() == nil { pathField.stringValue = session.url.path }
+    func focusPath(_ text: String? = nil) {
+        if text != nil { callOff() }
+        if pathField.currentEditor() == nil || text != nil { pathField.stringValue = text ?? session.url.path }
         pathField.isHidden = false
         view.layoutSubtreeIfNeeded()
         takeKeysFromPreview()
         view.window?.makeFirstResponder(pathField)
-        pathField.currentEditor()?.selectAll(nil)
+        if text == nil { pathField.currentEditor()?.selectAll(nil) } else { pathField.currentEditor()?.moveToEndOfLine(nil) }
     }
 
     /// Shows where a search result is, or what a link leads to.

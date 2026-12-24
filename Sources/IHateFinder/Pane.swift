@@ -32,7 +32,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     let settings: Settings
     weak var browser: BrowserWindowController?
     let pathField = NSTextField()
-    let pathControl = NSPathControl()
+    let pathControl = PathBar()
     let filterField = NSSearchField()
     let searchField = NSSearchField()
     lazy var scope = NSSegmentedControl(labels: ["현재", "하위 포함", "내 Mac"], trackingMode: .selectOne, target: self, action: #selector(switchScope))
@@ -54,6 +54,8 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     private(set) var rows: [FileEntry] = []
     var lens = Lens.all
     var candidates: [URL] = []
+    /// The folder whose subfolders are among them.
+    var completionFolder: URL?
     private(set) var isGrid = false
     var pendingReveal: Reveal?
     /// New and renamed items, which a filter does not hide until its words change.

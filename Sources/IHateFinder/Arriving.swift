@@ -91,6 +91,8 @@ extension FilePaneController {
         guard way.isLooking else { return }
         way.callOff()
         stayHere()
+        // It may still say there that a server is being connected to.
+        updateStatus()
     }
 
     /// To be asked before the words of a filter or a search change: on the way they are meant for the next folder. True for the first of them.

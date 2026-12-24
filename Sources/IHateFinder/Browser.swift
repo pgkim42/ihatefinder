@@ -25,6 +25,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Unmounts a disk and reports why it could not.
     var unmount: @MainActor (URL, @escaping @MainActor @Sendable (String?) -> Void) -> Void = BrowserWindowController.systemUnmount
     var ejecting: Set<URL> = []
+    /// Connects to a server and reports the folder its files appear in.
+    var mount: @MainActor (URL, @escaping @MainActor @Sendable (Result<URL, Problem>) -> Void) -> Void = BrowserWindowController.systemMount
     /// What the sidebar shows besides the places in the home folder. Looked up off the main thread.
     var disks: [Place] = []
     var services: [Place] = []
@@ -114,8 +116,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private func header() -> NSStackView {
         buttons.append(left.create)
         let paths = Studio.row([left.pathControl, right.pathControl], spacing: 0)
-        paths.setHuggingPriority(.defaultLow, for: .horizontal)
-        return Studio.row([
+        paths.setHuggingPriority(.init(1), for: .horizontal)
+        let row = Studio.row([
             historyButton("뒤로", "chevron.left", #selector(goBack)), historyButton("앞으로", "chevron.right", #selector(goForward)),
             button("위", "chevron.up", #selector(goUp)), StudioCanvas(Studio.hairline).size(width: 1, height: 16), paths,
             button("경로 편집", "pencil", #selector(focusPath), hint: "Command-L"),
@@ -124,6 +126,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             button("추가 작업", "ellipsis.circle", #selector(showActions(_:))),
             StudioCanvas(Studio.hairline).size(width: 1, height: 16), dualButton, inspectorButton,
         ], spacing: 5, inset: 16)
+        // The bar takes what is left, and the buttons stay where they are whatever the path.
+        (paths.distribution, row.distribution) = (.fill, .fill)
+        return row
     }
 
     /// Fills the window with what it shows, and reads the folders.

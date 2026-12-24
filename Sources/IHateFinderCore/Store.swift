@@ -88,6 +88,8 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var sidebarWidth = 202.0
     /// Paths of folders visited lately, newest first.
     public var recentFolders: [String] = []
+    /// Addresses of servers connected to lately, newest first.
+    public var recentServers: [String] = []
 
     public init() {}
 
@@ -106,6 +108,7 @@ public struct Preferences: Codable, Equatable, Sendable {
         read(.showsFolderSizes, &showsFolderSizes)
         read(.sidebarWidth, &sidebarWidth)
         read(.recentFolders, &recentFolders)
+        read(.recentServers, &recentServers)
     }
 
     /// Puts a folder in front of those visited before it.

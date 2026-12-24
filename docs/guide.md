@@ -72,11 +72,17 @@ If the folder you are viewing is renamed or moved, the list follows it. If you m
 
 ### Address bar
 
-Press Command-L, Control-L, Option-D, F4, or Command-Shift-G. Type a path and press Return.
+Click the empty space next to the path in the toolbar, or press Command-L, Control-L, Option-D, F4, or Command-Shift-G. Type a path and press Return.
 
-Use `~` for your home folder. The path field lists matching folders as you type. Use the arrow keys to select a candidate, or press Tab to complete the path. Press Return to open it. Esc closes the candidates; press Esc again to cancel path editing.
+- The path of a file opens its folder and selects the file. For a hidden file, hidden items are turned on as well.
+- `~`, `$HOME`, and `%USERPROFILE%` mean your home folder. You can also paste quoted paths, `file://` addresses, and paths copied from Terminal such as `My\ Folder`.
+- If there is nothing at the path, the app says why and waits for you to correct it.
+- `smb://server/share` or `\\server\share` connects to a server. **서버에 연결…** (Connect to Server, Command-K) fills in the last address you used and suggests the other servers you have connected to.
+- `cmd` or `terminal` opens a terminal in the current folder.
 
-Click a folder name in the toolbar to jump to that location. Jumping to an ancestor selects the child folder on the path you left. Clicking the current folder keeps your selection and history.
+As you type, matching subfolders and recent folders appear as suggestions. Pick one with the arrow keys, or press Tab to complete the path. Esc closes the suggestions; press it again to cancel.
+
+Click a folder name in the toolbar to jump to that location. You can also drop items on it. Right-click it for the folder's menu and its subfolders. The empty space next to the names is part of the title bar: drag it to move the window, and double-click it to fill the screen.
 
 ### Sidebar
 
@@ -212,7 +218,7 @@ Right-click the list for **새로 만들기** (New), which creates items in the 
 
 Finder and IHateFinder use the system file clipboard. Files copied from another app are pasted as copies, not moves. To paste into a folder of the list, right-click it.
 
-Drag items onto a folder, the other list, or the sidebar. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
+Drag items onto a folder, the other list, the sidebar, or a folder in the toolbar. On the same disk, the default action is a move. Across disks, it is a copy. Hold Option to copy or Command to move, when the drag source permits that action.
 
 Copying an item into its own folder makes a numbered duplicate without asking. If a name is already in use in another folder, choose one option:
 
