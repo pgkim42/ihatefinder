@@ -276,9 +276,15 @@ final class StudioRowView: NSTableRowView {
         surface.setFill()
         bounds.fill()
         guard isSelected else { return }
-        // The sidebar marks where the files on screen are, whoever has the keyboard.
-        (tintsSelection || superview?.hasKeyboard == true ? Studio.selection : Studio.resting).setFill()
+        let hasKeyboard = superview?.hasKeyboard == true
+        // The sidebar marks where the files on screen are, whoever has the keyboard. A frame says that it is the sidebar.
+        (tintsSelection || hasKeyboard ? Studio.selection : Studio.resting).setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 2), xRadius: 8, yRadius: 8).fill()
+        guard tintsSelection, hasKeyboard else { return }
+        Studio.accent.setStroke()
+        let frame = NSBezierPath(roundedRect: bounds.insetBy(dx: 8.75, dy: 2.75), xRadius: 7.25, yRadius: 7.25)
+        frame.lineWidth = 1.5
+        frame.stroke()
     }
 
     private func restyle() {

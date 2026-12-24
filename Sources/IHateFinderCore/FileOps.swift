@@ -18,6 +18,8 @@ public struct FileOps: Sendable {
     public var trashFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
     public var otherTrashes: @Sendable () -> [URL] = { FileOps.mountedTrashes() + FileOps.cloudTrashes() }
     public var cloudDrive = FileOps.systemCloudDrive
+    /// The folders of other services, such as OneDrive and Google Drive.
+    public var cloudServices = FileOps.systemCloudServices
     public var freeSpace: @Sendable (URL) -> Int64 = { Volume($0).free }
     public var download: @Sendable (URL) throws -> Void = { try FileManager.default.startDownloadingUbiquitousItem(at: $0) }
     public var evict: @Sendable (URL) throws -> Void = { try FileManager.default.evictUbiquitousItem(at: $0) }

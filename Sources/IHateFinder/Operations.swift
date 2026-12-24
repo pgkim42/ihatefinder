@@ -228,6 +228,7 @@ extension BrowserWindowController {
         operation.finish(outcomes)
         tellTrashed(outcomes)
         reload(with: operation.changesItems || operation.selectsResults ? outcomes : [])
+        tree.updateStorage()
         if let report = report(outcomes) {
             alert("파일 작업 결과 · \(report.summary)", details: report.details, since: operation.asked, offer: operation.offer(outcomes))
         }

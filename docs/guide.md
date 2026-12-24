@@ -80,11 +80,13 @@ Click a folder name in the toolbar to jump to that location. Jumping to an ances
 
 ### Sidebar
 
-The sidebar holds your favorites, common places, and connected disks. Click the arrow before a folder to see its subfolders without leaving the folder you are in. Click a folder name to open it in the focused list.
+The sidebar holds your favorites, common places, and connected disks. Click the arrow before a folder to see its subfolders without leaving the folder you are in. Click a folder name to open it in the focused list. The free space of the current disk is shown at the bottom.
+
+Drag the edge to change its width. Control-Command-S hides or shows the sidebar. Control-Shift-E opens the sidebar down to the current folder and moves the keyboard focus there. Press Tab or Esc to go back to the list. To open the sidebar that far on every visit, turn on **사이드바가 현재 폴더 따라가기** (Sidebar Follows Current Folder) in the **보기** menu. While one list is shown, Tab moves from the list to the sidebar. Choose a folder there with the arrow keys or by typing, and press Return to open it.
 
 **응용 프로그램** (Applications) also lists the apps that come with macOS, which are stored in `/System/Applications`.
 
-**iCloud Drive** appears when this Mac uses it. Symbols next to names show items that are only in iCloud, downloading, or uploading. Right-click an item to download it now (**지금 내려받기**) or to remove its local copy (**내려받은 항목 제거**). Selecting an item does not download it; opening it, copying it, or previewing it with Space does. The per-app folders that Finder adds to iCloud Drive are not shown.
+**iCloud Drive** appears when this Mac uses it, and so do services connected to macOS, such as OneDrive, Google Drive, and Dropbox. Symbols next to names show items that are only in iCloud, downloading, or uploading. Right-click an item to download it now (**지금 내려받기**) or to remove its local copy (**내려받은 항목 제거**). Selecting an item does not download it; opening it, copying it, or previewing it with Space does. The per-app folders that Finder adds to iCloud Drive are not shown.
 
 External disks, disk images, and network disks have an eject button. **꺼내기** (Eject) is also in their right-click menu. It ejects every volume on the same device. If a disk is in use, the app says which app is using it and leaves it connected.
 
@@ -156,7 +158,7 @@ Choose **양쪽 창** (Two Lists) in the **보기** menu or use the toolbar butt
 
 New tabs and windows start in the current folder. You can also right-click a folder and choose **새 탭에서 열기** (Open in New Tab) or **새 창에서 열기** (Open in New Window). Drag a tab out to make it a window.
 
-Each tab has its own lists, selection, and queue of file operations. All windows share the clipboard, favorites, and undo history. They also share the columns, the picture size, folders on top, and the preview panel. Sorting and the grid are set for each list, and hidden items for each tab.
+Each tab has its own lists, selection, and queue of file operations. All windows share the clipboard, favorites, and undo history. They also share the columns, the picture size, folders on top, the sidebar, and the preview panel. Sorting and the grid are set for each list, and hidden items for each tab.
 
 Closing the last window quits the app. Finish or cancel file operations before closing their tab or quitting.
 
@@ -283,7 +285,7 @@ If Open, Open With, or Open in Terminal fails, the app shows the affected path a
 When the list has focus, Control works with these keys:
 
 - C, X, V, A, Z, Y, D, L, F, E, N, T, W, R, the digits, Return, Tab, F4
-- With Shift: Z, C, N, F, T, Tab, period, 1–6
+- With Shift: Z, C, N, E, F, T, Tab, period, 1–6
 - With Option: N, F
 
 Control-D moves the selection to the Trash. Control-Y and Control-Shift-Z redo.

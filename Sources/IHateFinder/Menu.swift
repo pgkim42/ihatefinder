@@ -76,6 +76,7 @@ extension AppDelegate {
         .init("문서", #selector(Browser.goToDocuments), "o", [.command, .shift]), .init("다운로드", #selector(Browser.goToDownloads), "l", [.command, .option]),
         .init("응용 프로그램", #selector(Browser.goToApplications), "u", [.command, .shift]), .init("휴지통", #selector(Browser.openTrash)),
         .init(submenu: "최근 폴더"), .line,
+        .init("사이드바에서 현재 폴더 보기 (Control-Shift-E)", #selector(Browser.showSidebarFolder)),
     ]
 
     private static let viewEntries: [Entry] = [
@@ -83,7 +84,8 @@ extension AppDelegate {
         .init("격자 보기", #selector(Browser.toggleGrid)), .init(submenu: "보기 크기"), .init("그림 크게", #selector(Browser.zoomIn), "+"),
         .init("그림 작게", #selector(Browser.zoomOut), "-"), .init(submenu: "정렬 기준"), .init(submenu: "열"), .line,
         .init("숨김 파일", #selector(Browser.toggleHidden), ".", [.command, .shift]), .init("양쪽 창", #selector(Browser.toggleDual)),
-        .init("미리보기 패널 (Option-P)", #selector(Browser.toggleInspector)), .line,
+        .init("미리보기 패널 (Option-P)", #selector(Browser.toggleInspector)), .init("사이드바", #selector(Browser.toggleSidebar), "s", [.command, .control]),
+        .init("사이드바가 현재 폴더 따라가기", #selector(Browser.toggleSidebarFollows)), .line,
         .init("전체 화면", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
     ]
 

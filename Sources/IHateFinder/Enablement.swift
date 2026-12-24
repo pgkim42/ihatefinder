@@ -127,6 +127,8 @@ extension BrowserWindowController {
         case #selector(sortDescending): return !focused.isAscending
         case #selector(toggleFoldersFirst): return settings.foldersFirst
         case #selector(toggleFolderSizes): return settings.showsFolderSizes
+        case #selector(toggleSidebar): return settings.showsSidebar
+        case #selector(toggleSidebarFollows): return settings.sidebarFollows
         case #selector(toggleColumn(_:)): return settings.columns.contains { $0.rawValue == item.representedObject as? String }
         case #selector(toggleInspector): return inspectorButton.state == .on
         case #selector(toggleGrid): return focused.isGrid

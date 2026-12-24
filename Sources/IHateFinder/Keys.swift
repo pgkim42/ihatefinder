@@ -34,6 +34,7 @@ struct KeyBinding {
         .init("f", [.control, .shift], .anywhere, #selector(Browser.search)), .init("f", [.control, .option], .anywhere, #selector(Browser.searchMac)),
         .init(126, .option, .outsideText, #selector(Browser.goUp)), .init(123, .option, .outsideText, #selector(Browser.goBack)),
         .init(124, .option, .outsideText, #selector(Browser.goForward)), .init(51, [], .list, #selector(Browser.goBack)),
+        .init("e", [.control, .shift], .outsideText, #selector(Browser.showSidebarFolder)),
         .init("g", [.command, .shift], .anywhere, #selector(Browser.focusPath)),
     ]
 

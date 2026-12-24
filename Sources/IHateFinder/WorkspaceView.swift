@@ -93,6 +93,26 @@ extension BrowserWindowController {
         return Studio.column([WindowTitleArea(header).size(height: 52), StudioCanvas(Studio.hairline).size(height: 1), body], spacing: 0)
     }
 
+    // MARK: Sidebar
+
+    /// As wide as it was left in any window, or gone.
+    func showSidebar() {
+        let settings = shared.settings.current
+        if !settings.showsSidebar, window?.firstResponder === tree.outline { window?.makeFirstResponder(focused.list) }
+        if outer.splitViewItems.first?.isCollapsed == settings.showsSidebar {
+            outer.splitViewItems.first?.isCollapsed = !settings.showsSidebar
+            outer.view.layoutSubtreeIfNeeded()
+        }
+        guard settings.showsSidebar, abs(tree.view.frame.width - settings.sidebarWidth) > 0.5 else { return }
+        outer.splitView.setPosition(settings.sidebarWidth, ofDividerAt: 0)
+    }
+
+    /// Keeps the width that someone drags the sidebar to.
+    @objc func sidebarResized(_ notification: Notification) {
+        guard notification.userInfo?["NSSplitViewUserResizeKey"] != nil, outer.splitViewItems.first?.isCollapsed == false else { return }
+        shared.settings.keep { $0.sidebarWidth = Double(tree.view.frame.width) }
+    }
+
     // MARK: Full screen
 
     func windowWillEnterFullScreen(_ notification: Notification) { ordinaryFrame = window?.frame }

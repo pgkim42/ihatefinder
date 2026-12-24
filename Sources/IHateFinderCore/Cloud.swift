@@ -38,6 +38,8 @@ extension FileOps {
     }()
 
     /// Where services such as OneDrive, Google Drive and Dropbox keep their files.
+    public static let systemCloudServices: @Sendable () -> [URL] = { services(in: library) }
+
     private static func services(in library: URL) -> [URL] {
         let folder = library.appendingPathComponent(storage, isDirectory: true)
         let services = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)

@@ -38,15 +38,27 @@ extension BrowserWindowController: NSMenuDelegate {
         if let button = buttons.first(where: { $0.menu === menu }) { fillHistory(menu, back: button.action == #selector(goBack)) }
     }
 
+    /// Shows the places that are known, and looks for disks off the main thread: a server that is gone takes long to say so.
     @objc func refreshPlaces() {
         guard isBuilt else { return }
+        showPlaces()
+        let findServices = tree.ops.cloudServices
+        background({ (Self.findDisks(), Self.cloudPlaces(findServices())) }, then: { [weak self] result in
+            guard let self, case let .success((disks, services)) = result else { return }
+            let isSame = { (old: [Place], new: [Place]) in old.map(\.url) == new.map(\.url) && old.map(\.title) == new.map(\.title) }
+            guard !isSame(self.disks, disks) || !isSame(self.services, services) else { return }
+            (self.disks, self.services) = (disks, services)
+            showPlaces()
+        })
+    }
+
+    private func showPlaces() {
         var places: [Place] = Self.homePlaces(home).map { ($0.title, $0.url, $0.symbol, .folder) }
-        // iCloud Drive comes right after the home folder.
+        // Clouds come right after the home folder.
         let cloud: [Place] = tree.ops.cloudDrive.map { [("iCloud Drive", $0, "icloud", .folder)] } ?? []
-        places.insert(contentsOf: cloud, at: 1)
+        places.insert(contentsOf: cloud + services, at: 1)
         places.append(("휴지통", tree.ops.trashFolder, "trash", .folder))
         let starred: [Place] = favorites.map { ($0.path == "/" ? "/" : tree.ops.name(of: $0), $0, "star", .favorite) }
-        let disks = Self.findDisks()
         tree.setSections([("즐겨찾기", starred), ("위치", places)] + (disks.isEmpty ? [] : [("디스크", disks)]))
         tree.updateStorage()
         tree.highlight(focused.session.url)
@@ -59,7 +71,11 @@ extension BrowserWindowController: NSMenuDelegate {
          ("응용 프로그램", URL(fileURLWithPath: "/Applications", isDirectory: true), "square.grid.2x2")]
     }
 
-    private static func findDisks() -> [Place] {
+    nonisolated private static func cloudPlaces(_ folders: [URL]) -> [Place] {
+        folders.map { (FileManager.default.displayName(atPath: $0.path), $0, "cloud", .folder) }
+    }
+
+    nonisolated private static func findDisks() -> [Place] {
         let keys: [URLResourceKey] = [.volumeNameKey, .volumeIsBrowsableKey, .volumeIsEjectableKey, .volumeIsRemovableKey,
                                       .volumeIsInternalKey, .volumeIsLocalKey]
         return (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: .skipHiddenVolumes) ?? [])
@@ -117,6 +133,8 @@ extension BrowserWindowController: NSMenuDelegate {
             for pane in [left, right] where Self.isOn(volume, pane.session.url) { leave(volume, pane) }
         }
         refreshPlaces()
+        // An open folder of the sidebar may list disks as well.
+        tree.refresh()
     }
 
     nonisolated private static func isOn(_ volume: URL, _ url: URL) -> Bool { (url.path + "/").hasPrefix(volume.path + "/") }

@@ -107,7 +107,7 @@ extension FilePaneController {
 
     // MARK: Keys
 
-    /// Keys that mean the same in the list and the grid. Tab goes to the other pane, Space previews,
+    /// Keys that mean the same in the list and the grid. Tab goes to the other pane or else to the sidebar, Space previews,
     /// Esc steps back, letters find a name.
     func handleListKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
@@ -118,8 +118,8 @@ extension FilePaneController {
             return true
         }
         switch event.keyCode {
-        case 48 where modifiers.isSubset(of: .shift) && browser?.dual == true:
-            return view.window?.makeFirstResponder(browser?.other.list) ?? false
+        case 48 where modifiers.isSubset(of: .shift):
+            return browser?.dual == true ? view.window?.makeFirstResponder(browser?.other.list) ?? false : browser?.focusSidebar() ?? false
         case 49 where modifiers.isEmpty && !isTyping:
             if !event.isARepeat { toggleQuickLook() }
             return true

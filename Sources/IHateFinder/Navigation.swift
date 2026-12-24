@@ -24,6 +24,19 @@ extension BrowserWindowController {
     /// The folder of a search result, or of what a link leads to.
     @objc func revealOriginal() { focused.revealOriginal() }
 
+    @objc func showSidebarFolder() {
+        if !shared.settings.current.showsSidebar { toggleSidebar() }
+        tree.show(focused.session.url)
+        _ = focusSidebar()
+    }
+
+    /// Gives the keyboard to the sidebar. False when it is hidden.
+    func focusSidebar() -> Bool {
+        guard shared.settings.current.showsSidebar else { return false }
+        focused.takeKeysFromPreview()
+        return tree.takeKeyboard()
+    }
+
     // MARK: Looks
 
     @objc func toggleGrid() {
@@ -48,6 +61,11 @@ extension BrowserWindowController {
     ]
 
     @objc func toggleDual() { setDual(!dual) }
+    @objc func toggleSidebar() { shared.settings.change { $0.showsSidebar.toggle() } }
+    @objc func toggleSidebarFollows() {
+        shared.settings.change { $0.sidebarFollows.toggle() }
+        if shared.settings.current.sidebarFollows { tree.show(focused.session.url) }
+    }
 
     @objc func toggleFoldersFirst() { shared.settings.change { $0.foldersFirst.toggle() } }
     @objc func toggleFolderSizes() { shared.settings.change { $0.showsFolderSizes.toggle() } }

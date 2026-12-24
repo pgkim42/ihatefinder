@@ -25,6 +25,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Unmounts a disk and reports why it could not.
     var unmount: @MainActor (URL, @escaping @MainActor @Sendable (String?) -> Void) -> Void = BrowserWindowController.systemUnmount
     var ejecting: Set<URL> = []
+    /// What the sidebar shows besides the places in the home folder. Looked up off the main thread.
+    var disks: [Place] = []
+    var services: [Place] = []
     /// Where panes go when their disk is gone.
     var home = FileManager.default.homeDirectoryForCurrentUser
     /// The share menu lives only as long as someone holds it.
@@ -49,7 +52,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let store: Store?
     private(set) var buttons: [NSButton] = []
     let panes = NSSplitViewController()
-    private let outer = NSSplitViewController()
+    /// The sidebar and everything else.
+    let outer = NSSplitViewController()
     private let content = NSViewController()
     lazy var inspector = FileInspector { [weak self] in self?.toggleInspector() }
     lazy var inspectorButton = button("미리보기 패널", "sidebar.right", #selector(toggleInspector))
@@ -139,7 +143,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.makeFirstResponder(self.left.list)
-            self.outer.splitView.setPosition(202, ofDividerAt: 0)
+            self.showSidebar()
             self.setDual(self.dual)
         }
     }
@@ -155,8 +159,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         paneItems.forEach(panes.addSplitViewItem)
         let sidebar = NSSplitViewItem(viewController: tree)
         sidebar.minimumThickness = 160
-        sidebar.maximumThickness = 240
-        sidebar.holdingPriority = .defaultHigh
+        sidebar.maximumThickness = 420
+        // Just more than the files' 250. With anything higher AppKit keeps the least width, and the divider cannot be moved.
+        sidebar.holdingPriority = .init(251)
+        sidebar.canCollapse = false
+        sidebar.isCollapsed = !shared.settings.current.showsSidebar
         outer.addSplitViewItem(sidebar)
         content.addChild(panes)
         content.view = workspaceView(header: header(), panes: panes.view)
@@ -212,7 +219,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         monitors = [watch(.keyDown) { $0.handleKey($1) }, watch(.otherMouseUp) { $0.handleExtraButton($1) }].compactMap { $0 }
         let center = NotificationCenter.default
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
             workspace.addObserver(self, selector: #selector(volumesChanged(_:)), name: name, object: nil)
         }
         center.addObserver(self, selector: #selector(redrawLists), name: FileClipboard.changed, object: nil)
@@ -220,6 +227,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         center.addObserver(self, selector: #selector(favoritesChanged), name: Store.favoritesChanged, object: nil)
         center.addObserver(self, selector: #selector(settingsChanged), name: Settings.changed, object: shared.settings)
         center.addObserver(self, selector: #selector(leaveTrashed(_:)), name: Shared.trashed, object: shared)
+        center.addObserver(self, selector: #selector(sidebarResized(_:)), name: NSSplitView.didResizeSubviewsNotification, object: outer.splitView)
     }
 
     func focus(_ pane: FilePaneController) {
@@ -248,6 +256,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         guard pane === focused else { return }
         tree.includeHidden = pane.session.includeHidden
         tree.highlight(pane.session.url)
+        tree.showStorage(of: pane.session.url)
         window?.title = pane.folderName
         if !busy {
             // With two panes each says this below its own list.
@@ -275,7 +284,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         panes.splitViewItems[1].isCollapsed = !on
         right.session.isWatching = on
         if returns { right.session.reload() }
-        content.view.layoutSubtreeIfNeeded()
+        outer.view.layoutSubtreeIfNeeded()
+        // AppKit takes the room for another pane from the sidebar first.
+        showSidebar()
         if on {
             panes.splitView.setPosition(panes.splitView.bounds.width / 2, ofDividerAt: 0)
             panes.splitView.layoutSubtreeIfNeeded()
@@ -302,6 +313,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Another window may have changed a preference.
     @objc private func settingsChanged() {
         guard isBuilt else { return }
+        showSidebar()
         [left, right].forEach { $0.settingsChanged() }
         updateInspector()
         updateButtons()
@@ -335,6 +347,7 @@ extension BrowserWindowController {
 
     func windowDidBecomeKey(_ notification: Notification) {
         build()
+        showSidebar()
         tree.updateStorage()
         redrawLists()
         onChange?()
@@ -356,7 +369,7 @@ extension BrowserWindowController {
     func windowDidResignMain(_ notification: Notification) { redrawSelections() }
 
     private func redrawSelections() {
-        [left, right].filter(\.isViewLoaded).map(\.list).forEach { $0.redrawSelection() }
+        ([tree.outline] + [left, right].filter(\.isViewLoaded).map(\.list)).forEach { $0.redrawSelection() }
     }
 
     func windowWillClose(_ notification: Notification) {

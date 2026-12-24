@@ -151,6 +151,7 @@ extension FilePaneController {
     /// Another folder is on screen. The Trash shows what was deleted last, and leaves the order of other folders alone.
     func folderChanged() {
         settings.keep { $0.visit(session.url) }
+        if settings.current.sidebarFollows, browser?.focused === self { browser?.tree.show(session.url) }
         let showsTrash = session.url.path == session.ops.trashFolder.path
         if showsTrash, orderOutsideTrash == nil {
             orderOutsideTrash = session.sort

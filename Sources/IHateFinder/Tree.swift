@@ -65,6 +65,10 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     var onDrop: ((SidebarDrop) -> Void)?
     var includeHidden = false { didSet { if includeHidden != oldValue { refresh() } } }
     private(set) var sections: [TreeNode] = []
+    /// A folder the tree is opening down to.
+    private var target: URL?
+    /// Where the free space is shown for.
+    private var storage = URL(fileURLWithPath: "/")
     private var expanded = Set<String>()
     private let loader: Loader
 
@@ -86,10 +90,12 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outline.selectionHighlightStyle = .none
         outline.backgroundColor = Studio.rail
         outline.style = .plain
+        outline.floatsGroupRows = false
         outline.dataSource = self
         outline.delegate = self
         outline.target = self
         outline.action = #selector(clicked)
+        outline.onOpen = { [weak self] in self?.openSelected() }
         outline.registerForDraggedTypes([.fileURL, Self.favoriteType])
         let scroll = NSScrollView()
         scroll.documentView = outline
@@ -109,48 +115,70 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         view = rail
     }
 
-    func updateStorage() {
-        let root = URL(fileURLWithPath: "/")
-        let values = try? root.resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
-        guard let total = values?.volumeTotalCapacity, let free = values?.volumeAvailableCapacity, total > 0 else {
-            usage.isHidden = true
-            capacity.stringValue = "저장 공간을 확인할 수 없습니다"
-            return
-        }
-        disk.stringValue = values?.volumeName ?? root.path
-        usage.isHidden = false
-        usage.maxValue = Double(total)
-        usage.doubleValue = Double(total - free)
-        let bytes = ByteCountFormatter()
-        capacity.stringValue = "\(bytes.string(fromByteCount: Int64(free))) 여유"
-        capacity.toolTip = "\(bytes.string(fromByteCount: Int64(total))) 중 \(capacity.stringValue)"
+    /// The free space of the disk that a folder is on.
+    func showStorage(of folder: URL) {
+        guard folder != storage else { return }
+        storage = folder
+        updateStorage()
     }
 
-    /// Replaces the roots, keeping expansion by section and path.
+    /// A disk that sleeps or a server that is gone can take long to answer.
+    func updateStorage() {
+        let folder = storage
+        background(on: .global(qos: .utility), { DiskSpace(of: folder) }, then: { [weak self] result in
+            guard let self, folder == storage, case .success(let space) = result else { return }
+            show(space)
+        })
+    }
+
+    private func show(_ space: DiskSpace?) {
+        usage.isHidden = space == nil
+        disk.stringValue = space?.name ?? ""
+        guard let space else { return capacity.stringValue = "저장 공간을 확인할 수 없습니다" }
+        (usage.maxValue, usage.doubleValue) = (Double(space.total), Double(space.total - space.free))
+        let text = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        capacity.stringValue = "\(text(space.free)) 여유"
+        capacity.toolTip = "\(text(space.total)) 중 \(capacity.stringValue)"
+    }
+
+    /// Replaces the roots. Those that were there before stay as they are, with what is open in them.
     func setSections(_ groups: [(title: String, roots: [(title: String, url: URL, symbol: String, role: TreeNode.Role)])]) {
         _ = view
-        sections = groups.map { group in
+        let old = sections.flatMap(\.shown)
+        let next = groups.map { group in
             TreeNode(group.title, .section, key: group.title, children: .read(group.roots.map { root in
-                TreeNode(root.title, .folder(root.url, symbol: root.symbol, role: root.role, expandable: !ops.isInTrash(root.url)),
-                         key: group.title + "\u{0}" + root.url.path)
+                let kind = TreeNode.Kind.folder(root.url, symbol: root.symbol, role: root.role, expandable: !ops.isInTrash(root.url))
+                let node = TreeNode(root.title, kind, key: group.title + "\u{0}" + root.url.path)
+                return old.first { $0.key == node.key && $0.kind == node.kind && $0.title == node.title } ?? node
             }))
         }
+        guard next.map(\.key) != sections.map(\.key) || !next.flatMap(\.shown).elementsEqual(old, by: ===) else { return }
+        sections = next
         outline.reloadData()
         sections.forEach { outline.expandItem($0) }
         sections.forEach(restoreExpansion)
     }
 
-    /// Rereads expanded roots now; collapsed ones are read on their next expansion.
-    func refresh() {
-        for root in sections.flatMap(\.shown) {
-            root.children = .unread
-            root.token += 1
-            if outline.isItemExpanded(root) { load(root) } else { outline.reloadItem(root, reloadChildren: true) }
-        }
+    /// Rereads open folders now, and closed ones when they are opened the next time.
+    func refresh() { sections.flatMap(\.shown).forEach(reread) }
+
+    private func reread(_ node: TreeNode) {
+        guard !outline.isItemExpanded(node) else { return load(node) }
+        node.children = .unread
+        node.token += 1
     }
 
-    /// Highlights a visible row for `url` without expanding or navigating.
+    /// With a row to start from.
+    func takeKeyboard() -> Bool {
+        guard outline.window?.makeFirstResponder(outline) == true else { return false }
+        let first = (0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? TreeNode)?.url != nil }
+        if outline.selectedRow < 0, let first { outline.selectRowIndexes([first], byExtendingSelection: false) }
+        return true
+    }
+
+    /// Highlights a visible row for `url` without expanding or navigating. Leaves someone alone who is on the way through the sidebar.
     func highlight(_ url: URL) {
+        guard outline.window == nil || outline.window?.firstResponder !== outline || outline.selectedRow < 0 else { return }
         let rows = (0..<outline.numberOfRows).filter { (outline.item(atRow: $0) as? TreeNode)?.url == url.standardizedFileURL }
         let row = rows.contains(outline.selectedRow) ? outline.selectedRow : rows.first
         if let row { outline.selectRowIndexes([row], byExtendingSelection: false) } else { outline.deselectAll(nil) }
@@ -167,6 +195,37 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         (outline.item(atRow: outline.row(at: outline.convert(event.locationInWindow, from: nil))) as? TreeNode)?.url
     }
 
+    /// Opens the tree down to a folder, from the place nearest to it, and brings it into view.
+    func show(_ url: URL) {
+        let isAbove = { (node: TreeNode) in node.url.map { Self.contains($0, url) } == true }
+        guard let start = sections.flatMap(\.shown).filter(isAbove).max(by: { ($0.url?.path.count ?? 0) < ($1.url?.path.count ?? 0) }) else { return }
+        target = url.standardizedFileURL
+        approach(from: start)
+    }
+
+    /// Goes on from a folder whose subfolders have been read. The next ones may have to be read first.
+    private func approach(from node: TreeNode) {
+        guard let target else { return }
+        if node.url?.path != target.path {
+            outline.expandItem(node)
+            guard case .read(let folders) = node.children else { return }
+            if let next = folders.first(where: { $0.url.map { Self.contains($0, target) } == true }) { return approach(from: next) }
+        }
+        self.target = nil
+        let row = outline.row(forItem: node)
+        guard row >= 0 else { return }
+        outline.selectRowIndexes([row], byExtendingSelection: false)
+        outline.scrollRowToVisible(row)
+    }
+
+    private static func contains(_ folder: URL, _ url: URL) -> Bool {
+        url.path == folder.path || url.path.hasPrefix(folder.path == "/" ? "/" : folder.path + "/")
+    }
+
+    private func openSelected() {
+        if let url = (outline.item(atRow: outline.selectedRow) as? TreeNode)?.url { onNavigate?(url) }
+    }
+
     @objc private func ejectClicked(_ sender: NSButton) {
         if let url = (outline.item(atRow: outline.row(for: sender)) as? TreeNode)?.url { onEject?(url) }
     }
@@ -181,20 +240,39 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         let (token, hidden, loader) = (node.token, includeHidden, loader)
         background({ try loader(url, hidden) }, then: { [weak self] result in
             guard let self, node.token == token, hidden == self.includeHidden else { return }
-            node.children = switch result {
-            case .success(let folders): .read(folders.map { folder in
-                TreeNode(folder.url.lastPathComponent, .folder(folder.url, symbol: "folder", role: .folder, expandable: folder.expandable),
-                         key: node.key + "\u{0}" + folder.url.path)
-            })
-            case .failure(let error): .read([TreeNode("\(url.path): \(error.localizedDescription)", .note(error: true), key: node.key + "\u{0}error")])
+            switch result {
+            case .success(let folders): show(folders, in: node)
+            case .failure(let error):
+                node.children = .read([TreeNode("\(url.path): \(error.localizedDescription)", .note(error: true), key: node.key + "\u{0}error")])
+                outline.reloadItem(node, reloadChildren: true)
             }
-            self.outline.reloadItem(node, reloadChildren: true)
-            self.restoreExpansion(node)
+            if let target, Self.contains(url, target) { approach(from: node) }
         })
     }
 
+    /// Folders that were there before keep their rows and what is open in them, which is read again in turn.
+    private func show(_ folders: [(url: URL, expandable: Bool)], in node: TreeNode) {
+        let before: [TreeNode] = if case .read(let nodes) = node.children { nodes } else { [] }
+        let known = Dictionary(before.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let after = folders.map { folder in
+            let key = node.key + "\u{0}" + folder.url.path
+            if let child = known[key], child.expandable == folder.expandable { return child }
+            return TreeNode(folder.url.lastPathComponent, .folder(folder.url, symbol: "folder", role: .folder, expandable: folder.expandable), key: key)
+        }
+        let isSame = !before.isEmpty && after.elementsEqual(before, by: ===)
+        node.children = .read(after)
+        if !isSame {
+            outline.reloadItem(node, reloadChildren: true)
+            restoreExpansion(node)
+        }
+        after.filter { known[$0.key] === $0 }.forEach(reread)
+    }
+
     private func restoreExpansion(_ node: TreeNode) {
-        node.shown.filter { $0.url != nil && expanded.contains($0.key) }.forEach { outline.expandItem($0) }
+        for child in node.shown where child.url != nil && expanded.contains(child.key) {
+            outline.expandItem(child)
+            if case .read = child.children { restoreExpansion(child) }
+        }
     }
 
     /// Immediate subfolders in natural order, without packages. Linked folders are leaves, so links never loop.
@@ -235,6 +313,11 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldCollapseItem item: Any) -> Bool {
+        (item as? TreeNode)?.kind != .section
+    }
+
+    /// Sections are always open, so they have nothing to turn.
+    func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
         (item as? TreeNode)?.kind != .section
     }
 

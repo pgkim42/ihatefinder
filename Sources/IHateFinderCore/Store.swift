@@ -80,8 +80,12 @@ public struct Preferences: Codable, Equatable, Sendable {
     /// The bundle identifier of the app that opens as a terminal.
     public var terminal = "com.apple.Terminal"
     public var showsInspector = true
+    public var showsSidebar = true
+    /// Opens the tree down to every folder that is visited.
+    public var sidebarFollows = false
     /// Adds up what is in every folder on screen.
     public var showsFolderSizes = false
+    public var sidebarWidth = 202.0
     /// Paths of folders visited lately, newest first.
     public var recentFolders: [String] = []
 
@@ -97,7 +101,10 @@ public struct Preferences: Codable, Equatable, Sendable {
         read(.pictureSize, &pictureSize)
         read(.terminal, &terminal)
         read(.showsInspector, &showsInspector)
+        read(.showsSidebar, &showsSidebar)
+        read(.sidebarFollows, &sidebarFollows)
         read(.showsFolderSizes, &showsFolderSizes)
+        read(.sidebarWidth, &sidebarWidth)
         read(.recentFolders, &recentFolders)
     }
 
