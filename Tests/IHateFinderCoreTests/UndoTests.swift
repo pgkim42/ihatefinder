@@ -12,7 +12,7 @@ final class UndoTests: TempTestCase {
         let operations: [[Outcome]] = [
             ops().transfer([copied], to: dest, move: false, job: FileJob(), resolve: Answer(.skip).resolve),
             ops().transfer([moved], to: dest, move: true, job: FileJob(), resolve: Answer(.skip).resolve),
-            [ops().rename(renamed, to: "renamed.txt", resolve: Answer(.skip).resolve)].compactMap { $0 },
+            ops().rename(renamed, to: "renamed.txt", resolve: Answer(.skip).resolve),
             ops().trash([trashed]),
             [ops().create(folder: true, in: dest)],
             [ops().compress(copied, job: FileJob())],
@@ -77,8 +77,35 @@ final class UndoTests: TempTestCase {
 
     func testUndoingACaseOnlyRename() throws {
         let item = try file("name.txt")
-        let outcome = try XCTUnwrap(ops().rename(item, to: "NAME.txt", resolve: Answer(.skip).resolve))
-        XCTAssertEqual(undo([outcome]).map(\.label), ["완료"])
+        let outcomes = ops().rename(item, to: "NAME.txt", resolve: Answer(.skip).resolve)
+        XCTAssertEqual(undo(outcomes).map(\.label), ["완료"])
         XCTAssertEqual(names(root), ["name.txt"])
+    }
+
+    /// Undoing the undo does the operation again, as often as anyone likes.
+    func testRedoIsUndoingTheUndo() throws {
+        let dest = try folder("dest")
+        let (copied, moved, renamed, trashed) = (try file("c.txt"), try file("m.txt"), try file("r.txt"), try file("t.txt"))
+        try file("dest/m.txt", "old")
+        let operations: [[Outcome]] = [
+            ops().transfer([copied], to: dest, move: false, job: FileJob(), resolve: Answer(.skip).resolve),
+            ops().transfer([moved], to: dest, move: true, job: FileJob(), resolve: Answer(.replace).resolve),
+            ops().rename(renamed, to: "renamed.txt", resolve: Answer(.skip).resolve),
+            ops().trash([trashed]),
+            [ops().create(folder: true, in: dest)],
+        ]
+        let after = [names(root), names(dest)]
+        XCTAssertEqual(after, [["c.txt", "dest", "renamed.txt"], ["c.txt", "m.txt", "새 폴더"]])
+        var history = operations
+        for _ in 0..<2 {
+            let undone = history.reversed().map { undo($0) }
+            XCTAssertEqual(Set(undone.flatMap { $0 }.map(\.label)), ["완료"])
+            XCTAssertEqual([names(root), names(dest)], [["c.txt", "dest", "m.txt", "r.txt", "t.txt"], ["m.txt"]])
+            XCTAssertEqual(text(dest.appendingPathComponent("m.txt")), "old")
+            history = undone.reversed().map { undo($0) }
+            XCTAssertEqual([names(root), names(dest)], after)
+            XCTAssertEqual(text(dest.appendingPathComponent("m.txt")), "x")
+        }
+        XCTAssertEqual(try fm.subpathsOfDirectory(atPath: bin.path).filter { $0.hasSuffix("t.txt") }.count, 1, "trashing again goes through the Trash")
     }
 }

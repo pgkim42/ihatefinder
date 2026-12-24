@@ -158,7 +158,7 @@ Drag items onto a folder, the other list, or a sidebar folder. On the same disk,
 
 Copying an item into its own folder makes a numbered duplicate without asking. If a name is already in use in another folder, choose one option:
 
-- **바꾸기** (Replace): replace the destination item and send the old item to the Trash.
+- **바꾸기** (Replace): replace the destination item and send the old item to the Trash. On a disk without a Trash, the old item stays next to the new one with a numbered name, and the app says so.
 - **건너뛰기** (Skip): leave that item unchanged.
 - **둘 다 유지** (Keep both): give the incoming item a numbered name.
 
@@ -166,7 +166,7 @@ The conflict dialog shows both paths, types, sizes, and modification times. Repl
 
 ### Transfer progress and cancellation
 
-During a transfer, the app shows the current item and item count. It shows byte progress when the amount of data is known.
+During a transfer, the app shows the current item and item count. It shows byte progress when the amount of data is known. If the destination lacks space, the app says so before it starts.
 
 You can keep working during a transfer. Copies, moves, compression, emptying the Trash, and undo run one at a time in each tab, in the order you started them. New items, renaming, and moving to the Trash do not wait. Items that a running or waiting operation uses cannot be moved, renamed, or trashed until it ends.
 
@@ -174,11 +174,11 @@ When there is more than one operation, click **작업 N개** in the status bar t
 
 Click **취소** to cancel. Completed items stay complete. Unfinished copies are cleaned up without replacing the original files. If cleanup or recovery fails, the result shows the remaining file locations.
 
-Cross-volume moves check the source before and after copying. If the source or its descendants changed, or cannot be verified, the original stays in place and the result explains the preserved locations. Copying or moving a folder into itself is rejected even through a symbolic link.
+If one item fails, the others go on. The operation stops when the disk is full or disconnected. The result distinguishes completed, skipped, failed, cancelled, and unprocessed items.
 
-Moving to another volume is stopped if the source disk does not provide stable file identifiers, as with macOS FAT/exFAT volumes. Use Copy, check the copied files, then remove the originals yourself.
+Moves to another disk check the original before and after copying, then send it to the Trash. While it is there, its disk gains no free space. If the original or anything in it changed or cannot be verified, or if its disk has no Trash, the original stays in place and the result says where the files are and why. Copying or moving a folder into itself is rejected even through a symbolic link.
 
-The result distinguishes completed, skipped, failed, cancelled, and unprocessed items. After a failure or cancellation, the app stops that operation and goes on with the next one.
+Locked items cannot be moved, renamed, replaced, or sent to the Trash. The app leaves them as they are and says so; unlock them in Finder first. Emptying the Trash also deletes locked items.
 
 Where supported, copies on the same APFS volume use clones. These copies initially share data blocks; later edits can require more disk space.
 
@@ -194,7 +194,7 @@ Command-Z or Control-Z undoes the last file operation in the current tab. Suppor
 
 Undo does not overwrite an occupied path. If a path conflict or missing parent folder blocks an item, nothing changes for that item and it stays at the top of the undo history. Resolve the problem, then press Command-Z again. Items already restored are not repeated.
 
-Undoing a move across disks restores the current file contents, including edits made after the move. The older source copy can remain in the Trash. If the app cannot verify an item, or the path now contains a different item, it skips that item and explains why.
+Undoing a move across disks keeps edits made after the move. If the app cannot verify an item, or the path now contains a different item, it skips that item and explains why.
 
 File operations have no Redo command. In a text field, Undo and Redo apply to typing instead.
 

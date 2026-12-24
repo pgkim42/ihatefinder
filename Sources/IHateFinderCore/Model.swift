@@ -87,6 +87,15 @@ public struct FileEntry: Equatable, Sendable {
     }
 }
 
+extension URL {
+    /// Where it leads in the end. Foundation takes `/private` off again after following links, and without it `/tmp` is a link itself.
+    var real: URL {
+        guard let path = realpath(path, nil) else { return self }
+        defer { free(path) }
+        return URL(fileURLWithPath: String(cString: path))
+    }
+}
+
 extension Array where Element == FileEntry {
     /// Folders first when sorting by name; ties break by name.
     public func sorted(by sort: Sort) -> [FileEntry] {

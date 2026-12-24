@@ -4,20 +4,56 @@ import Foundation
 public struct Problem: Error, Equatable, Sendable, LocalizedError {
     public let message: String
     public let keep: [URL]
+    /// Nothing that follows can work either, because the disk is full, read-only or gone.
+    public let endsAll: Bool
+    /// Takes back what had been changed before it failed.
+    var undo: [UndoStep] = []
 
-    public init(_ message: String, keep: [URL] = []) {
+    public init(_ message: String, keep: [URL] = [], endsAll: Bool = false) {
         self.message = message
         self.keep = keep
+        self.endsAll = endsAll
     }
 
     public init(_ error: Error) {
-        self = error as? Problem ?? Problem(error.localizedDescription)
+        let (outer, inner) = (error as NSError, (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError)
+        let code = [outer, inner].compactMap { $0 }.first { $0.domain == NSPOSIXErrorDomain }.map { Int32($0.code) }
+        let text = outer.domain == NSPOSIXErrorDomain ? code.map(Self.text) : nil
+        self = error as? Problem ?? Problem(text ?? error.localizedDescription, endsAll: code.map(Self.endsAll) ?? false)
+    }
+
+    /// What went wrong, without the names of files that only this app knows about.
+    static func reason(_ error: Error) -> String {
+        let errors = [error as NSError, (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError].compactMap { $0 }
+        return errors.first { $0.domain == NSPOSIXErrorDomain }.map { text(Int32($0.code)) } ?? error.localizedDescription
+    }
+
+    static func endsAll(_ code: Int32) -> Bool {
+        [ENOSPC, EDQUOT, EROFS, ENXIO, ENODEV].contains(code)
+    }
+
+    /// The system describes these in English whatever language it speaks.
+    public static func text(_ code: Int32) -> String {
+        switch code {
+        case ENOSPC, EDQUOT: "디스크 공간이 부족합니다."
+        case EROFS: "읽기만 할 수 있는 디스크입니다."
+        case ENXIO, ENODEV: "디스크 연결이 끊겼습니다."
+        case EACCES, EPERM: "접근 권한이 없거나 잠긴 항목입니다."
+        case ENOENT: "항목이 없습니다."
+        case EFBIG: "이 디스크에 담을 수 있는 가장 큰 파일보다 큽니다."
+        case ENOTSUP: "이 종류의 항목은 복사할 수 없습니다."
+        case ENAMETOOLONG: "이름이 너무 깁니다."
+        case EIO: "디스크를 읽거나 쓰는 중에 오류가 났습니다."
+        case EBUSY: "다른 앱이 사용하고 있습니다."
+        case EEXIST: "같은 이름의 항목이 이미 있습니다."
+        default: POSIXErrorCode(rawValue: code).map { POSIXError($0).localizedDescription } ?? "알 수 없는 오류(\(code))가 났습니다."
+        }
     }
 
     /// Nil when there is nothing to report.
     init?(merging problems: [Problem]) {
         guard !problems.isEmpty else { return nil }
-        self.init(problems.map(\.message).joined(separator: "\n"), keep: problems.flatMap(\.keep))
+        self.init(problems.map(\.message).joined(separator: "\n"), keep: problems.flatMap(\.keep), endsAll: problems.contains(where: \.endsAll))
     }
 
     public var errorDescription: String? { message }
@@ -40,19 +76,30 @@ public struct Mark: Equatable, Sendable {
 
 /// One inverse action. A record's steps are undone last to first, and only into empty places.
 public enum UndoStep: Equatable, Sendable {
-    /// Send a created or copied item to the Trash.
-    case trash(Mark)
+    /// Send a created or copied item to the Trash. A new folder only while there is nothing in it that would go along,
+    /// and the copy of a move that went wrong only while the original is there.
+    case trash(Mark, ifEmpty: Bool = false, whileThere: URL? = nil)
     /// Move an item back where it came from, including out of the Trash.
     case move(Mark, back: URL)
+    /// Take back a move to another disk. Its original is in the Trash and comes out again, unless the copy was changed since.
+    case restore(Mark, original: Mark, back: URL)
 
     var mark: Mark {
         switch self {
-        case let .trash(mark), let .move(mark, _): mark
+        case let .trash(mark, _, _), let .move(mark, _), let .restore(mark, _, _): mark
         }
     }
 
     /// The item this step would change.
     public var item: URL { mark.url }
+
+    /// Where the item was before.
+    public var origin: URL? {
+        switch self {
+        case .trash: nil
+        case let .move(_, back), let .restore(_, _, back): back
+        }
+    }
 }
 
 /// What happened to one item of an operation.
@@ -83,8 +130,11 @@ public enum Outcome: Equatable, Sendable {
     }
 
     public var undo: [UndoStep] {
-        guard case .done(_, _, let steps, _) = self else { return [] }
-        return steps
+        switch self {
+        case .done(_, _, let steps, _): steps
+        case .failed(_, let problem): problem.undo
+        default: []
+        }
     }
 
     public var retry: UndoStep? {
@@ -147,6 +197,14 @@ public final class FileJob: @unchecked Sendable {
     private var current = Progress(file: URL(fileURLWithPath: "/"), item: 0, total: 1, phase: .preparing)
     private var lastSent = -Double.infinity
     private let interval: Double
+    /// What a copy could not read and went on without, by path.
+    private var missing: [String: Miss] = [:]
+
+    struct Miss {
+        let code: Int32
+        /// Some of it was written before that.
+        let isHalf: Bool
+    }
 
     public init(interval: Double = 0.1, onProgress: @escaping @Sendable (Progress) -> Void = { _ in }) {
         self.interval = interval
@@ -159,6 +217,14 @@ public final class FileJob: @unchecked Sendable {
 
     func check() throws {
         if isCancelled { throw Cancelled() }
+    }
+
+    func miss(_ path: String, _ miss: Miss) { missing[path] = missing[path] ?? miss }
+
+    /// What has been missed since this was last asked.
+    func takeMissing() -> [String: Miss] {
+        defer { missing = [:] }
+        return missing
     }
 
     func start(_ file: URL, item: Int, of total: Int) {

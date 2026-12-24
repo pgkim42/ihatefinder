@@ -44,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     init(clipboard: FileClipboard = FileClipboard(), store: Store = Store(), ops: FileOps = FileOps(clone: true)) {
         self.clipboard = clipboard
         self.store = store
+        var ops = ops
+        // A copy that is cut off by a crash or a pulled disk is cleaned up later.
+        ops.stages = StageLog(store.unfinishedCopies) { store.unfinishedCopies = $0 }
         self.ops = ops
     }
 
@@ -63,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         waiting.forEach { active?.handle($0) }
         waiting = []
         NSApp.activate()
+        cleanUp()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(cleanUp), name: NSWorkspace.didMountNotification, object: nil)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -78,6 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func receive(_ urls: [URL]) {
         guard let request = OpenRequest(urls) else { return }
         if let active { active.handle(request) } else { waiting.append(request) }
+    }
+
+    @objc private func cleanUp() {
+        let ops = ops
+        DispatchQueue.global(qos: .utility).async { ops.cleanUp() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

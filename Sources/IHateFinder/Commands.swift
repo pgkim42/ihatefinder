@@ -51,7 +51,7 @@ extension BrowserWindowController {
 
     func rename(_ url: URL, to name: String) {
         let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, _, resolve in
-            ops.rename(url, to: name, resolve: resolve).map { [$0] } ?? []
+            ops.rename(url, to: name, resolve: resolve)
         }
         (operation.items, operation.changesItems, operation.isQuick, operation.selectsResults) = ([url], true, true, true)
         run(operation)
@@ -67,7 +67,7 @@ extension BrowserWindowController {
     /// Undoes the last file operation. Steps blocked by an occupied or missing place stay on top to try again.
     @objc func undoFileOperation() {
         guard canPerform(#selector(undoFileOperation)), let entry = undoStack.popLast() else { return }
-        let operation = FileOperation("실행 취소: \(entry.title)", undo: nil) { ops, _, _ in ops.undo(entry.steps) }
+        let operation = FileOperation("실행 취소: \(entry.title)", undo: nil) { ops, job, _ in ops.undo(entry.steps, job: job) }
         (operation.items, operation.changesItems, operation.selectsResults) = (entry.steps.map(\.item), true, true)
         operation.finish = { [weak self] outcomes in
             let retry = outcomes.compactMap(\.retry)

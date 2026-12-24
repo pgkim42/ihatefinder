@@ -18,9 +18,13 @@ class TempTestCase: XCTestCase {
         try fm.removeItem(at: root)
     }
 
-    /// Ops whose Trash is `bin`; `sameVolume` can pretend a move crosses volumes.
+    /// Ops whose only Trash is `bin`; `sameVolume` can pretend a move crosses volumes.
     func ops(sameVolume: Bool = true, failTrash: Set<String> = []) -> FileOps {
-        FileOps(trash: binTrash(bin, failing: failTrash), sameVolume: { _, _ in sameVolume })
+        var ops = FileOps(trash: binTrash(bin, failing: failTrash), sameVolume: { _, _ in sameVolume })
+        ops.trashFolder = bin
+        // Emptying it would take along what lies in the Trash of a connected disk.
+        ops.otherTrashes = { [] }
+        return ops
     }
 
     @discardableResult
@@ -59,7 +63,14 @@ func binTrash(_ bin: URL, failing: Set<String> = []) -> @Sendable (URL) throws -
     }
 }
 
-/// Answers every conflict the same way and records the names asked about.
+/// A value that another thread writes.
+final class Held<Value>: @unchecked Sendable {
+    var value: Value
+
+    init(_ value: Value) { self.value = value }
+}
+
+/// Answers every conflict the same way and records the names asked about. Folders can get another answer than files.
 final class Answer: @unchecked Sendable {
     let choice: Conflict
     private(set) var asked: [String] = []

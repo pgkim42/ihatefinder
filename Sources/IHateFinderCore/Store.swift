@@ -88,6 +88,12 @@ public struct Store: @unchecked Sendable {
         }
     }
 
+    /// Hidden folders of copies that have not ended, with the process each one belongs to.
+    public var unfinishedCopies: [String: Int32] {
+        get { decode([String: Int32].self, "unfinished-copies.v1") ?? [:] }
+        nonmutating set { encode(newValue, "unfinished-copies.v1") }
+    }
+
     private static func isAbsolute(_ path: String) -> Bool {
         path.hasPrefix("/") && !path.contains("\0")
     }

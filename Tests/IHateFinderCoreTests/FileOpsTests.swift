@@ -2,12 +2,34 @@ import XCTest
 @testable import IHateFinderCore
 
 final class FileOpsTests: TempTestCase {
+    /// Names that came from another Mac can be stored in pieces, which Windows shows as such.
+    func testAHangulNameIsPutTogetherAlthoughItLooksTheSame() throws {
+        let pieces = "보고서.txt".decomposedStringWithCanonicalMapping
+        let item = root.appendingPathComponent("a")
+        try Data().write(to: item)
+        XCTAssertEqual(rename(item.path, root.path + "/" + pieces), 0)
+        let stored = { (try? self.fm.contentsOfDirectory(atPath: self.root.path)).flatMap { $0.first { $0.hasSuffix(".txt") } } ?? "" }
+        XCTAssertTrue(FileOps.isInPieces(stored()), "the disk keeps a name as it is given")
+        XCTAssertEqual(ops().rename(root.appendingPathComponent(pieces), to: "보고서.txt", resolve: Answer(.skip).resolve).count, 0)
+        XCTAssertFalse(FileOps.isInPieces(stored()))
+    }
+
     func testListSkipsHiddenItemsUnlessAsked() throws {
         try file("a/visible.txt")
         try file("a/.dot")
         let entries = try ops().list(root.appendingPathComponent("a"), includeHidden: false)
         XCTAssertEqual(entries.map(\.name), ["visible.txt"])
         XCTAssertEqual(try ops().list(root.appendingPathComponent("a"), includeHidden: true).count, 2)
+    }
+
+    /// Foundation leaves them out of every list, although only disks without attributes use such names for something of their own.
+    func testNamesThatBeginLikeSidecarsAreItemsLikeAnyOther() throws {
+        for path in ["src/album/._a.txt", "src/album/a.txt", "dest/album/b.txt", ".bin/._old"] { try file(path) }
+        let (album, dest) = (root.appendingPathComponent("src/album"), root.appendingPathComponent("dest"))
+        XCTAssertEqual(try ops().trashedItems().map(\.url.lastPathComponent), ["._old"], "emptying the Trash leaves nothing in it")
+        let copied = ops().transfer([album], to: dest, move: false, job: FileJob(), resolve: Answer(.keepBoth).resolve)
+        XCTAssertEqual(Set(copied.map(\.label)), ["완료"])
+        XCTAssertEqual(try fm.subpathsOfDirectory(atPath: dest.path).sorted(), ["album", "album (1)", "album (1)/._a.txt", "album (1)/a.txt", "album/b.txt"])
     }
 
     /// Reads the real folders: every macOS keeps Calculator in /System/Applications and Terminal in its Utilities.
@@ -27,22 +49,21 @@ final class FileOpsTests: TempTestCase {
         try file("disk/.Trashes/501/theirs.txt")
         let other = root.appendingPathComponent("disk/.Trashes/501")
         var ops = ops()
-        ops.trashFolder = bin
-        ops.diskTrashes = { [other] }
+        ops.otherTrashes = { [other] }
         XCTAssertEqual(try ops.list(bin, includeHidden: false).map(\.name).sorted(), ["mine.txt", "theirs.txt"])
         for (path, inside) in [(".bin", true), (".bin/a/b", true), ("disk/.Trashes/501/theirs.txt", true), (".binary", false), ("disk/a", false)] {
             XCTAssertEqual(ops.isInTrash(root.appendingPathComponent(path)), inside, path)
         }
     }
 
+    /// What is trashed in iCloud Drive or a folder of another service does not go to the Trash of the home folder.
     func testEmptyingDeletesExactlyWhatWasListed() throws {
         let (kept, link) = (try file("kept/precious.txt"), root.appendingPathComponent(".bin/link"))
         for path in [".bin/a.txt", ".bin/.hidden", ".bin/folder/deep/b.txt", ".bin/swapped", ".bin/.DS_Store", "disk/c.txt"] { try file(path) }
         try fm.createSymbolicLink(at: link, withDestinationURL: kept.deletingLastPathComponent())
         let disk = root.appendingPathComponent("disk")
         var ops = ops()
-        ops.trashFolder = bin
-        ops.diskTrashes = { [disk] }
+        ops.otherTrashes = { [disk] }
         let listed = try ops.trashedItems()
         XCTAssertEqual(listed.map(\.url.lastPathComponent).sorted(), [".hidden", "a.txt", "c.txt", "folder", "link", "swapped"])
         try fm.moveItem(at: bin.appendingPathComponent("swapped"), to: root.appendingPathComponent("restored"))
@@ -58,9 +79,7 @@ final class FileOpsTests: TempTestCase {
 
     func testEmptyingStopsWhenCancelled() throws {
         for name in ["a", "b", "c"] { try file(".bin/" + name) }
-        var ops = ops()
-        ops.trashFolder = bin
-        ops.diskTrashes = { [] }
+        let ops = ops()
         let job = FileJob(interval: 0) { if $0.item == 1 { cancelJob?.cancel() } }
         cancelJob = job
         XCTAssertEqual(ops.deleteTrashed(try ops.trashedItems(), job: job).map(\.label), ["완료", "완료", "미처리"])
@@ -119,12 +138,11 @@ final class FileOpsTests: TempTestCase {
         XCTAssertEqual(sameFolderMove, [.done(source, to: source, undo: [])])
     }
 
-    func testFailureStopsTheBatchAndCancelStopsTheRest() throws {
+    func testOneFailureDoesNotCostTheOthersAndCancelStopsTheRest() throws {
         let (missing, b, c) = (root.appendingPathComponent("missing"), try file("b"), try file("c"))
         let dest = try folder("dest")
         let outcomes = ops().transfer([missing, b], to: dest, move: false, job: FileJob(), resolve: Answer(.skip).resolve)
-        XCTAssertEqual(outcomes.map(\.label), ["실패", "미처리"])
-        try file("dest/b")
+        XCTAssertEqual(outcomes.map(\.label), ["실패", "완료"])
         let job = FileJob()
         let cancelled = ops().transfer([b, c], to: dest, move: true, job: job, resolve: { _, _ in job.cancel(); return .skip })
         XCTAssertEqual(cancelled.map(\.label), ["취소", "미처리"])
@@ -158,7 +176,9 @@ final class FileOpsTests: TempTestCase {
         let source = try file("src/a.txt", "A")
         let dest = try folder("dest")
         let outcome = ops(sameVolume: false).transfer([source], to: dest, move: true, job: FileJob(), resolve: Answer(.skip).resolve)
-        XCTAssertEqual(outcome.first?.undo, [.move(Mark(dest.appendingPathComponent("a.txt")), back: source)])
+        guard case let .restore(copy, original, back)? = outcome.first?.undo.first else { return XCTFail("expected the way back") }
+        XCTAssertEqual([copy, Mark(back)], [Mark(dest.appendingPathComponent("a.txt")), Mark(source)])
+        XCTAssertEqual(text(original.url), "A")
         XCTAssertFalse(fm.fileExists(atPath: source.path))
         XCTAssertEqual(text(dest.appendingPathComponent("a.txt")), "A")
         XCTAssertEqual(try fm.subpathsOfDirectory(atPath: bin.path).filter { $0.hasSuffix("a.txt") }.count, 1)
@@ -174,7 +194,7 @@ final class FileOpsTests: TempTestCase {
             if from == source { try Data("latest".utf8).write(to: source, options: .atomic) }
         }
         let outcomes = crossing.transfer([source, next], to: dest, move: true, job: FileJob(), resolve: Answer(.skip).resolve)
-        XCTAssertEqual(outcomes.map(\.label), ["실패", "미처리"])
+        XCTAssertEqual(outcomes.map(\.label), ["실패", "완료"])
         guard case .failed(_, let problem) = outcomes[0] else { return XCTFail("expected a failure") }
         XCTAssertEqual(problem.keep, [source, dest.appendingPathComponent("note.txt")])
         XCTAssertEqual(text(source), "latest")
@@ -188,7 +208,8 @@ final class FileOpsTests: TempTestCase {
         let noTrash = FileOps(trash: { _ in throw CocoaError(.fileWriteNoPermission) }, sameVolume: { _, _ in true })
         let outcome = noTrash.transfer([source], to: dest, move: false, job: FileJob(), resolve: Answer(.replace).resolve)
         guard case let .done(_, _, undo, warning?) = outcome.first else { return XCTFail("expected a warning") }
-        XCTAssertEqual(undo.count, 1)
+        XCTAssertEqual(undo.count, 2)
+        XCTAssertEqual(warning.keep, [dest.appendingPathComponent("a (1).txt")])
         XCTAssertEqual(warning.keep.first.flatMap(text), "old")
         XCTAssertEqual(text(dest.appendingPathComponent("a.txt")), "new")
     }
@@ -209,7 +230,7 @@ final class FileOpsTests: TempTestCase {
         XCTAssertEqual(clones.values, [true, false])
     }
 
-    func testTrashStopsAtTheFirstFailure() throws {
+    func testTrashStopsWhereTheDiskHasNone() throws {
         let (a, b, c) = (try file("a"), try file("b"), try file("c"))
         let outcomes = ops(failTrash: ["b"]).trash([a, b, c])
         XCTAssertEqual(outcomes.map(\.label), ["완료", "실패", "미처리"])
@@ -222,16 +243,16 @@ final class FileOpsTests: TempTestCase {
     func testRenameValidatesNamesAndHandlesCaseOnlyChanges() throws {
         let item = try file("name.txt")
         let answer = Answer(.skip)
-        XCTAssertNil(ops().rename(item, to: " name.txt ", resolve: answer.resolve))
+        XCTAssertEqual(ops().rename(item, to: " name.txt ", resolve: answer.resolve), [])
         for bad in ["", "a/b", ".", ".."] {
-            XCTAssertEqual(ops().rename(item, to: bad, resolve: answer.resolve)?.label, "실패", bad)
+            XCTAssertEqual(ops().rename(item, to: bad, resolve: answer.resolve).map(\.label), ["실패"], bad)
         }
         let caseOnly = ops().rename(item, to: "NAME.txt", resolve: answer.resolve)
-        XCTAssertEqual(caseOnly?.label, "완료")
+        XCTAssertEqual(caseOnly.map(\.label), ["완료"])
         XCTAssertEqual(answer.asked, [], "a case-only rename is not a conflict")
         XCTAssertEqual(names(root), ["NAME.txt"])
         try file("other.txt")
-        XCTAssertEqual(ops().rename(root.appendingPathComponent("NAME.txt"), to: "other.txt", resolve: answer.resolve)?.label, "건너뜀")
+        XCTAssertEqual(ops().rename(root.appendingPathComponent("NAME.txt"), to: "other.txt", resolve: answer.resolve).map(\.label), ["건너뜀"])
     }
 
     func testCompressNumbersZipsAndReportsToolFailures() throws {

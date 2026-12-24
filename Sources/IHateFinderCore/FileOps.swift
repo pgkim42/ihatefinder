@@ -12,16 +12,18 @@ public struct FileOps: Sendable {
     /// Every trip to the Trash goes through this seam. Returns where the item went.
     public var trash: @Sendable (URL) throws -> URL
     public var sameVolume: @Sendable (URL, URL) -> Bool
-    /// The user's Trash, and the folders other disks keep their trashed items in.
+    /// The user's Trash, and the folders where other disks keep their trashed items.
     public var trashFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
-    public var diskTrashes: @Sendable () -> [URL] = FileOps.mountedTrashes
+    public var otherTrashes: @Sendable () -> [URL] = { FileOps.mountedTrashes() }
     public var cloudDrive = FileOps.systemCloudDrive
+    public var freeSpace: @Sendable (URL) -> Int64 = { Volume($0).free }
     public var download: @Sendable (URL) throws -> Void = { try FileManager.default.startDownloadingUbiquitousItem(at: $0) }
     public var evict: @Sendable (URL) throws -> Void = { try FileManager.default.evictUbiquitousItem(at: $0) }
     /// Paths matching a Spotlight expression, at most so many.
     public var spotlight: @Sendable (String, Int) throws -> [URL] = FileOps.systemSpotlight
     /// Same-volume copies use an APFS clone when true.
     public var clone: Bool
+    public var stages = StageLog()
     var copy: @Sendable (URL, URL, Bool, FileJob) throws -> Void = { try nativeCopy($0, $1, clone: $2, job: $3) }
 
     public init(trash: @escaping @Sendable (URL) throws -> URL = FileOps.systemTrash,
@@ -38,12 +40,13 @@ public struct FileOps: Sendable {
         return trashed as URL? ?? url
     }
 
-    public static let volumesMatch: @Sendable (URL, URL) -> Bool = { lhs, rhs in
-        let ids = [lhs, rhs].map { try? $0.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject }
+    /// Whether an item and a folder are on one disk. A link belongs to the folder it is in, but a folder is where its link leads.
+    public static let volumesMatch: @Sendable (URL, URL) -> Bool = { item, folder in
+        let ids = [item, folder.real].map { try? $0.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject }
         return ids[0] != nil && ids[0] == ids[1]
     }
 
-    public static let mountedTrashes: @Sendable () -> [URL] = {
+    private static func mountedTrashes() -> [URL] {
         (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: .skipHiddenVolumes) ?? [])
             .filter { $0.path != "/" }
             .map { $0.appendingPathComponent(".Trashes/\(getuid())", isDirectory: true) }
@@ -61,7 +64,8 @@ public struct FileOps: Sendable {
             let names = Set(items.map(\.lastPathComponent))
             items += try read(system).filter { !names.contains($0.lastPathComponent) }
         }
-        if folder.path == trashFolder.path { items += try diskTrashes().flatMap(read) }
+        // A disk from another Mac may keep its Trash to itself.
+        if folder.path == trashFolder.path { items += otherTrashes().flatMap { (try? read($0)) ?? [] } }
         return try items.compactMap { try FileEntry($0, includeHidden: includeHidden, inCloud: inCloud) }
     }
 
@@ -71,63 +75,91 @@ public struct FileOps: Sendable {
         return URL(fileURLWithPath: "/System" + folder.path, isDirectory: true)
     }
 
-    /// Whether an item is a Trash folder or lies in one.
+    /// Whether an item is a Trash folder or lies in one. Its path alone tells.
     public func isInTrash(_ url: URL) -> Bool {
-        url.path == trashFolder.path || url.path.hasPrefix(trashFolder.path + "/") || url.pathComponents.contains(".Trashes")
+        if url.path == trashFolder.path || url.path.hasPrefix(trashFolder.path + "/") { return true }
+        return url.pathComponents.contains(".Trashes")
     }
 
     /// `새 폴더` or `새 텍스트 문서.txt`, numbered from (2) when taken.
     public func create(folder: Bool, in parent: URL) -> Outcome {
-        let url = freeName(folder ? "새 폴더" : "새 텍스트 문서.txt", in: parent, from: 2)
+        guard folder else { return make("새 텍스트 문서.txt", in: parent) { try Data().write(to: $0, options: .withoutOverwriting) } }
+        return make("새 폴더", in: parent) { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: false) }
+    }
+
+    private func make(_ name: String, in parent: URL, _ body: (URL) throws -> Void) -> Outcome {
+        let url = freeName(name, in: parent, from: 2)
         return attempt(parent) {
-            if folder {
-                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-            } else if !FileManager.default.createFile(atPath: url.path, contents: Data()) {
-                throw Problem("파일을 만들지 못했습니다.")
-            }
-            return .done(parent, to: url, undo: [.trash(Mark(url))])
+            try body(url)
+            compose(url)
+            tidy(url)
+            return .done(parent, to: url, undo: [.trash(Mark(url), ifEmpty: isEmptyFolder(url))])
         }
     }
 
-    /// Copies or moves each item into `folder`. Stops at the first failure or cancellation.
-    public func transfer(_ urls: [URL], to folder: URL, move: Bool, job: FileJob, resolve: Resolve) -> [Outcome] {
-        var stopped = false
-        return urls.enumerated().map { index, url in
-            guard !stopped else { return .unprocessed(url) }
+    /// Copies or moves each item into `folder`. Goes on after a failure, unless nothing else can work either.
+    public func transfer(_ items: [URL], to folder: URL, move: Bool, job: FileJob, resolve: Resolve) -> [Outcome] {
+        // Someone who takes everything in a folder to one of its folders means everything else.
+        let others = items.count > 1 ? items.filter { $0.path != folder.path } : items
+        let urls = move ? Self.outermost(others) : others
+        let copies = urls.filter { !move || !sameVolume($0, folder) }
+        let isInstant = clone && copies.allSatisfy { sameVolume($0, folder) } && Volume(folder).clones
+        // Adding up takes a moment, so only for bytes that have to travel.
+        if !isInstant, !copies.isEmpty, let sum = try? measure(copies, job: job) {
+            if let problem = lackOfRoom(for: sum, copies, in: folder) { return urls.enumerated().map { $0 == 0 ? .failed($1, problem) : .unprocessed($1) } }
+        }
+        return each(urls) { index, url in
             job.start(url, item: index, of: urls.count)
-            let outcome = attempt(url) {
-                try job.check()
-                guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
-                guard isFolder(folder) else { throw Problem("대상이 폴더가 아닙니다.") }
-                guard try !isInside(folder, url) else { throw Problem("폴더를 그 안으로 옮길 수 없습니다.") }
-                return try place(url, at: folder.appendingPathComponent(url.lastPathComponent), move: move, job: job, resolve: resolve)
-            }
-            stopped = outcome.stops
-            return outcome
+            try job.check()
+            guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
+            guard isFolder(folder) else { throw Problem("대상 폴더가 없습니다: \(folder.path)", endsAll: true) }
+            guard try !isInside(folder, url) else { throw Problem("폴더를 그 안으로 옮길 수 없습니다.") }
+            return try place(url, at: folder.appendingPathComponent(url.lastPathComponent), move: move, job: job, resolve: resolve)
         }
     }
 
-    /// Stops at the first failure; nothing is ever deleted outright.
+    /// Why the items cannot fit, when that is certain: sparse and iCloud files say little about the room they need,
+    /// and what is there already may stay as it is.
+    private func lackOfRoom(for sum: Totals, _ items: [URL], in folder: URL) -> Problem? {
+        let free = freeSpace(folder)
+        guard sum.bytes > free, sum.allocated > sum.bytes / 10 * 9,
+              !items.contains(where: { exists(folder.appendingPathComponent($0.lastPathComponent)) }) else { return nil }
+        let text = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        return Problem("디스크 공간이 부족해 시작하지 않았습니다. 필요한 공간 \(text(sum.bytes)), 남은 공간 \(text(free))", endsAll: true)
+    }
+
+    /// Leaves out items inside another one of them, which go wherever that goes. Search results can hold both.
+    static func outermost(_ urls: [URL]) -> [URL] {
+        let paths = Set(urls.map(\.path))
+        return urls.filter { url in
+            var path = (url.path as NSString).deletingLastPathComponent
+            while path != "/", !path.isEmpty {
+                if paths.contains(path) { return false }
+                path = (path as NSString).deletingLastPathComponent
+            }
+            return true
+        }
+    }
+
+    /// Goes on after a failure, unless the disk has no Trash. Nothing is ever deleted outright.
     public func trash(_ urls: [URL]) -> [Outcome] {
-        var stopped = false
-        return urls.map { url in
-            guard !stopped else { return .unprocessed(url) }
+        each(Self.outermost(urls)) { _, url in
             do {
-                let trashed = try trash(url)
-                return .done(url, to: trashed, undo: [.move(Mark(trashed), back: url)])
+                let trashed = try putInTrash(url)
+                return [.done(url, to: trashed, undo: [.move(Mark(trashed), back: url)])]
             } catch {
-                stopped = true
-                let code = (error as? CocoaError)?.code
-                let hint = [.featureUnsupported, .fileWriteVolumeReadOnly].contains(code) ? "\n이 디스크는 휴지통을 지원하지 않을 수 있습니다." : ""
-                return .failed(url, Problem("‘\(url.lastPathComponent)’을(를) 휴지통으로 보내지 못했습니다. 아무것도 지우지 않았습니다. (\(error.localizedDescription))\(hint)"))
+                let lacksTrash = [.featureUnsupported, .fileWriteVolumeReadOnly].contains((error as? CocoaError)?.code)
+                let hint = lacksTrash ? "\n이 디스크는 휴지통을 지원하지 않을 수 있습니다."
+                    : locked([url]).isEmpty ? "" : "\n잠긴 항목입니다. Finder에서 잠금을 푼 뒤 다시 시도하십시오."
+                throw Problem("‘\(url.lastPathComponent)’을(를) 휴지통으로 보내지 못했습니다. 아무것도 지우지 않았습니다. (\(error.localizedDescription))\(hint)", endsAll: lacksTrash)
             }
         }
     }
 
     /// What emptying the Trash would delete now, each with its identity. Hidden items count; Finder's own .DS_Store does not.
     public func trashedItems() throws -> [Mark] {
-        try trashFolders.flatMap { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
-            .filter { $0.lastPathComponent != ".DS_Store" }.map(Mark.init)
+        let read = { (folder: URL) in try names(in: folder).filter { $0 != ".DS_Store" }.map { Mark(folder.appendingPathComponent($0)) } }
+        return try read(trashFolder) + otherTrashes().flatMap { (try? read($0)) ?? [] }
     }
 
     /// The only place that deletes for good. Takes exactly the items that were listed: something else that has
@@ -141,21 +173,28 @@ public struct FileOps: Sendable {
                 guard folders.contains(item.url.deletingLastPathComponent().standardizedFileURL.path) else { throw Problem("휴지통에 있는 항목이 아닙니다.") }
                 guard exists(item.url) else { return .done(item.url, to: item.url, undo: []) }
                 guard FileID(item.url) == item.id else { throw Problem("그 사이 다른 항목으로 바뀌어 지우지 않았습니다.") }
-                try FileManager.default.removeItem(at: item.url)
+                if (try? FileManager.default.removeItem(at: item.url)) == nil {
+                    // Someone who empties the Trash means the locked and read-only items in it as well.
+                    loosen(item.url)
+                    try FileManager.default.removeItem(at: item.url)
+                }
                 return .done(item.url, to: item.url, undo: [])
             }
         }
     }
 
-    private var trashFolders: [URL] { [trashFolder] + diskTrashes() }
+    private var trashFolders: [URL] { [trashFolder] + otherTrashes() }
 
-    /// Nil when the name did not change.
-    public func rename(_ url: URL, to name: String, resolve: Resolve) -> Outcome? {
+    /// Empty when the name did not change. One that is stored in pieces is put together then.
+    public func rename(_ url: URL, to name: String, resolve: Resolve) -> [Outcome] {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = url.deletingLastPathComponent().appendingPathComponent(name)
-        guard target.standardizedFileURL != url.standardizedFileURL else { return nil }
-        return attempt(url) {
-            guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { throw Problem("그 이름은 쓸 수 없습니다.") }
+        guard target.standardizedFileURL != url.standardizedFileURL else {
+            compose(url)
+            return []
+        }
+        return attemptAll(url) {
+            if let problem = Self.nameProblem(name) { throw Problem(problem) }
             guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
             return try place(url, at: target, move: true, job: FileJob(), resolve: resolve)
         }
@@ -164,22 +203,30 @@ public struct FileOps: Sendable {
     /// Zips one item next to itself as `이름.zip` or `이름 (2).zip`; never overwrites and leaves nothing behind on failure.
     public func compress(_ item: URL, job: FileJob, tool: [String] = ["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent"]) -> Outcome {
         attempt(item) {
-            let stage = try Stage(beside: item)
-            defer { try? FileManager.default.removeItem(at: stage.url) }
+            let stage = try Stage(beside: item, in: stages)
+            defer { stage.discard() }
             let zip = stage.url.appendingPathComponent(item.lastPathComponent + ".zip")
             do { try run(tool + [item.path, zip.path], errors: stage.url.appendingPathComponent("errors"), job: job) } catch let problem as Problem {
                 throw Problem("‘\(item.lastPathComponent)’을(를) 압축하지 못했습니다.\(problem.message)")
             }
             guard exists(zip) else { throw Problem("‘\(item.lastPathComponent)’을(를) 압축하지 못했습니다. 압축 파일이 만들어지지 않았습니다.") }
             let target = freeName(zip.lastPathComponent, in: item.deletingLastPathComponent(), from: 2)
-            try FileManager.default.moveItem(at: zip, to: target)
+            try moveItem(zip, to: target)
+            tidy(target)
             return .done(item, to: target, undo: [.trash(Mark(target))])
         }
     }
 
-    /// Undoes the steps last to first.
-    public func undo(_ steps: [UndoStep]) -> [Outcome] {
-        steps.reversed().map(undo)
+    /// Items their owner protected from changes. They cannot be renamed, moved or trashed until they are unlocked.
+    public func locked(_ urls: [URL]) -> [URL] {
+        urls.filter { (try? Stat($0.path).isLocked) == true }
+    }
+
+    /// Returns whether the lock changed.
+    @discardableResult
+    public func setLocked(_ url: URL, _ isLocked: Bool) -> Bool {
+        guard let info = try? Stat(url.path), info.isLocked != isLocked else { return false }
+        return lchflags(url.path, isLocked ? info.raw.st_flags | UInt32(UF_IMMUTABLE) : info.raw.st_flags & ~Stat.locks) == 0
     }
 
     // MARK: Helpers
@@ -188,15 +235,21 @@ public struct FileOps: Sendable {
         (try? Stat(url.path)) != nil
     }
 
-    func isFolder(_ url: URL) -> Bool {
+    public func isFolder(_ url: URL) -> Bool {
         var folder: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &folder) && folder.boolValue
     }
 
-    /// `name`, else `stem (n).ext` for the first free n from `first`.
-    func freeName(_ name: String, in folder: URL, from first: Int) -> URL {
-        let stem = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
+    /// A folder, but not one that acts as a file, or a link.
+    func isPlainFolder(_ url: URL) -> Bool {
+        let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey])
+        return values?.isDirectory == true && values?.isPackage != true && values?.isSymbolicLink != true
+    }
+
+    /// `name`, else `stem (n).ext` for the first free n from `first`. A folder has no extension, whatever is after its last dot.
+    func freeName(_ name: String, in folder: URL, from first: Int, isFolder: Bool = false) -> URL {
+        let ext = isFolder ? "" : name.fileExtension
+        let stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
         var candidate = folder.appendingPathComponent(name)
         var number = first
         while exists(candidate) {
@@ -206,8 +259,23 @@ public struct FileOps: Sendable {
         return candidate
     }
 
+    /// Goes through items. After a cancellation, or a failure the others would share, the rest stay as they are.
+    func each(_ urls: [URL], _ body: (Int, URL) throws -> [Outcome]) -> [Outcome] {
+        var stopped = false
+        return urls.enumerated().flatMap { index, url -> [Outcome] in
+            guard !stopped else { return [.unprocessed(url)] }
+            let outcomes = attemptAll(url) { try body(index, url) }
+            stopped = outcomes.contains(where: \.stops)
+            return outcomes
+        }
+    }
+
     func attempt(_ url: URL, _ body: () throws -> Outcome) -> Outcome {
         do { return try body() } catch is Cancelled { return .cancelled(url) } catch { return .failed(url, Problem(error)) }
+    }
+
+    func attemptAll(_ url: URL, _ body: () throws -> [Outcome]) -> [Outcome] {
+        do { return try body() } catch is Cancelled { return [.cancelled(url)] } catch { return [.failed(url, Problem(error))] }
     }
 
     /// Runs a tool to completion; terminates it when the job is cancelled.
@@ -237,7 +305,8 @@ public struct FileOps: Sendable {
 extension Outcome {
     var stops: Bool {
         switch self {
-        case .failed, .cancelled: true
+        case .cancelled: true
+        case .failed(_, let problem): problem.endsAll
         default: false
         }
     }

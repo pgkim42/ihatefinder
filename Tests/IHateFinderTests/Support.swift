@@ -26,7 +26,7 @@ class BrowserTestCase: XCTestCase {
         let clipboard = FileClipboard(NSPasteboard(name: .init("ihf-test-\(UUID())")))
         var ops = FileOps(trash: binTrash(bin), sameVolume: FileOps.volumesMatch)
         ops.trashFolder = URL(fileURLWithPath: bin.path, isDirectory: true)
-        ops.diskTrashes = { [] }
+        ops.otherTrashes = { [] }
         ops.cloudDrive = nil
         ops.spotlight = { _, _ in [] }
         let workspace = Workspace(left: PaneState(path: left.path), right: PaneState(path: right.path), dual: false)
