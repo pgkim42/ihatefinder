@@ -72,13 +72,19 @@ extension BrowserWindowController {
         menu.removeAllItems()
         for (index, url) in (back ? session.placesBehind : session.placesAhead).prefix(20).enumerated() {
             let item = Self.item(session.ops.name(of: url), back ? #selector(goBackTo(_:)) : #selector(goForwardTo(_:)))
-            (item.tag, item.toolTip, item.target) = (index + 1, url.path, self)
+            item.tag = session.historyIndex + (back ? -1 : 1) * (index + 1)
+            (item.representedObject, item.toolTip, item.target) = (url, url.path, self)
             menu.addItem(item)
         }
     }
 
-    @objc func goBackTo(_ sender: NSMenuItem) { focused.session.goBack(sender.tag) }
-    @objc func goForwardTo(_ sender: NSMenuItem) { focused.session.goForward(sender.tag) }
+    @objc func goBackTo(_ sender: NSMenuItem) { visit(sender) }
+    @objc func goForwardTo(_ sender: NSMenuItem) { visit(sender) }
+
+    private func visit(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        focused.session.goToVisit(at: sender.tag, matching: url.path)
+    }
 }
 
 /// How large the pictures are. The list is the smallest step.

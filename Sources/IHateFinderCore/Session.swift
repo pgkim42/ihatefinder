@@ -97,8 +97,8 @@ public final class BrowserSession {
     public private(set) var visits = 0
     /// Where the session is going, or where it is.
     public var destination: URL { pending?.url ?? url }
-    public var canGoBack: Bool { !backStack.isEmpty }
-    public var canGoForward: Bool { !forwardStack.isEmpty }
+    public var canGoBack: Bool { historyOffset(-1) >= -backStack.count }
+    public var canGoForward: Bool { historyOffset(1) <= forwardStack.count }
     /// Where going back and forward leads, nearest first.
     public var placesBehind: [URL] { backStack.reversed().map(\.url) }
     public var placesAhead: [URL] { forwardStack.reversed().map(\.url) }
@@ -136,21 +136,34 @@ public final class BrowserSession {
     }
 
     /// Goes back as many visits, all at once.
-    public func goBack(_ count: Int = 1) { go(-count) }
+    public func goBack(_ count: Int = 1) { goFromCurrent(historyOffset(-count)) }
 
-    public func goForward(_ count: Int = 1) { go(count) }
+    public func goForward(_ count: Int = 1) { goFromCurrent(historyOffset(count)) }
+
+    /// Menu choices refer to visits, not additional steps from a pending destination.
+    public var historyIndex: Int { backStack.count }
+
+    public func goToVisit(at index: Int, matching path: String) {
+        let offset = index - historyIndex
+        if offset == 0, !isNavigating || url.path != path { return }
+        goFromCurrent(offset, matching: path)
+    }
 
     /// Moves through the visits, on from where a move under way will end. Going back from a folder that is not open yet stays here.
-    private func go(_ count: Int) {
-        let sum = switch pending?.step {
+    private func historyOffset(_ count: Int) -> Int {
+        switch pending?.step {
         case .back(let more): count - more
         case .forward(let more): count + more
         case .visit where revision > 0: count < 0 ? count + 1 : count
         case .visit, .reload, nil: count
         }
+    }
+
+    private func goFromCurrent(_ sum: Int, matching path: String? = nil) {
         guard sum != 0 else { return start(Request(url: url, step: .reload)) }
         let (visits, count) = (sum < 0 ? backStack : forwardStack, abs(sum))
         guard visits.count >= count, let visit = visits.suffix(count).first else { return }
+        if let path, visit.url.path != path { return }
         start(Request(url: visit.url, step: sum < 0 ? .back(count) : .forward(count), leaving: captureView?(), arriving: visit.view))
     }
 
@@ -222,7 +235,8 @@ public final class BrowserSession {
 
         init(_ error: Error, _ handle: FolderHandle?, _ ops: FileOps) {
             message = Problem(error).message
-            isGone = (error as? CocoaError)?.code == .fileReadNoSuchFile
+            let cause = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError ?? error as NSError
+            isGone = (error as? CocoaError)?.code == .fileReadNoSuchFile || (cause.domain == NSPOSIXErrorDomain && cause.code == ENOTDIR)
             moved = isGone ? handle?.url.flatMap { !ops.isInTrash($0) && ops.isFolder($0) ? $0 : nil } : nil
         }
     }

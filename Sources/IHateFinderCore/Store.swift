@@ -131,9 +131,14 @@ public struct Store: @unchecked Sendable {
         get {
             let saved = decode([WindowState].self, "windows.v1") ?? decode(Workspace.self, "workspace.v1").map { [WindowState(tabs: [$0])] } ?? []
             return saved.compactMap { window in
-                let tabs = window.tabs.filter { [$0.left.path, $0.right.path].allSatisfy(Self.isAbsolute) }
-                guard !tabs.isEmpty else { return nil }
-                return WindowState(frame: window.frame, tabs: tabs, selected: min(max(0, window.selected), tabs.count - 1), fullScreen: window.fullScreen)
+                let valid = window.tabs.indices.filter { index in
+                    let tab = window.tabs[index]
+                    return Self.isAbsolute(tab.left.path) && Self.isAbsolute(tab.right.path)
+                }
+                guard !valid.isEmpty else { return nil }
+                // If the selected tab itself is invalid, prefer the next tab, then the last one left.
+                let selected = valid.firstIndex { $0 >= window.selected } ?? valid.count - 1
+                return WindowState(frame: window.frame, tabs: valid.map { window.tabs[$0] }, selected: selected, fullScreen: window.fullScreen)
             }
         }
         nonmutating set { encode(newValue, "windows.v1") }
