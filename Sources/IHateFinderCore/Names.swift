@@ -14,7 +14,7 @@ extension String {
 public struct NamePattern: Equatable, Sendable {
     private enum Word: Equatable, Sendable {
         case part(String)
-        case glob([UInt16])
+        case glob([Character])
         /// With what was typed for its last character, which may still grow into another syllable.
         case hangul([UInt16], last: [UInt16])
     }
@@ -68,15 +68,14 @@ public struct NamePattern: Equatable, Sendable {
     }
 
     /// `*` stands for any run of characters and `?` for one.
-    private static func glob(_ pattern: [UInt16], _ name: [UInt16]) -> Bool {
-        let (star, one) = (UInt16(42), UInt16(63))
+    private static func glob(_ pattern: [Character], _ name: [Character]) -> Bool {
         var (place, position) = (0, 0)
         var retry: (place: Int, position: Int)?
         while position < name.count {
-            if place < pattern.count, pattern[place] == star {
+            if place < pattern.count, pattern[place] == "*" {
                 retry = (place, position)
                 place += 1
-            } else if place < pattern.count, pattern[place] == one || pattern[place] == name[position] {
+            } else if place < pattern.count, pattern[place] == "?" || pattern[place] == name[position] {
                 (place, position) = (place + 1, position + 1)
             } else if let back = retry {
                 (place, position) = (back.place + 1, back.position + 1)
@@ -85,7 +84,7 @@ public struct NamePattern: Equatable, Sendable {
                 return false
             }
         }
-        return pattern[place...].allSatisfy { $0 == star }
+        return pattern[place...].allSatisfy { $0 == "*" }
     }
 
     /// A lone consonant stands for any syllable it begins, so ㅎㄱ finds 한글. The last syllable may be unfinished:

@@ -40,6 +40,6 @@ enum Hangul {
 extension String {
     /// Composed and in lower case, so names compare alike however the disk spells them.
     var plainUnits: [UInt16] { Array(precomposedStringWithCanonicalMapping.lowercased().utf16) }
-    /// Without accents as well.
-    var bareUnits: [UInt16] { folding(options: .diacriticInsensitive, locale: nil).plainUnits }
+    /// Wildcards count whole characters, including those spanning several UTF-16 units.
+    var bareUnits: [Character] { Array(folding(options: .diacriticInsensitive, locale: nil).lowercased()) }
 }

@@ -89,26 +89,63 @@ public func folderCompletions(_ text: String, base: URL, includeHidden: Bool) th
         .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
 }
 
+private extension FileEntry {
+    /// Read a replacement afresh. Its children will come from the new folder scan.
+    func afterReplacing(_ paths: Set<String>, includeHidden: Bool) -> FileEntry? {
+        guard !paths.isEmpty else { return self }
+        let path = url.path
+        if paths.contains(path) {
+            return try? FileEntry(URL(fileURLWithPath: path), includeHidden: includeHidden)
+        }
+        for slash in path.utf8.indices where path.utf8[slash] == UInt8(ascii: "/") && paths.contains(String(path[..<slash])) {
+            return nil
+        }
+        return self
+    }
+}
+
 extension FileOps {
-    /// Brings found items up to date after a file operation, without searching again. What went to the Trash leaves, what moved is
-    /// shown where it is now, and what `belongs` here joins. `moved` tells where items of the list went, by where they were.
-    public func update(_ found: [FileEntry], after outcomes: [Outcome], sort: Sort, belongs: (URL) -> Bool) -> (entries: [FileEntry], moved: [URL: URL]) {
+    /// A replacement records where to put the displaced item back.
+    private func replacedOrRestored(_ outcome: Outcome) -> URL? {
+        guard let target = outcome.destination,
+              outcome.undo.contains(where: { $0.origin?.path == target.path }) || isInTrash(outcome.source) else { return nil }
+        return target.standardizedFileURL
+    }
+
+    /// Only a replaced or restored folder needs another search. Moves keep following the items already found.
+    public func update(_ found: [FileEntry], after outcomes: [Outcome], sort: Sort, includeHidden: Bool = false,
+                       queryForFolder: (URL) -> String? = { _ in nil }, belongs: (URL) -> Bool)
+        -> (entries: [FileEntry], moved: [URL: URL], issues: [String]) {
         var moves = Moves()
         // What leaves the Trash has no way back. Anything else without one was copied, even when it went away after that.
         moves.add(outcomes) { isInTrash($0) && !exists($0) }
+        let replaced = Set(outcomes.compactMap(replacedOrRestored))
+        let replacedPaths = Set(replaced.map(\.path))
         var moved: [URL: URL] = [:]
         var entries = found.compactMap { entry -> FileEntry? in
-            guard let place = moves.place(of: entry.url) else { return entry }
+            guard let place = moves.place(of: entry.url) else { return entry.afterReplacing(replacedPaths, includeHidden: includeHidden) }
             guard !isInTrash(place) else { return nil }
             moved[entry.url] = place
-            return try? FileEntry(place, includeHidden: true)
+            return try? FileEntry(place, includeHidden: includeHidden)
         }
         // A search that ran meanwhile can have found an item both where it was and where it is now.
         var known = Set<String>()
         entries = entries.filter { known.insert($0.url.path).inserted }
-        for place in outcomes.compactMap(\.destination) where !isInTrash(place) && belongs(place) && known.insert(place.standardizedFileURL.path).inserted {
-            if let entry = try? FileEntry(place, includeHidden: true) { entries.append(entry) }
+        var issues: [String] = []
+        for folder in replaced {
+            guard let text = queryForFolder(folder), !isInTrash(folder), isPlainFolder(folder) else { continue }
+            do {
+                guard try FileEntry(folder, includeHidden: includeHidden) != nil else { continue }
+                let found = try search(folder, for: text, includeHidden: includeHidden, sort: sort, job: FileJob())
+                issues += found.issues
+                entries += found.entries.filter { known.insert($0.url.path).inserted }
+            } catch {
+                issues.append("\(folder.path): \(error.localizedDescription)")
+            }
         }
-        return (entries.sorted(by: sort), moved)
+        for place in outcomes.compactMap(\.destination) where !isInTrash(place) && belongs(place) && known.insert(place.standardizedFileURL.path).inserted {
+            if let entry = try? FileEntry(place, includeHidden: includeHidden) { entries.append(entry) }
+        }
+        return (entries.sorted(by: sort), moved, issues)
     }
 }

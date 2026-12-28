@@ -234,7 +234,7 @@ extension FilePaneController {
         showRows(selecting: kept, scroll: .keep)
     }
 
-    /// Follows a file operation without searching again: what was moved or renamed is shown where it is now, and what is gone goes.
+    /// Follows a file operation without restarting the whole search.
     func updateResults(after outcomes: [Outcome]) {
         if case .search(_, .running(let entries)) = lens, let searchJob {
             // The search may still find them where they were, so they are needed once more at its end.
@@ -243,21 +243,25 @@ extension FilePaneController {
         }
         guard !outcomes.isEmpty, case let .search(query, .found(entries, _)) = lens else { return }
         let (ops, sort, root) = (session.ops, session.sort, session.url.path)
-        let (pattern, order) = (NamePattern(query.text), resultOrder)
+        let (pattern, order, hidden) = (NamePattern(query.text), resultOrder, session.includeHidden)
         updates += 1
         background({
-            let updated = ops.update(entries, after: outcomes, sort: sort) { url in
-                guard case .subfolders = query else { return false }
-                return url.path.hasPrefix(root == "/" ? root : root + "/") && pattern.matches(url.lastPathComponent)
+            func inScope(_ url: URL) -> Bool {
+                guard case .subfolders = query, !query.isEmpty else { return false }
+                return url.path.hasPrefix(root == "/" ? root : root + "/")
             }
-            return (entries: order(updated.entries), moved: updated.moved)
-        }, then: { [weak self] (result: Result<(entries: [FileEntry], moved: [URL: URL]), Error>) in
+            let updated = ops.update(entries, after: outcomes, sort: sort, includeHidden: hidden,
+                                     queryForFolder: { inScope($0) ? query.text : nil },
+                                     belongs: { inScope($0) && pattern.matches($0.lastPathComponent) })
+            return (entries: order(updated.entries), moved: updated.moved, issues: updated.issues)
+        }, then: { [weak self] (result: Result<(entries: [FileEntry], moved: [URL: URL], issues: [String]), Error>) in
             guard let self else { return }
             updates -= 1
-            guard case .success(let updated) = result, case let .search(now, .found(current, issues)) = lens, now == query else { return }
+            guard case .success(let updated) = result, case let .search(now, .found(current, issues)) = lens,
+                  now == query, session.includeHidden == hidden, session.url.path == root else { return }
             // Another operation or another order was quicker.
             guard current == entries else { return updateResults(after: outcomes) }
-            lens = .search(query, .found(updated.entries, issues: issues))
+            lens = .search(query, .found(updated.entries, issues: issues + updated.issues))
             showResults(updated.entries, moved: updated.moved)
             // A new name does not have to be one the search would find.
             endReveal()

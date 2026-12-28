@@ -68,7 +68,7 @@ public enum Address: Equatable, Sendable {
         for name in ["$HOME", "${HOME}", "%USERPROFILE%", "%HOMEPATH%"] where path.hasPrefix(name) { path = home + path.dropFirst(name.count) }
         path = (path as NSString).expandingTildeInPath
         guard path.contains("\\") else { return [path] }
-        return [path, unescaped(path), path.replacingOccurrences(of: "\\", with: "/")]
+        return [path, path.replacingOccurrences(of: "\\", with: "/"), unescaped(path)]
     }
 
     /// `My\ Folder` is `My Folder` in a shell.
