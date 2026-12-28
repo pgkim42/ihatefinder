@@ -58,17 +58,21 @@ extension FileOps {
         }
     }
 
+    private static func isCompressedTar(_ archive: URL) -> Bool {
+        ["gz", "bz2", "xz"].contains(archive.pathExtension.lowercased()) && archive.deletingPathExtension().pathExtension.lowercased() == "tar"
+    }
+
     private func extract(_ archive: URL, job: FileJob, password: AskPassword) throws -> Outcome {
         let isLocked = Problem("‘\(archive.lastPathComponent)’에는 암호가 걸려 있습니다. 암호가 걸린 7z와 rar는 이 앱에서 풀 수 없습니다.")
         guard !RarIndex.isLocked(archive) else { throw isLocked }
         let stage = try Stage(beside: archive, in: stages)
         defer { stage.discard() }
         let name = archive.deletingPathExtension().lastPathComponent
-        let stem = (name as NSString).pathExtension.lowercased() == "tar" ? (name as NSString).deletingPathExtension : name
+        let stem = Self.isCompressedTar(archive) ? (name as NSString).deletingPathExtension : name
         let (box, complaint, lost) = try unpack(archive, in: stage, as: stem, job: job, password: password)
         // Its files have the right size, but nothing in them that can be read.
         if complaint?.contains("encrypted, but currently not supported") == true { throw isLocked }
-        adoptResources(in: box)
+        try adoptResources(in: box)
         let items = try FolderWalk.read(box.path).map(\.name).filter { !isAppleDouble(box.path + "/" + $0) }
         // What could be read of a damaged archive is worth having, but not half of what does not fit on the disk, and not one empty file.
         if let complaint, items.allSatisfy({ isEmptyFile(box.appendingPathComponent($0)) }) || complaint.contains("No space left") {
@@ -99,10 +103,12 @@ extension FileOps {
             let box = stage.url.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: box, withIntermediateDirectories: false)
             var progress = Progress(index: index, isUnlocked: isUnlocked)
-            let tool = Self.tool(for: archive, into: box, as: stem, charset: index?.charset, password: password)
+            let tool = Self.tool(for: archive, into: box, as: stem, index: index, password: password)
             do {
                 let result = try tool.run(log: stage.url.appendingPathComponent("log"), job: job) { try progress.follow($0, $1, job) }
-                return (box, result.succeeded ? nil : Self.complaint(result.said), Self.sharedNames(result.said, in: box, of: archive))
+                let paths = index?.literalPaths ?? []
+                let names = paths.isEmpty ? result.said : paths.map { "x " + $0 }
+                return (box, result.succeeded ? nil : Self.complaint(result.said), Self.sharedNames(names, in: box, of: archive))
             } catch is PasswordNeeded {
                 return nil
             }
@@ -131,12 +137,17 @@ extension FileOps {
     }
 
     /// A lone compressed file has no names or folders inside, which takes another tool.
-    private static func tool(for archive: URL, into box: URL, as stem: String, charset: String?, password: Data) -> Tool {
-        let isTar = archive.deletingPathExtension().pathExtension.lowercased() == "tar"
-        if !isTar, let single = ["gz": "/usr/bin/gzip", "bz2": "/usr/bin/bzip2"][archive.pathExtension.lowercased()] {
+    private static func tool(for archive: URL, into box: URL, as stem: String, index: ZipIndex?, password: Data) -> Tool {
+        if index?.literalPaths.isEmpty == false {
+            return Tool(command: ["/usr/bin/ditto", "-V", "-x", "-k", archive.path, box.path])
+        }
+        if !isCompressedTar(archive), let single = ["gz": "/usr/bin/gzip", "bz2": "/usr/bin/bzip2"][archive.pathExtension.lowercased()] {
             return Tool(command: [single, "-dc", archive.path], output: box.appendingPathComponent(stem))
         }
-        let options = charset.map { ["--options", "zip:hdrcharset=\($0)"] } ?? []
+        // Let adoptResources distinguish user files from metadata instead of treating all of __MACOSX as metadata.
+        let options = index.map { zip in
+            ["--options", "zip:!mac-ext" + (zip.charset.map { ",zip:hdrcharset=\($0)" } ?? "")]
+        } ?? []
         return Tool(command: ["/usr/bin/bsdtar"] + options + ["-xvf", archive.path, "-C", box.path], input: password)
     }
 
@@ -204,23 +215,27 @@ extension FileOps {
     }
 
     /// A zip made on a Mac keeps tags, icons and the like in `__MACOSX`. Gives them back to their files.
-    private func adoptResources(in box: URL) {
+    private func adoptResources(in box: URL) throws {
         Stage.remove(box.appendingPathComponent(".DS_Store"))
+        guard try FolderWalk.read(box.path).contains(where: { $0.name == "__MACOSX" && $0.isFolder }) else { return }
         let extra = box.appendingPathComponent("__MACOSX", isDirectory: true)
-        guard isFolder(extra), let real = realpath(box.path, nil).map({ pointer in defer { free(pointer) }; return String(cString: pointer) }) else { return }
+        guard let real = realpath(box.path, nil).map({ pointer in defer { free(pointer) }; return String(cString: pointer) }) else { return }
         for path in (try? FileManager.default.subpathsOfDirectory(atPath: extra.path)) ?? [] {
             let name = (path as NSString).lastPathComponent
-            guard name.hasPrefix("._") else { continue }
+            let resource = extra.appendingPathComponent(path)
             let folder = box.appendingPathComponent((path as NSString).deletingLastPathComponent, isDirectory: true)
             // A link inside the archive must not lead this out of the box.
             guard let resolved = realpath(folder.path, nil) else { continue }
             defer { free(resolved) }
             guard (String(cString: resolved) + "/").hasPrefix(real + "/") else { continue }
             let owner = folder.appendingPathComponent(String(name.dropFirst(2)))
-            guard exists(owner) else { continue }
-            copyfile(extra.appendingPathComponent(path).path, owner.path, nil, copyfile_flags_t(COPYFILE_UNPACK | COPYFILE_XATTR | COPYFILE_NOFOLLOW))
+            guard isAppleDouble(resource.path, ownerFolder: folder.path) else { continue }
+            let flags = copyfile_flags_t(COPYFILE_UNPACK | COPYFILE_XATTR | COPYFILE_NOFOLLOW)
+            guard copyfile(resource.path, owner.path, nil, flags) == 0 else { continue }
+            Stage.remove(resource)
+            var parent = resource.deletingLastPathComponent()
+            while parent.path != box.path, rmdir(parent.path) == 0 { parent.deleteLastPathComponent() }
         }
-        Stage.remove(extra)
     }
 
     /// Marks everything from a downloaded archive as downloaded, so macOS checks the programs in it before they first run.
@@ -238,59 +253,5 @@ extension FileOps {
             setxattr(item, name, value, size, 0, XATTR_NOFOLLOW)
             chmod(item, info.raw.st_mode)
         }
-    }
-}
-
-/// What goes into a zip, written down for tar: composed names, so Hangul arrives in one piece on Windows, and no Mac-only files.
-private struct ZipContents {
-    private(set) var text = "#mtree\n"
-    private(set) var total: Int64 = 0
-    /// The bytes up to and including each item.
-    private var sums: [Int64] = []
-    private var names = Set<String>()
-
-    func bytes(through count: Int) -> Int64 { sums.isEmpty || count <= 0 ? 0 : sums[min(count, sums.count) - 1] }
-
-    /// Items picked from different folders can share a name; the later ones get a number.
-    mutating func add(_ item: URL, job: FileJob) throws {
-        let (stem, type) = (item.deletingPathExtension().lastPathComponent, item.pathExtension)
-        var (name, number) = (item.lastPathComponent, 1)
-        while !names.insert(name.precomposedStringWithCanonicalMapping.lowercased()).inserted {
-            name = "\(stem) (\(number))" + (type.isEmpty ? "" : ".\(type)")
-            number += 1
-        }
-        try add(item.path, as: name, job: job)
-    }
-
-    private mutating func add(_ path: String, as name: String, job: FileJob) throws {
-        try job.check()
-        let info = try Stat(path)
-        let common = "mode=\(String(info.raw.st_mode & 0o7777, radix: 8)) time=\(info.raw.st_mtimespec.tv_sec).0"
-        let name = Self.escaped(name.precomposedStringWithCanonicalMapping)
-        if info.isLink {
-            let target = try FileManager.default.destinationOfSymbolicLink(atPath: path).precomposedStringWithCanonicalMapping
-            append("\(name) type=link link=\(Self.escaped(target)) \(common)", 0)
-        } else if info.isDirectory {
-            append("\(name) type=dir \(common)", 0)
-            for child in try FolderWalk.read(path).map(\.name).sorted() where child != ".DS_Store" && !Stage.isStage(child) {
-                if !isAppleDouble(path + "/" + child) { try add(path + "/" + child, as: child, job: job) }
-            }
-            text += "..\n"
-        } else if info.raw.st_mode & S_IFMT == S_IFREG {
-            append("\(name) type=file \(common) size=\(info.raw.st_size) contents=\(Self.escaped(path))", Int64(info.raw.st_size))
-        }
-    }
-
-    private mutating func append(_ line: String, _ bytes: Int64) {
-        text += line + "\n"
-        total += bytes
-        sums.append(total)
-    }
-
-    private static func escaped(_ text: String) -> String {
-        text.utf8.map { byte in
-            (0x21...0x7E).contains(byte) && !["\\", "#", "="].contains(UnicodeScalar(byte)) ? String(UnicodeScalar(byte))
-                : "\\" + String(repeating: "0", count: 3 - String(byte, radix: 8).count) + String(byte, radix: 8)
-        }.joined()
     }
 }

@@ -5,6 +5,8 @@ struct ZipIndex {
     let total: Int64
     /// Nil when every name is in UTF-8.
     let charset: String?
+    /// bsdtar treats a literal Unix backslash as a Windows separator. ditto preserves it but logs no directory names.
+    let literalPaths: [String]
     private let sums: [Int64]
 
     func bytes(through count: Int) -> Int64 { sums.isEmpty || count <= 0 ? 0 : sums[min(count, sums.count) - 1] }
@@ -28,15 +30,20 @@ struct ZipIndex {
             (size, place) = (large, UInt64(far))
         }
         guard size >= 0, size <= 1 << 30, UInt64(size) <= place, let table = read(place - UInt64(size), size) else { return nil }
-        var entries: [(offset: Int, size: Int64)] = []
+        var entries: [(offset: Int, size: Int64, name: Range<Int>)] = []
         var foreign: [Data] = []
+        var needsLiteralPaths = false
+        var encrypted = false
         var at = 0
         while table.number(at, 4) == 0x0201_4B50, let flags = table.number(at + 8, 2), let bytes = table.number(at + 24, 4),
               let length = table.number(at + 28, 2), let extra = table.number(at + 30, 2), let comment = table.number(at + 32, 2),
               let offset = table.number(at + 42, 4), at + 46 + length <= table.count {
-            let name = table.subdata(in: at + 46..<at + 46 + length)
+            let range = at + 46..<at + 46 + length
+            let name = table.subdata(in: range)
+            needsLiteralPaths = needsLiteralPaths || (table[at + 5] == 3 && name.contains(UInt8(ascii: "\\")))
+            encrypted = encrypted || flags & 1 != 0
             if flags & 0x800 == 0, String(data: name, encoding: .utf8) == nil { foreign.append(name) }
-            entries.append((offset, Int64(bytes)))
+            entries.append((offset, Int64(bytes), range))
             at += 46 + length + extra + comment
         }
         guard !entries.isEmpty || size == 0 else { return nil }
@@ -45,6 +52,9 @@ struct ZipIndex {
         sums = entries.sorted { $0.offset < $1.offset }.map { sum += $0.size; return sum }
         total = sum
         charset = foreign.isEmpty ? nil : Self.charset(of: foreign)
+        // Only bsdtar can ask for a password through our pipe and decode legacy character sets.
+        literalPaths = needsLiteralPaths && !encrypted && foreign.isEmpty
+            ? entries.compactMap { String(bytes: table[$0.name], encoding: .utf8) } : []
     }
 
     /// Windows used to write names in the encoding of its language. Korean first: many names would pass as more than one.

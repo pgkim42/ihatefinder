@@ -239,10 +239,11 @@ private let copyCallback: copyfile_callback_t = { what, stage, state, source, co
 /// that is not a well-formed sidecar next to its owner on such a volume is copied as an ordinary file.
 func isSidecar(_ path: String) -> Bool { isAppleDouble(path) && Volume.hasSidecars(path) }
 
-/// Whether a file holds what a Mac knows about the file next to it. One that came from another disk stays a file of its own here.
-func isAppleDouble(_ path: String) -> Bool {
+/// ZIP archives can keep the sidecar in a separate tree instead of next to its owner.
+func isAppleDouble(_ path: String, ownerFolder: String? = nil) -> Bool {
     let name = (path as NSString).lastPathComponent
-    let owner = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(String(name.dropFirst(2)))
+    let folder = ownerFolder ?? (path as NSString).deletingLastPathComponent
+    let owner = (folder as NSString).appendingPathComponent(String(name.dropFirst(2)))
     guard name.hasPrefix("._"), ![".", ".."].contains(name.dropFirst(2)), name.count > 2,
           let ownerInfo = try? Stat(owner), ownerInfo.isDirectory || ownerInfo.isLink || ownerInfo.raw.st_mode & S_IFMT == S_IFREG else { return false }
     let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
