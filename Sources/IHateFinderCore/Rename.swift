@@ -1,5 +1,10 @@
 import Foundation
 
+// An unchanged name may already have spaces at its ends.
+private func batchTarget(_ name: String, original: String) -> String {
+    name == original ? original : name.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 /// A rule that gives several items new names at once.
 public enum BatchName: Equatable, Sendable {
     /// Replaces text wherever it occurs, without regard to case.
@@ -13,13 +18,19 @@ public enum BatchName: Equatable, Sendable {
         entries.enumerated().map { index, entry in
             let range = entry.renameRange
             let (stem, type) = ((entry.name as NSString).substring(to: range.length), (entry.name as NSString).substring(from: range.length))
+            let proposed: String
             switch self {
-            case let .replace(old, new): return old.isEmpty ? entry.name : replaced(stem, old, new) + type
-            case let .add(before, after): return before + stem + after + type
+            case let .replace(old, new): proposed = old.isEmpty ? entry.name : replaced(stem, old, new) + type
+            case let .add(before, after): proposed = before + stem + after + type
             case let .number(name, start, digits):
-                let number = String(format: "%0\(max(1, digits))d", start + index)
-                return (digits > 1 ? "\(name) \(number)" : "\(name) (\(number))") + type
+                let width = max(1, digits)
+                // A sequence starting at Int.max can continue in UInt.
+                let number = start >= 0
+                    ? String(format: "%0\(width)llu", UInt(start) + UInt(index))
+                    : String(format: "%0\(width)lld", start + index)
+                proposed = (digits > 1 ? "\(name) \(number)" : "\(name) (\(number))") + type
             }
+            return batchTarget(proposed, original: entry.name)
         }
     }
 
@@ -61,14 +72,13 @@ extension FileOps {
 
     /// Gives items of one folder new names. All of the names have to be free, or be given up by another of the items; otherwise nothing changes.
     public func rename(_ items: [URL], to names: [String], job: FileJob) -> [Outcome] {
-        // A name that stays may have spaces at its ends, or something else that nobody could type here.
-        let changes = zip(items, names).filter { $0.lastPathComponent != $1 }.map { ($0, $1.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let changes = zip(items, names).map { ($0, batchTarget($1, original: $0.lastPathComponent)) }
+            .filter { $0.lastPathComponent != $1 }
         // Before any path is made of them: a slash or an empty name would lead somewhere else.
         for (item, name) in changes {
             if let problem = Self.nameProblem(name) { return [.failed(item, Problem("‘\(item.lastPathComponent)’: \(problem) 아무것도 바꾸지 않았습니다."))] }
         }
         let plan = changes.map { ($0, $0.deletingLastPathComponent().appendingPathComponent($1)) }
-            .filter { $0.lastPathComponent != $1.lastPathComponent }
         guard let first = plan.first else { return [] }
         if let problem = renameProblem(plan) { return [.failed(first.0, problem)] }
         // Search results can hold a folder and something inside it, and everything in there has to have its name before the folder goes.

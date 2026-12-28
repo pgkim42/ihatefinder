@@ -61,7 +61,7 @@ extension FileOps {
         isPlainFolder(url) && (try? names(in: url))?.allSatisfy { $0 == ".DS_Store" } == true
     }
 
-    /// Whether a copy still holds what its original does, going by names, sizes and dates.
+    /// Whether a copy still holds what its original does.
     private func isUnchanged(_ copy: URL, since original: URL, job: FileJob) -> Bool {
         guard !job.isCancelled, let one = try? Stat(copy.path), let other = try? Stat(original.path),
               one.raw.st_mode & S_IFMT == other.raw.st_mode & S_IFMT else { return false }
@@ -78,9 +78,7 @@ extension FileOps {
         }
         let (new, old) = (one.raw.st_mtimespec, other.raw.st_mtimespec)
         guard one.raw.st_size == other.raw.st_size, abs(new.tv_sec - old.tv_sec) <= 2 else { return false }
-        if new.tv_sec == old.tv_sec, new.tv_nsec == old.tv_nsec { return true }
-        // Some disks keep dates less exactly, which is not enough to tell.
-        return (try? sameFile(copy, original, job: job)).flatMap { $0 } != nil
+        return (try? sameFile(copy, original, job: job)) != nil
     }
 
     /// Why the item at `mark` is no longer the one the operation left there.
