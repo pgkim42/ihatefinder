@@ -78,9 +78,9 @@ extension FilePaneController {
         let wasSelected = table.selectedRowIndexes.contains(row)
         // On a selected item this may be the start of dragging them all, and the key may say to copy or to move them. A click takes effect at its end.
         if wasSelected, drags(event, in: view) { return }
+        if !wasSelected, view.isBlank(event) { return view.lasso(event) }
         choose(row, flags)
-        if wasSelected { return }
-        if view.isBlank(event) { view.lasso(event) } else { _ = drags(event, in: view) }
+        if !wasSelected { _ = drags(event, in: view) }
     }
 
     /// Follows the mouse and says whether it has dragged the selection. AppKit sees no keys, so at the end of a click it would keep only one item.
@@ -91,7 +91,7 @@ extension FilePaneController {
         return false
     }
 
-    private func choose(_ row: Int, _ flags: NSEvent.ModifierFlags) {
+    func choose(_ row: Int, _ flags: NSEvent.ModifierFlags) {
         let adds = !flags.isDisjoint(with: [.command, .control])
         if flags.contains(.shift) { pick(row, extending: true, adding: adds) } else if adds { toggle(row) } else { pick(row) }
     }

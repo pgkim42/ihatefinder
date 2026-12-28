@@ -101,25 +101,38 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
 
     /// A list follows the mouse until the button is up, but here AppKit returns at once and waits for what it is sent next.
     /// Sending it that from here makes both the same.
-    private func track(_ event: NSEvent) {
+    private func track(_ event: NSEvent) -> NSPoint? {
         startedDrag = false
         super.mouseDown(with: event)
+        var end: NSPoint?
         let kinds: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp]
         while !startedDrag, let next = NSApp.nextEvent(matching: kinds, until: .distantFuture, inMode: .eventTracking, dequeue: true) {
-            guard next.type == .leftMouseDragged else { return super.mouseUp(with: next) }
+            guard next.type == .leftMouseDragged else {
+                super.mouseUp(with: next)
+                break
+            }
             super.mouseDragged(with: next)
+            end = convert(next.locationInWindow, from: nil)
         }
+        return end
     }
 
     func lasso(_ event: NSEvent) {
-        let before = selectionIndexPaths
-        track(event)
-        // The next range starts at what was drawn, not at what was clicked before.
-        if let pane, selectionIndexPaths != before { (pane.anchor, pane.lead) = (nil, nil) }
+        let start = convert(event.locationInWindow, from: nil)
+        let adds = !event.modifierFlags.isDisjoint(with: [.command, .control, .shift])
+        let kept = adds ? IndexSet(selectionIndexPaths.map(\.item)) : []
+        guard let end = track(event) else { return }
+        let box = NSRect(x: min(start.x, end.x), y: min(start.y, end.y), width: max(1, abs(end.x - start.x)), height: max(1, abs(end.y - start.y)))
+        let tiles = layout.layoutAttributesForElements(in: box).filter { $0.representedElementCategory == .item && $0.frame.intersects(box) }
+        // The item nearest the press starts the next Shift range, whichever way the rectangle was drawn.
+        let first = tiles.min {
+            hypot($0.frame.midX - start.x, $0.frame.midY - start.y) < hypot($1.frame.midX - start.x, $1.frame.midY - start.y)
+        }
+        pane?.pick(IndexSet(tiles.compactMap { $0.indexPath?.item }), besides: kept, from: first?.indexPath?.item)
     }
 
     func follow(_ event: NSEvent) -> Bool {
-        track(event.withoutKeys)
+        _ = track(event.withoutKeys)
         return startedDrag
     }
 

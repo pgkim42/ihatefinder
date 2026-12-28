@@ -72,6 +72,7 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         previewed = nil
         showSelectionInGrid()
         if !isShowing {
+            if table.numberOfSelectedRows == 0 { (anchor, lead) = (nil, nil) }
             updatePreview()
             selectionChosen()
         }
@@ -361,11 +362,14 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
         let start = convert(event.locationInWindow, from: nil)
         let keeps = !event.modifierFlags.isDisjoint(with: [.command, .control, .shift])
         let (kept, first) = (keeps ? selectedRowIndexes : [], row(under: event))
-        trackDrag { [weak self] point in
+        var dragged = false
+        trackDrag(from: event.locationInWindow) { [weak self] point in
             guard let self else { return }
+            dragged = true
             let passed = rows(in: NSRect(x: 0, y: min(start.y, point.y), width: bounds.width, height: max(1, abs(start.y - point.y))))
             pane?.pick(IndexSet(integersIn: passed.location..<(passed.location + passed.length)), besides: kept, from: first)
         }
+        if !dragged, let first { pane?.choose(first, event.modifierFlags) }
     }
 
     /// Ctrl-click selects instead of opening the menu; secondary clicks still open it.
@@ -447,16 +451,14 @@ extension NSEvent {
 
 extension NSView {
     /// Follows the pressed pointer, scrolling at the edges, and calls back with every place it reaches once it has really moved.
-    func trackDrag(_ moved: (NSPoint) -> Void) {
+    func trackDrag(from start: NSPoint, _ moved: (NSPoint) -> Void) {
         guard let window else { return }
-        var (last, first): (NSEvent?, NSPoint?) = (nil, nil)
+        var last: NSEvent?
         NSEvent.startPeriodicEvents(afterDelay: 0.2, withPeriod: 0.05)
         defer { NSEvent.stopPeriodicEvents() }
         while let event = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]), event.type != .leftMouseUp {
             if event.type == .leftMouseDragged { last = event }
             guard let last else { continue }
-            let start = first ?? last.locationInWindow
-            first = start
             guard hypot(last.locationInWindow.x - start.x, last.locationInWindow.y - start.y) > 2 || event.type == .periodic else { continue }
             autoscroll(with: last)
             moved(convert(last.locationInWindow, from: nil))
