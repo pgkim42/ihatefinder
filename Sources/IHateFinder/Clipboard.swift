@@ -86,8 +86,8 @@ final class FileClipboard {
     /// Drops moved sources from the cut it was pasted from; a newer clipboard is left alone.
     func consume(_ moved: [URL], from contents: Contents) {
         guard contents.isCut, cut?.changeCount == contents.changeCount, pasteboard.changeCount == contents.changeCount else { return }
-        let gone = Set(moved.map(\.standardizedFileURL))
-        let remaining = contents.urls.filter { !gone.contains($0) }
+        let gone = Set(moved.map(\.standardizedFileURL.path))
+        let remaining = contents.urls.filter { !FileOperation.isInside($0, gone) }
         guard remaining.count != contents.urls.count else { return }
         if remaining.isEmpty {
             pasteboard.clearContents()

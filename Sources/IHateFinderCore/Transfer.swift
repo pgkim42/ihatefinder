@@ -6,9 +6,9 @@ extension FileOps {
         if move, target.standardizedFileURL == source.standardizedFileURL {
             return [.done(source, to: source, undo: [])]
         }
-        // A case-only rename sees the source itself at the target on case-insensitive volumes.
-        let sameItem = move && FileID(source).map { $0 == FileID(target) } == true
-        guard exists(target), !sameItem else { return [try put(source, at: target, move: move, replace: false, job: job)] }
+        guard exists(target), !move || !sameEntry(source, target) else {
+            return [try put(source, at: target, move: move, replace: false, job: job)]
+        }
         // An item copied into its own folder, even through a link, can only be a duplicate.
         let folders = [source, target].map { $0.deletingLastPathComponent().resolvingSymlinksInPath().path }
         let choice = !move && folders[0] == folders[1] ? .keepBoth : resolve(source, target)
@@ -25,6 +25,14 @@ extension FileOps {
         case .merge:
             return try merge(source, into: target, move: move, job: job, resolve: resolve)
         }
+    }
+
+    /// Hard links share a file ID, but only a case-only rename refers to the same directory entry.
+    private func sameEntry(_ source: URL, _ target: URL) -> Bool {
+        guard let id = FileID(source), id == FileID(target),
+              let parent = FileID(source.deletingLastPathComponent()), parent == FileID(target.deletingLastPathComponent()),
+              let name = try? source.resourceValues(forKeys: [.nameKey]).name else { return false }
+        return name == (try? target.resourceValues(forKeys: [.nameKey]).name)
     }
 
     /// Whether what is in one item can be put into the other: both are folders, and neither is a link or a package.

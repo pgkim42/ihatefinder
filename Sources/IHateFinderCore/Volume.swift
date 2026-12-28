@@ -73,7 +73,7 @@ extension FileOps {
         for path in [copy.path] + inside where !(path as NSString).lastPathComponent.hasPrefix("._") {
             let sidecar = (path as NSString).deletingLastPathComponent + "/._" + (path as NSString).lastPathComponent
             guard isSidecar(sidecar) else { continue }
-            let said = Self.attributes(of: path)
+            guard let said = try? Self.attributes(of: path) else { continue }
             let isMarked = said.contains("com.apple.quarantine") && (isProgram || Self.canRun(String(path.dropFirst(copy.path.count))))
             if !isMarked, said.isSubset(of: Self.passingAttributes) { unlink(sidecar) }
         }
@@ -95,11 +95,16 @@ extension FileOps {
         "com.apple.lastuseddate#PS", "com.apple.macl",
     ]
 
-    static func attributes(of path: String) -> Set<String> {
+    static func attributes(of path: String) throws -> Set<String> {
         let size = listxattr(path, nil, 0, XATTR_NOFOLLOW)
-        guard size > 0 else { return [] }
+        guard size >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        if size == 0 { return [] }
         var names = [UInt8](repeating: 0, count: size)
         let length = names.withUnsafeMutableBytes { listxattr(path, $0.bindMemory(to: CChar.self).baseAddress, size, XATTR_NOFOLLOW) }
-        return Set(names.prefix(max(0, length)).split(separator: 0).compactMap { String(bytes: $0, encoding: .utf8) })
+        guard length == size else { throw POSIXError(.EIO) }
+        return try Set(names.split(separator: 0).map {
+            guard let name = String(bytes: $0, encoding: .utf8) else { throw POSIXError(.EILSEQ) }
+            return name
+        })
     }
 }
