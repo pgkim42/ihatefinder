@@ -20,7 +20,10 @@ struct FolderWalk: Sendable {
             while let folder = queue.next(unless: job) {
                 var found: [String] = []
                 do {
-                    let items = try Self.read(folder).filter { includeHidden || !$0.name.hasPrefix(".") }
+                    let items = try Self.read(folder).filter { item in
+                        guard item.name.hasPrefix(".") else { return true }
+                        return includeHidden && !(item.isFolder && Stage.isStage(at: folder + "/" + item.name))
+                    }
                     visit(folder, items)
                     found = items.filter(\.isFolder).map { folder == "/" ? "/" + $0.name : folder + "/" + $0.name }.filter(enters)
                 } catch {
@@ -35,8 +38,7 @@ struct FolderWalk: Sendable {
         // The data volume shows the same folders as the root.
         guard folder != "/System/Volumes/Data" else { return false }
         if !includeHidden, let info = try? Stat(folder).raw, info.st_flags & UInt32(UF_HIDDEN) != 0 { return false }
-        // Asking the system is slow, and packages have an extension.
-        guard !entersPackages, (folder as NSString).lastPathComponent.contains(".") else { return true }
+        guard !entersPackages else { return true }
         return (try? URL(fileURLWithPath: folder, isDirectory: true).resourceValues(forKeys: [.isPackageKey]).isPackage) != true
     }
 

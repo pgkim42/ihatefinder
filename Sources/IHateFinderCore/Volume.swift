@@ -32,11 +32,21 @@ struct Volume {
     }
 }
 
+/// Only the regular file belongs to Finder. A directory or link of the same name can hold user data.
+func isFinderStore(_ name: String, in folder: String) -> Bool {
+    guard name == ".DS_Store", let info = try? Stat(folder + "/" + name) else { return false }
+    return info.raw.st_mode & S_IFMT == S_IFREG
+}
+
 extension FileOps {
     /// The names in a folder, with those that begin with `._`. Foundation never mentions them, although they are items like any other,
     /// except where the system keeps something about another item in them.
     func names(in folder: URL) throws -> [String] {
         try FolderWalk.read(folder.path).map(\.name).filter { !($0.hasPrefix("._") && isSidecar(folder.path + "/" + $0)) }
+    }
+
+    func userNames(in folder: URL) throws -> [String] {
+        try names(in: folder).filter { !isFinderStore($0, in: folder.path) }
     }
 
     /// Moves an item within its disk under a composed name.
@@ -45,6 +55,7 @@ extension FileOps {
             try FileManager.default.moveItem(at: source, to: target)
             return target
         }
+        trashOrigins.forget(source)
         compose(target)
     }
 

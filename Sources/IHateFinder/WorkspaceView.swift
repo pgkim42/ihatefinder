@@ -152,7 +152,7 @@ extension BrowserWindowController {
         inspectorButton.isEnabled = canShowInspector
         guard inspector.isHidden == visible else { return }
         inspector.isHidden = !visible
-        inspector.update(visible ? focused.selection : [])
+        inspector.update(visible ? focused.selection : [], revision: focused.session.revision)
     }
 
     /// Everything the context menus have, for whoever looks for it here.

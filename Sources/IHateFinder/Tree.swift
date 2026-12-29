@@ -65,8 +65,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     var onDrop: ((SidebarDrop) -> Void)?
     var includeHidden = false { didSet { if includeHidden != oldValue { refresh() } } }
     private(set) var sections: [TreeNode] = []
-    /// A folder the tree is opening down to.
-    private var target: URL?
+    /// The folder being revealed and the branch whose reading can continue that reveal.
+    private var reveal: (url: URL, node: TreeNode)?
     /// Where the free space is shown for.
     private var storage = URL(fileURLWithPath: "/")
     private var expanded = Set<String>()
@@ -95,7 +95,10 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outline.delegate = self
         outline.target = self
         outline.action = #selector(clicked)
-        outline.onOpen = { [weak self] in self?.openSelected() }
+        outline.onOpen = { [weak self] in
+            guard let self else { return }
+            openFolder(at: outline.selectedRow)
+        }
         outline.hasNews = { [weak self] in self?.drag.hasNews() == true }
         outline.registerForDraggedTypes(DragReader.types + [Self.favoriteType])
         let scroll = NSScrollView()
@@ -154,10 +157,23 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             }))
         }
         guard next.map(\.key) != sections.map(\.key) || !next.flatMap(\.shown).elementsEqual(old, by: ===) else { return }
-        sections = next
-        outline.reloadData()
-        sections.forEach { outline.expandItem($0) }
-        sections.forEach(restoreExpansion)
+        reloadPreservingContext {
+            sections = next
+            outline.reloadData()
+            sections.forEach { outline.expandItem($0) }
+            sections.forEach(restoreExpansion)
+        }
+    }
+
+    /// Keep the selected folder, not its old row number, and reroute an interrupted reveal.
+    private func reloadPreservingContext(_ reload: () -> Void) {
+        let selected = outline.item(atRow: outline.selectedRow)
+        reload()
+        if let selected {
+            let row = outline.row(forItem: selected)
+            if row < 0 { outline.deselectAll(nil) } else { outline.selectRowIndexes([row], byExtendingSelection: false) }
+        }
+        if let reveal, outline.row(forItem: reveal.node) < 0 { show(reveal.url) }
     }
 
     /// Rereads open folders now, and closed ones when they are opened the next time.
@@ -198,21 +214,24 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
 
     /// Opens the tree down to a folder, from the place nearest to it, and brings it into view.
     func show(_ url: URL) {
-        let isAbove = { (node: TreeNode) in node.url.map { Self.contains($0, url) } == true }
+        reveal = nil
+        let target = url.standardizedFileURL
+        let isAbove = { (node: TreeNode) in node.url.map { Self.contains($0, target) } == true }
         guard let start = sections.flatMap(\.shown).filter(isAbove).max(by: { ($0.url?.path.count ?? 0) < ($1.url?.path.count ?? 0) }) else { return }
-        target = url.standardizedFileURL
-        approach(from: start)
+        approach(target, from: start)
     }
 
     /// Goes on from a folder whose subfolders have been read. The next ones may have to be read first.
-    private func approach(from node: TreeNode) {
-        guard let target else { return }
+    private func approach(_ target: URL, from node: TreeNode) {
         if node.url?.path != target.path {
             outline.expandItem(node)
-            guard case .read(let folders) = node.children else { return }
-            if let next = folders.first(where: { $0.url.map { Self.contains($0, target) } == true }) { return approach(from: next) }
+            guard case .read(let folders) = node.children else {
+                reveal = (target, node)
+                return
+            }
+            if let next = folders.first(where: { $0.url.map { Self.contains($0, target) } == true }) { return approach(target, from: next) }
         }
-        self.target = nil
+        reveal = nil
         let row = outline.row(forItem: node)
         guard row >= 0 else { return }
         outline.selectRowIndexes([row], byExtendingSelection: false)
@@ -223,31 +242,33 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         url.path == folder.path || url.path.hasPrefix(folder.path == "/" ? "/" : folder.path + "/")
     }
 
-    private func openSelected() {
-        if let url = (outline.item(atRow: outline.selectedRow) as? TreeNode)?.url { onNavigate?(url) }
+    private func openFolder(at row: Int) {
+        guard let url = (outline.item(atRow: row) as? TreeNode)?.url else { return }
+        reveal = nil
+        onNavigate?(url)
     }
 
     @objc private func ejectClicked(_ sender: NSButton) {
         if let url = (outline.item(atRow: outline.row(for: sender)) as? TreeNode)?.url { onEject?(url) }
     }
 
-    @objc private func clicked() {
-        if let url = (outline.item(atRow: outline.clickedRow) as? TreeNode)?.url { onNavigate?(url) }
-    }
+    @objc private func clicked() { openFolder(at: outline.clickedRow) }
 
     private func load(_ node: TreeNode) {
         guard let url = node.url else { return }
         node.token += 1
         let (token, hidden, loader) = (node.token, includeHidden, loader)
         background({ try loader(url, hidden) }, then: { [weak self] result in
-            guard let self, node.token == token, hidden == self.includeHidden else { return }
+            guard let self, node.token == token, hidden == self.includeHidden, outline.row(forItem: node) >= 0 else { return }
             switch result {
             case .success(let folders): show(folders, in: node)
             case .failure(let error):
-                node.children = .read([TreeNode("\(url.path): \(error.localizedDescription)", .note(error: true), key: node.key + "\u{0}error")])
-                outline.reloadItem(node, reloadChildren: true)
+                reloadPreservingContext {
+                    node.children = .read([TreeNode("\(url.path): \(error.localizedDescription)", .note(error: true), key: node.key + "\u{0}error")])
+                    outline.reloadItem(node, reloadChildren: true)
+                }
             }
-            if let target, Self.contains(url, target) { approach(from: node) }
+            if let reveal, reveal.node === node { approach(reveal.url, from: node) }
         })
     }
 
@@ -261,10 +282,12 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             return TreeNode(folder.url.lastPathComponent, .folder(folder.url, symbol: "folder", role: .folder, expandable: folder.expandable), key: key)
         }
         let isSame = !before.isEmpty && after.elementsEqual(before, by: ===)
-        node.children = .read(after)
         if !isSame {
-            outline.reloadItem(node, reloadChildren: true)
-            restoreExpansion(node)
+            reloadPreservingContext {
+                node.children = .read(after)
+                outline.reloadItem(node, reloadChildren: true)
+                restoreExpansion(node)
+            }
         }
         after.filter { known[$0.key] === $0 }.forEach(reread)
     }

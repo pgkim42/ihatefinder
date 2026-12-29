@@ -1,26 +1,45 @@
 import Foundation
 
+/// Shared by all tabs for this run. Some Trash folders have no records of their own, and Undo only keeps fifty operations.
+final class TrashOrigins: @unchecked Sendable {
+    private let lock = NSLock()
+    private var records: [String: (id: FileID, origin: URL)] = [:]
+
+    func remember(_ url: URL, from origin: URL) {
+        let id = FileID(url)
+        lock.withLock { records[url.path] = id.map { ($0, origin) } }
+    }
+
+    func origin(of item: Mark) -> URL? {
+        guard let record = lock.withLock({ records[item.url.path] }), record.id == item.id else { return nil }
+        return record.origin
+    }
+
+    func forget(_ url: URL) {
+        lock.withLock { records[url.path] = nil }
+    }
+}
+
 /// Putting trashed items back where they came from.
 extension FileOps {
     /// Moves items out of the Trash to where they were, making folders that are gone. `known` places come first: the system
     /// writes its own record a moment after an item was trashed. Goes on after a failure, since the items do not depend on each other.
     public func putBack(_ items: [URL], known: [UndoStep] = [], job: FileJob, resolve: Resolve) -> [Outcome] {
         var records: [URL: [String: String]] = [:]
-        return items.enumerated().flatMap { index, item -> [Outcome] in
+        return items.map(Mark.init).enumerated().flatMap { index, mark -> [Outcome] in
+            let item = mark.url
             guard !job.isCancelled else { return [.unprocessed(item)] }
             job.start(item, item: index, of: items.count)
             return attemptAll(item) {
-                let (bin, name) = (item.deletingLastPathComponent(), item.lastPathComponent.precomposedStringWithCanonicalMapping)
-                let places = records[bin] ?? Self.places(in: bin)
-                records[bin] = places
-                guard let target = Self.place(of: item, known) ?? places[name].map(Self.volume(of: bin).appendingPathComponent).map(Stage.home) else {
+                guard let target = Self.place(of: mark, known) ?? trashOrigins.origin(of: mark) ?? Self.recordedPlace(of: item, in: &records) else {
                     return [.skipped(item, reason: "‘\(item.lastPathComponent)’: 원래 위치 기록이 없습니다. 잘라두기나 드래그로 원하는 폴더에 꺼내십시오.")]
                 }
-                guard exists(item) else { throw Problem("원본 항목이 없습니다.") }
+                // The system record is keyed by name and may still refer to an item no longer here.
+                guard mark.isCurrent else { throw Problem("휴지통에서 선택한 항목이 바뀌어 되돌려 놓지 않았습니다.") }
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                // Only the system can put something into the Trash, so undoing does not simply move it there.
+                // Only the top-level item goes through the system Trash. A merge must put children back inside their folder.
                 return try place(item, at: target, move: true, job: job, resolve: resolve).map { outcome in
-                    guard case let .done(source, place, steps, warning) = outcome else { return outcome }
+                    guard case let .done(source, place, steps, warning) = outcome, source == item else { return outcome }
                     let undo = steps.map { $0.mark.url == place ? .trash($0.mark, ifEmpty: isEmptyFolder(place)) : $0 }
                     return .done(source, to: place, undo: undo, warning: warning)
                 }
@@ -29,14 +48,23 @@ extension FileOps {
     }
 
     /// Where an operation of this session took the item from. Something else can have its name in the Trash by now.
-    private static func place(of item: URL, _ steps: [UndoStep]) -> URL? {
-        let id = FileID(item)
-        return steps.compactMap { step -> (Mark, URL)? in
+    private static func place(of item: Mark, _ steps: [UndoStep]) -> URL? {
+        guard let id = item.id else { return nil }
+        for step in steps.reversed() {
             switch step {
-            case .trash: nil
-            case let .move(mark, back), let .restore(_, mark, back): (mark, back)
+            case .trash: continue
+            case let .move(mark, back), let .restore(_, mark, back):
+                if mark.url.path == item.url.path, mark.id == id { return back }
             }
-        }.last { $0.0.url.path == item.path && $0.0.id != nil && $0.0.id == id }?.1
+        }
+        return nil
+    }
+
+    private static func recordedPlace(of item: URL, in records: inout [URL: [String: String]]) -> URL? {
+        let bin = item.deletingLastPathComponent()
+        if records[bin] == nil { records[bin] = places(in: bin) }
+        let name = item.lastPathComponent.precomposedStringWithCanonicalMapping
+        return records[bin]?[name].map(volume(of: bin).appendingPathComponent).map(Stage.home)
     }
 
     /// Where the items of a Trash folder were, by name, relative to their disk.

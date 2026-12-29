@@ -41,7 +41,8 @@ final class DragReader {
         sequence = info.draggingSequenceNumber
         (local, links) = ([:], [:])
         let board = info.draggingPasteboard
-        urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        urls = files.allSatisfy(\.isLocalFile) ? files : []
         paths = Set(urls.map(\.standardizedFileURL.path))
         promised = urls.isEmpty ? board.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? [] : []
     }
@@ -132,54 +133,109 @@ extension BrowserWindowController {
 
     /// The other app writes into a hidden folder, so that a name in use is noticed and asked about like in any copy.
     func collect(_ promises: [NSFilePromiseReceiver], into folder: URL) {
-        let stage: URL
+        let arrival: Arrival
+        let destination: FileID
         do {
-            stage = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true)
+            guard let identity = FileID(folder.resolvingSymlinksInPath()) else { throw CocoaError(.fileNoSuchFile) }
+            destination = identity
+            arrival = try Arrival(near: folder)
         } catch {
             return alert("‘\(focused.session.ops.name(of: folder))’에 받을 자리를 만들지 못했습니다.\n\(error.localizedDescription)")
         }
-        let (arrival, queue) = (Arrival(), OperationQueue())
-        for promise in promises {
-            promise.receivePromisedFiles(atDestination: stage, options: [:], operationQueue: queue) { @Sendable in arrival.add($0, $1) }
-        }
-        // Some apps say each type once, however many files of it they write. The names are there only now.
-        let count = promises.map { max(1, $0.fileTypes.count, $0.fileNames.count) }.reduce(0, +)
-        arrival.expect(count)
+        let count = arrival.receive(promises)
         let operation = FileOperation("항목 \(count)개 받기 → \(focused.session.ops.name(of: folder))", undo: "받기") { ops, job, questions in
             let (urls, failures) = arrival.wait(for: job)
-            let outcomes = ops.transfer(urls, to: folder, move: false, job: job, resolve: questions.resolve)
-            loosen(stage)
-            try? FileManager.default.removeItem(at: stage)
-            return outcomes + failures
+            guard !job.isCancelled else {
+                arrival.abandon()
+                guard let first = urls.first else { return failures }
+                return [.cancelled(first)] + urls.dropFirst().map(Outcome.unprocessed) + failures
+            }
+            defer { arrival.discard() }
+            if let first = urls.first, FileID(folder.resolvingSymlinksInPath()) != destination {
+                return failures + [.failed(first, Problem("파일을 받는 동안 대상 폴더가 바뀌었습니다."))] + urls.dropFirst().map(Outcome.unprocessed)
+            }
+            return ops.transfer(urls, to: folder, move: false, job: job, resolve: questions.resolve) + failures
         }
         (operation.destination, operation.selectsResults) = (folder, true)
-        run(operation)
+        operation.drop = arrival.abandon
+        if !run(operation) { arrival.abandon() }
     }
 }
 
 /// Files that another app is still writing.
 private final class Arrival: @unchecked Sendable {
+    private let stage: URL
+    private let incoming: URL
+    private let queue = OperationQueue()
     private let changed = NSCondition()
     private var expected = 0
+    private var received = 0
+    private var abandoned = false
     private var urls: [URL] = []
     private var failures: [Outcome] = []
 
-    /// How many there will be. To be said before anyone waits for them.
-    func expect(_ count: Int) { changed.withLock { expected = count } }
-
-    func add(_ url: URL, _ error: Error?) {
-        changed.withLock {
-            if let error { failures.append(.failed(url, Problem(error))) } else { urls.append(url) }
-            changed.broadcast()
+    init(near folder: URL) throws {
+        stage = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true)
+        incoming = stage.appendingPathComponent("incoming", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: false)
+        } catch {
+            discard()
+            throw error
         }
+    }
+
+    @MainActor
+    func receive(_ promises: [NSFilePromiseReceiver]) -> Int {
+        for promise in promises {
+            promise.receivePromisedFiles(atDestination: incoming, options: [:], operationQueue: queue) { @Sendable in self.add($0, $1) }
+        }
+        // Some apps say each type once, however many files of it they write. The names are there only now.
+        let count = promises.map { max(1, $0.fileTypes.count, $0.fileNames.count) }.reduce(0, +)
+        changed.withLock { expected = count }
+        return count
+    }
+
+    private func add(_ url: URL, _ error: Error?) {
+        let saved = changed.withLock({ abandoned }) ? nil : Result {
+            if let error { throw error }
+            // AppKit needs a shared inbox. Preserve each result while its reader can still see the delivered contents.
+            let holding = stage.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: holding, withIntermediateDirectories: false)
+            let copy = holding.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.copyItem(at: url, to: copy)
+            return copy
+        }
+        let discard = changed.withLock {
+            received += 1
+            if case .success(let copy) = saved { urls.append(copy) }
+            if case .failure(let problem) = saved { failures.append(.failed(url, Problem(problem))) }
+            changed.broadcast()
+            return abandoned && received == expected
+        }
+        if discard { queue.addBarrierBlock { self.discard() } }
     }
 
     /// Waits for all of them, or until someone cancels. A download can take as long as it likes.
     func wait(for job: FileJob) -> ([URL], [Outcome]) {
         changed.withLock {
-            while !job.isCancelled, urls.count + failures.count < expected { changed.wait(until: Date(timeIntervalSinceNow: 0.2)) }
-            return (urls.sorted { $0.path < $1.path }, failures)
+            while !job.isCancelled, received < expected { changed.wait(until: Date(timeIntervalSinceNow: 0.2)) }
+            return (urls.sorted { $0.lastPathComponent < $1.lastPathComponent }, failures)
         }
+    }
+
+    /// Writers may still need the inbox after a drop has been cancelled.
+    func abandon() {
+        let finished = changed.withLock {
+            abandoned = true
+            return received >= expected
+        }
+        if finished { queue.addBarrierBlock { self.discard() } }
+    }
+
+    func discard() {
+        loosen(stage)
+        try? FileManager.default.removeItem(at: stage)
     }
 }
 

@@ -79,7 +79,10 @@ public struct SpotlightQuery: Equatable, Sendable {
     /// The query in Spotlight's language; nil when nothing was asked for.
     var expression: String? {
         let words = text.split(whereSeparator: \.isWhitespace).map { word in
-            let literal = word.reduce(into: "") { $0 += ["\\", "\"", "*", "?"].contains($1) ? "\\\($1)" : String($1) }
+            let literal = word.unicodeScalars.reduce(into: "") { result, scalar in
+                if ["\\", "\"", "*", "?"].contains(scalar) { result.append("\\") }
+                result.unicodeScalars.append(scalar)
+            }
             let name = "kMDItemFSName == \"*\(literal)*\"cd || kMDItemDisplayName == \"*\(literal)*\"cd"
             return "(\(name)" + (namesOnly ? ")" : " || kMDItemTextContent == \"\(literal)*\"cdw)")
         }
@@ -134,9 +137,16 @@ extension FileOps {
                           job: FileJob) throws -> (entries: [FileEntry], issues: [String]) {
         try job.check()
         guard let expression = query.expression else { return ([], []) }
-        let found = try spotlight(expression, query.isInside ? folder : nil, Self.spotlightLimit)
+        let scope = query.isInside ? folder.resolvingSymlinksInPath() : nil
+        let found = try spotlight(expression, scope, Self.spotlightLimit)
         try job.check()
-        let entries = found.compactMap { try? FileEntry($0, includeHidden: includeHidden) }
+        let prefix = scope.map { $0.path == "/" ? "/" : $0.path + "/" }
+        var known = Set<String>()
+        let entries = found.compactMap { url -> FileEntry? in
+            let item = url.standardizedFileURL
+            guard prefix.map(item.path.hasPrefix) ?? true, known.insert(item.path).inserted, !Stage.contains(item) else { return nil }
+            return try? FileEntry(item, includeHidden: includeHidden)
+        }
         let limited = found.count >= Self.spotlightLimit
         return (entries.sorted(by: sort), limited ? ["결과가 많아 \(Self.spotlightLimit)개까지만 표시합니다. 낱말이나 조건을 더하십시오."] : [])
     }

@@ -17,10 +17,11 @@ extension FileTableView {
         for (index, key) in wanted.enumerated() {
             let title = SortColumn(rawValue: key).map { Self.title($0, inTrash: inTrash) } ?? "원래 위치"
             let current = column(withIdentifier: .init(key))
-            if current < 0 { addTableColumn(makeColumn(key, width: settings.widths[key])) }
+            if current < 0 { addTableColumn(makeColumn(key)) }
             let column = tableColumns[current < 0 ? numberOfColumns - 1 : current]
             column.headerCell.stringValue = title
-            if let width = settings.widths[key], key != SortColumn.name.rawValue, column.width != width { column.width = width }
+            let width = settings.widths[key] ?? Self.widths[key] ?? 120
+            if key != SortColumn.name.rawValue, key != Self.location, column.width != width { column.width = width }
             moveColumn(current < 0 ? numberOfColumns - 1 : self.column(withIdentifier: .init(key)), toColumn: index)
         }
         fitColumns(to: enclosingScrollView?.contentSize.width ?? 0)
@@ -33,7 +34,7 @@ extension FileTableView {
         SortColumn.kind.rawValue: 140, SortColumn.size.rawValue: 88, location: 154,
     ]
 
-    private func makeColumn(_ key: String, width: Double?) -> NSTableColumn {
+    private func makeColumn(_ key: String) -> NSTableColumn {
         let column = NSTableColumn(identifier: .init(key))
         let isName = key == SortColumn.name.rawValue
         let header = StudioHeaderCell(textCell: "")
@@ -41,7 +42,7 @@ extension FileTableView {
         // Names begin with an icon.
         if isName { header.inset = 14 }
         column.headerCell = header
-        column.width = width.flatMap { isName ? nil : $0 } ?? Self.widths[key] ?? 120
+        column.width = Self.widths[key] ?? 120
         column.minWidth = isName ? 148 : 56
         column.resizingMask = isName ? [.autoresizingMask, .userResizingMask] : .userResizingMask
         column.sortDescriptorPrototype = NSSortDescriptor(key: key, ascending: SortColumn(rawValue: key)?.startsAscending ?? true)
@@ -196,17 +197,19 @@ extension FilePaneController {
     func countFolders() {
         guard settings.current.showsFolderSizes else {
             sizes.clear()
-            return session.setSums([:])
+            return sizesChanged()
         }
-        guard !rows.isEmpty else { return sizes.stop() }
-        sizes.count(rows.filter { $0.size == nil && !$0.isLink && ($0.isDirectory || $0.isPackage) }.map(\.url))
+        let folders = rows.filter { $0.size == nil && !$0.isLink && ($0.isDirectory || $0.isPackage) }
+        sizes.count(folders, in: isSearching ? session.entries + rows : session.entries)
     }
 
     func sizesChanged() {
         showSizes()
         // Folders change places once, when all of them are known, and not under someone's hands with every sum.
-        guard sizes.isDone, sizes.sums != session.sums else { return }
-        session.setSums(sizes.sums)
+        guard sizes.isDone else { return }
+        let sums = sizes.sums
+        guard sums != session.sums else { return }
+        session.setSums(sums)
         if isSearching, session.sort.column == .size, !sortsByFolder { sortResults() }
         updateStatus()
     }
@@ -225,41 +228,47 @@ extension FilePaneController {
 @MainActor
 final class FolderSizes {
     private let onChange: () -> Void
-    private(set) var sums: [URL: Int64] = [:]
-    private var waiting: [URL] = []
-    private var job: FileJob?
+    private var measured: [URL: (entry: FileEntry, bytes: Int64)] = [:]
+    private var waiting: [FileEntry] = []
+    private var active: (entry: FileEntry, job: FileJob)?
 
     init(onChange: @escaping () -> Void) {
         self.onChange = onChange
     }
 
-    subscript(url: URL) -> Int64? { sums[url] }
-    var isDone: Bool { job == nil && waiting.isEmpty }
+    subscript(url: URL) -> Int64? { measured[url]?.bytes }
+    var sums: [URL: Int64] { measured.mapValues(\.bytes) }
+    var isDone: Bool { active == nil && waiting.isEmpty }
 
     func clear() {
         stop()
-        sums = [:]
+        measured = [:]
     }
 
     func stop() {
-        job?.cancel()
-        (job, waiting) = (nil, [])
+        active?.job.cancel()
+        (active, waiting) = (nil, [])
     }
 
-    func count(_ folders: [URL]) {
-        waiting = folders.filter { sums[$0] == nil }
-        if job == nil { next() }
+    func count(_ folders: [FileEntry], in entries: [FileEntry]) {
+        // A filter only changes what to count, not which measurements are still current.
+        var current: [URL: FileEntry] = [:]
+        for entry in entries where measured[entry.url] != nil || active?.entry.url == entry.url { current[entry.url] = entry }
+        measured = measured.filter { current[$0.key] == $0.value.entry }
+        if let active, folders.isEmpty || current[active.entry.url] != active.entry { stop() }
+        waiting = folders.filter { measured[$0.url] == nil && $0.url != active?.entry.url }
+        if active == nil { next() }
     }
 
     private func next() {
         guard let folder = waiting.first else { return onChange() }
         waiting.removeFirst()
         let job = FileJob()
-        self.job = job
-        background(on: .global(qos: .utility), { try measure([folder], job: job).bytes }, then: { [weak self] result in
-            guard let self, self.job === job else { return }
-            self.job = nil
-            if case .success(let bytes) = result { sums[folder] = bytes }
+        active = (folder, job)
+        background(on: .global(qos: .utility), { try measure([folder.url], job: job).bytes }, then: { [weak self] result in
+            guard let self, self.active?.job === job else { return }
+            self.active = nil
+            if case .success(let bytes) = result { measured[folder.url] = (folder, bytes) }
             onChange()
             next()
         })

@@ -28,6 +28,7 @@ public struct FileOps: Sendable {
     /// Same-volume copies use an APFS clone when true.
     public var clone: Bool
     public var stages = StageLog()
+    let trashOrigins = TrashOrigins()
     var copy: @Sendable (URL, URL, Bool, FileJob) throws -> Void = { try nativeCopy($0, $1, clone: $2, job: $3) }
 
     public init(trash: @escaping @Sendable (URL) throws -> URL = FileOps.systemTrash,
@@ -59,16 +60,19 @@ public struct FileOps: Sendable {
 
     /// A folder's items. As in Finder, Applications includes the apps macOS keeps apart, and the Trash includes that of other disks and of clouds.
     public func list(_ folder: URL, includeHidden: Bool) throws -> [FileEntry] {
+        try Stage.check(folder)
         // Asking every file about iCloud is only worth it where iCloud is.
         let inCloud = (try? folder.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
         let read = { (place: URL) in try read(place, includeHidden: includeHidden, inCloud: inCloud) }
+        let isTrash = folder.path == trashFolder.path
+        if isTrash { try checkHomeTrash() }
         var entries = try read(folder)
         if let system = Self.systemApplications(for: folder) {
             let names = Set(entries.map(\.name))
             entries += try read(system).filter { !names.contains($0.name) }
         }
         // A disk from another Mac may keep its Trash to itself.
-        if folder.path == trashFolder.path { entries += otherTrashes().flatMap { (try? read($0)) ?? [] } }
+        if isTrash { entries += otherTrashFolders.flatMap { (try? read($0)) ?? [] } }
         return entries
     }
 
@@ -78,6 +82,7 @@ public struct FileOps: Sendable {
         let unmentioned = includeHidden ? try names(in: place).filter { $0.hasPrefix("._") }.map(place.appendingPathComponent) : []
         let items = try FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: keys) + unmentioned
         let entries = items.compactMap { item -> FileEntry? in
+            if Stage.isStage(at: item.path) { return nil }
             do {
                 return try FileEntry(item, includeHidden: includeHidden, inCloud: inCloud, in: standard)
             } catch {
@@ -97,11 +102,16 @@ public struct FileOps: Sendable {
         return URL(fileURLWithPath: "/System" + folder.path, isDirectory: true)
     }
 
-    /// Whether an item is a Trash folder or lies in one. Its path alone tells.
+    /// A backup can have a .Trashes or CloudStorage folder of its own.
     public func isInTrash(_ url: URL) -> Bool {
-        if url.path == trashFolder.path || url.path.hasPrefix(trashFolder.path + "/") { return true }
-        let parts = url.pathComponents
-        return parts.contains(".Trashes") || parts.indices.contains { parts[$0] == ".Trash" && Self.isCloud(parts[..<$0]) }
+        let path = url.path
+        if path == trashFolder.path || path.hasPrefix(trashFolder.path + "/") { return true }
+        guard path.contains("/.Trash"), url.pathComponents.contains(where: { $0 == ".Trashes" || $0 == ".Trash" }) else { return false }
+        let standard = url.standardizedFileURL.path
+        return ([trashFolder] + otherTrashFolders).contains { folder in
+            let root = folder.standardizedFileURL.path
+            return standard == root || standard.hasPrefix(root + "/")
+        }
     }
 
     /// `새 폴더` or `새 텍스트 문서.txt`, numbered from (2) when taken.
@@ -118,16 +128,19 @@ public struct FileOps: Sendable {
     /// A copy of a file or folder someone keeps as a template.
     public func create(from template: URL, in parent: URL, job: FileJob) -> Outcome {
         attempt(parent) {
+            guard !Stage.protects(template) else { throw Stage.unavailable }
+            guard try !isInside(parent, template) else { throw Problem("폴더를 그 안으로 복사할 수 없습니다.") }
             let target = freeName(template.lastPathComponent, in: parent, from: 2, isFolder: isPlainFolder(template))
-            let outcome = try put(template, at: target, move: false, replace: false, job: job)
+            let outcome = try put(template, at: target, move: false, job: job)
             guard case let .done(_, _, steps, warning) = outcome else { return outcome }
             return .done(parent, to: target, undo: steps, warning: warning)
         }
     }
 
     private func make(_ name: String, in parent: URL, _ body: (URL) throws -> Void) -> Outcome {
-        let url = freeName(name, in: parent, from: 2)
-        return attempt(parent) {
+        attempt(parent) {
+            try Stage.check(parent)
+            let url = freeName(name, in: parent, from: 2)
             try body(url)
             compose(url)
             tidy(url)
@@ -135,41 +148,9 @@ public struct FileOps: Sendable {
         }
     }
 
-    /// Copies or moves each item into `folder`. Goes on after a failure, unless nothing else can work either.
-    /// Merging folders reports what was in them as well, before the folder itself.
-    public func transfer(_ items: [URL], to folder: URL, move: Bool, job: FileJob, resolve: Resolve) -> [Outcome] {
-        // Someone who takes everything in a folder to one of its folders means everything else.
-        let others = items.count > 1 ? items.filter { $0.path != folder.path } : items
-        let urls = move ? Self.outermost(others) : others
-        let copies = urls.filter { !move || !sameVolume($0, folder) }
-        let isInstant = clone && copies.allSatisfy { sameVolume($0, folder) } && Volume(folder).clones
-        // Adding up takes a moment, so only for bytes that have to travel.
-        if !isInstant, !copies.isEmpty, let sum = try? measure(copies, job: job) {
-            job.expect(sum.bytes)
-            if let problem = lackOfRoom(for: sum, copies, in: folder) { return urls.enumerated().map { $0 == 0 ? .failed($1, problem) : .unprocessed($1) } }
-        }
-        return each(urls) { index, url in
-            job.start(url, item: index, of: urls.count)
-            try job.check()
-            guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
-            guard isFolder(folder) else { throw Problem("대상 폴더가 없습니다: \(folder.path)", endsAll: true) }
-            guard try !isInside(folder, url) else { throw Problem("폴더를 그 안으로 옮길 수 없습니다.") }
-            return try place(url, at: folder.appendingPathComponent(url.lastPathComponent), move: move, job: job, resolve: resolve)
-        }
-    }
-
-    /// Why the items cannot fit, when that is certain: sparse and iCloud files say little about the room they need,
-    /// and what is there already may stay as it is.
-    private func lackOfRoom(for sum: Totals, _ items: [URL], in folder: URL) -> Problem? {
-        let free = freeSpace(folder)
-        guard sum.bytes > free, sum.allocated > sum.bytes / 10 * 9,
-              !items.contains(where: { exists(folder.appendingPathComponent($0.lastPathComponent)) }) else { return nil }
-        let text = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-        return Problem("디스크 공간이 부족해 시작하지 않았습니다. 필요한 공간 \(text(sum.bytes)), 남은 공간 \(text(free))", endsAll: true)
-    }
-
     /// Moves items into a new folder next to them.
     public func group(_ urls: [URL], in parent: URL, job: FileJob) -> [Outcome] {
+        guard !job.isCancelled else { return [.cancelled(parent)] }
         let made = create(folder: true, in: parent)
         guard let folder = made.destination else { return [made] }
         return [made] + transfer(urls, to: folder, move: true, job: job, resolve: { _, _ in .keepBoth })
@@ -178,6 +159,7 @@ public struct FileOps: Sendable {
     /// Makes a symbolic link next to each item, which opens the item from wherever the link is taken.
     public func link(_ urls: [URL]) -> [Outcome] {
         each(urls) { _, url in
+            guard !Stage.protects(url) else { throw Stage.unavailable }
             guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
             let (name, type) = (url.lastPathComponent, isPlainFolder(url) ? "" : url.lastPathComponent.fileExtension)
             let link = freeName(type.isEmpty ? "\(name) 바로가기" : "\((name as NSString).deletingPathExtension) 바로가기.\(type)",
@@ -203,7 +185,11 @@ public struct FileOps: Sendable {
 
     /// Goes on after a failure, unless the disk has no Trash. Nothing is ever deleted outright.
     public func trash(_ urls: [URL]) -> [Outcome] {
-        each(Self.outermost(urls)) { _, url in
+        let items = Self.outermost(urls)
+        let originals = items.map { try? Stat($0.path) }
+        return each(items) { index, url in
+            guard !Stage.protects(url) else { throw Stage.unavailable }
+            guard originals[index]?.identifies(url) == true else { throw Problem("선택한 항목이 바뀌어 휴지통으로 보내지 않았습니다.") }
             do {
                 let trashed = try putInTrash(url)
                 return [.done(url, to: trashed, undo: [.move(Mark(trashed), back: url)])]
@@ -218,8 +204,9 @@ public struct FileOps: Sendable {
 
     /// What emptying the Trash would delete now, each with its identity. Hidden items count; Finder's own .DS_Store does not.
     public func trashedItems() throws -> [Mark] {
-        let read = { (folder: URL) in try names(in: folder).filter { $0 != ".DS_Store" }.map { Mark(folder.appendingPathComponent($0)) } }
-        return try read(trashFolder) + otherTrashes().flatMap { (try? read($0)) ?? [] }
+        try checkHomeTrash()
+        let read = { (folder: URL) in try userNames(in: folder).map { Mark(folder.appendingPathComponent($0)) } }
+        return try read(trashFolder) + otherTrashFolders.flatMap { (try? read($0)) ?? [] }
     }
 
     /// Items of the Trash that someone picked, each with its identity.
@@ -228,37 +215,55 @@ public struct FileOps: Sendable {
     /// The only place that deletes for good. Takes exactly the items that were listed: something else that has
     /// taken a name since then stays. Goes on after a failure, since the items do not depend on each other.
     public func deleteTrashed(_ items: [Mark], job: FileJob) -> [Outcome] {
-        let folders = Set(trashFolders.map(\.standardizedFileURL.path))
+        let folders = Set(([trashFolder] + otherTrashFolders).map(\.standardizedFileURL.path))
         return items.enumerated().map { index, item in
             guard !job.isCancelled else { return .unprocessed(item.url) }
             job.start(item.url, item: index, of: items.count)
             return attempt(item.url) {
-                guard folders.contains(item.url.deletingLastPathComponent().standardizedFileURL.path) else { throw Problem("휴지통에 있는 항목이 아닙니다.") }
+                let folder = item.url.deletingLastPathComponent()
+                guard folders.contains(folder.standardizedFileURL.path), Self.isTrashDirectory(folder) else {
+                    throw Problem("휴지통에 있는 항목이 아닙니다.")
+                }
                 guard exists(item.url) else { return .done(item.url, to: item.url, undo: []) }
-                guard FileID(item.url) == item.id else { throw Problem("그 사이 다른 항목으로 바뀌어 지우지 않았습니다.") }
+                guard item.isCurrent else { throw Problem("같은 항목인지 확인할 수 없어 지우지 않았습니다.") }
                 if (try? FileManager.default.removeItem(at: item.url)) == nil {
                     // Someone who empties the Trash means the locked and read-only items in it as well.
                     loosen(item.url)
                     try FileManager.default.removeItem(at: item.url)
                 }
+                trashOrigins.forget(item.url)
                 return .done(item.url, to: item.url, undo: [])
             }
         }
     }
 
-    private var trashFolders: [URL] { [trashFolder] + otherTrashes() }
+    /// A Trash link must never turn its target into a folder to empty. A disk's layout also includes .Trashes above the user's folder.
+    private static func isTrashDirectory(_ folder: URL) -> Bool {
+        let parent = folder.deletingLastPathComponent()
+        return (try? Stat(folder.path).isDirectory) == true && (parent.lastPathComponent != ".Trashes" || (try? Stat(parent.path).isDirectory) == true)
+    }
+
+    private func checkHomeTrash() throws {
+        if (try? Stat(trashFolder.path).isLink) == true { throw Problem("휴지통이 심볼릭 링크여서 열지 않았습니다.") }
+    }
+
+    private var otherTrashFolders: [URL] {
+        var seen = Set([trashFolder.standardizedFileURL.path])
+        return otherTrashes().filter { Self.isTrashDirectory($0) && seen.insert($0.standardizedFileURL.path).inserted }
+    }
 
     /// Empty when the name did not change. One that is stored in pieces is put together then.
     public func rename(_ url: URL, to name: String, resolve: Resolve) -> [Outcome] {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let target = url.deletingLastPathComponent().appendingPathComponent(name)
-        guard target.standardizedFileURL != url.standardizedFileURL else {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        if name == url.lastPathComponent, name != trimmed { return [] }
+        if let problem = Self.nameProblem(trimmed) { return [.failed(url, Problem(problem))] }
+        guard trimmed != url.lastPathComponent else {
             compose(url)
             return []
         }
         return attemptAll(url) {
-            if let problem = Self.nameProblem(name) { throw Problem(problem) }
             guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
+            let target = url.deletingLastPathComponent().appendingPathComponent(trimmed)
             return try place(url, at: target, move: true, job: FileJob(), resolve: resolve)
         }
     }

@@ -2,7 +2,16 @@ import Foundation
 
 // An unchanged name may already have spaces at its ends.
 private func batchTarget(_ name: String, original: String) -> String {
-    name == original ? original : name.trimmingCharacters(in: .whitespacesAndNewlines)
+    name == original ? original : name.trimmingCharacters(in: .whitespaces)
+}
+
+private func caseSensitive(_ folder: URL) -> Bool {
+    (try? folder.real.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) == true
+}
+
+private func batchKey(_ folder: URL, _ name: String, exact: Bool) -> String {
+    let composed = name.precomposedStringWithCanonicalMapping
+    return folder.path + "/" + (exact ? composed : composed.lowercased())
 }
 
 /// A rule that gives several items new names at once.
@@ -35,8 +44,8 @@ public enum BatchName: Equatable, Sendable {
     }
 
     /// What is wrong with new names, by the place of their item. `others` are the names that are taken in the folder.
-    public static func problems(_ names: [String], for entries: [FileEntry], others: [String]) -> [Int: String] {
-        let key = { (folder: URL, name: String) in folder.path + "/" + name.precomposedStringWithCanonicalMapping.lowercased() }
+    public static func problems(_ names: [String], for entries: [FileEntry], others: [String], exact: Bool = false) -> [Int: String] {
+        let key = { (folder: URL, name: String) in batchKey(folder, name, exact: exact) }
         let folders = entries.map { $0.url.deletingLastPathComponent() }
         let wanted = Dictionary(grouping: names.indices) { key(folders[$0], names[$0]) }
         let own = Set(entries.map { key($0.url.deletingLastPathComponent(), $0.name) })
@@ -61,10 +70,16 @@ public enum BatchName: Equatable, Sendable {
 }
 
 extension FileOps {
+    /// Reads only the names, including hidden items. The preview needs the same spelling rules as the rename.
+    public func namesForRenaming(in folder: URL) throws -> (names: [String], exact: Bool) {
+        (try names(in: folder), caseSensitive(folder))
+    }
+
     /// Why a new name cannot be used; nil when it can.
     public static func nameProblem(_ name: String) -> String? {
         if name.isEmpty { return "이름이 비어 있습니다." }
-        if name.contains("/") { return "이름에 ‘/’는 쓸 수 없습니다." }
+        if name.utf8.contains(UInt8(ascii: "/")) { return "이름에 ‘/’는 쓸 수 없습니다." }
+        if name.utf8.contains(0) { return "이름에 널 문자는 쓸 수 없습니다." }
         if name == "." || name == ".." { return "그 이름은 쓸 수 없습니다." }
         if name.rangeOfCharacter(from: .newlines) != nil { return "이름에 줄바꿈은 쓸 수 없습니다." }
         return nil
@@ -95,38 +110,67 @@ extension FileOps {
     /// Renames items none of which is inside another one, each as soon as its new name is free.
     private func carryOut(_ plan: [(URL, URL)], job: FileJob) -> [Outcome] {
         var (waiting, outcomes, last) = (plan, [Outcome](), 0)
+        var rotation: Int?
         while !waiting.isEmpty {
             // Names can go round in a circle; one item steps aside for the others. Numbers mostly go up or down one after the other,
             // so the next to go is beside the last one.
             let index = [[last - 1, last], Array(waiting.indices)].lazy.joined().first { index in
-                waiting.indices.contains(index) && (!exists(waiting[index].1) || FileID(waiting[index].0) == FileID(waiting[index].1))
+                waiting.indices.contains(index) && (!exists(waiting[index].1) || sameEntry(waiting[index].0, waiting[index].1))
             }
             last = index ?? 0
-            let (source, target) = waiting[index ?? 0]
+            let (source, target) = waiting.remove(at: last)
+            let first = rotation.map { outcomes[$0] }
+            let owner = first.flatMap { $0.destination == source ? $0.source : nil }
             let aside = { freeName(source.lastPathComponent, in: source.deletingLastPathComponent(), from: 1, isFolder: isPlainFolder(source)) }
             let place = index == nil ? aside() : target
-            let outcome = attempt(source) {
+            let outcome = attempt(owner ?? source) {
                 try job.check()
+                // A rotation always frees a name. If that name was taken again, another temporary name cannot help.
+                if index == nil, first != nil { throw Problem("이름을 바꾸는 동안 다른 항목이 그 이름을 사용했습니다.") }
                 try moveItem(source, to: place)
                 return .done(source, to: place, undo: [.move(Mark(place), back: source)])
             }
+            guard outcome.destination != nil else {
+                return interrupted(plan, outcome, after: outcomes, rotation: rotation ?? outcomes.count)
+            }
+            if index == nil {
+                rotation = outcomes.count
+                waiting.append((place, target))
+            } else if owner != nil { rotation = nil }
             outcomes.append(outcome)
-            waiting.remove(at: index ?? 0)
-            // The others may count on the name this one was to give up.
-            guard outcome.destination != nil else { return outcomes + waiting.map { .unprocessed($0.0) } }
-            if index == nil { waiting.append((place, target)) }
         }
         return outcomes
     }
 
+    /// Only the unfinished rotation needs to be unwound. Independent names were already final.
+    private func interrupted(_ plan: [(URL, URL)], _ failure: Outcome, after done: [Outcome], rotation: Int) -> [Outcome] {
+        var kept = done
+        while kept.count > rotation, case let .move(mark, back)? = kept.last?.undo.first, mark.isCurrent,
+              !exists(back), (try? moveItem(mark.url, to: back)) != nil {
+            kept.removeLast()
+        }
+        if kept.count > rotation, let place = kept[rotation].destination {
+            let warning = Problem("원래 이름을 복구하지 못해 임시 이름으로 남겼습니다.", keep: [place])
+            let step = kept[rotation]
+            kept[rotation] = .done(step.source, to: place, undo: step.undo, warning: warning)
+        }
+        let attempted = Set(kept.map(\.source) + [failure.source])
+        return kept + [failure] + plan.compactMap { attempted.contains($0.0) ? nil : .unprocessed($0.0) }
+    }
+
     private func renameProblem(_ plan: [(source: URL, target: URL)]) -> Problem? {
-        let key = { (url: URL) in url.deletingLastPathComponent().path + "/" + url.lastPathComponent.precomposedStringWithCanonicalMapping.lowercased() }
+        let exact = Set(plan.map { $0.source.deletingLastPathComponent() }).filter(caseSensitive)
+        let key = { (url: URL) in
+            let folder = url.deletingLastPathComponent()
+            return batchKey(folder, url.lastPathComponent, exact: exact.contains(folder))
+        }
         let given = Dictionary(grouping: plan.map(\.source)) { key($0) }
         var taken = Set<String>()
         for (source, target) in plan {
+            if Stage.protects(source) { return Stage.unavailable }
             if !exists(source) { return Problem("‘\(source.lastPathComponent)’: 원본 항목이 없습니다.") }
             if !taken.insert(key(target)).inserted { return Problem("‘\(target.lastPathComponent)’: 여러 항목의 이름이 같아집니다. 아무것도 바꾸지 않았습니다.") }
-            // Lower case takes two items for one where the disk tells them apart.
+            // Check the actual item as well as the spelling.
             let isGivenUp = given[key(target)]?.contains { FileID($0) == FileID(target) } == true
             if exists(target), !isGivenUp { return Problem("‘\(target.lastPathComponent)’: 이미 있는 이름입니다. 아무것도 바꾸지 않았습니다.") }
         }

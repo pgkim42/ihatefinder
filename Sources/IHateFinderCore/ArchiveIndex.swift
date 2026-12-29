@@ -5,6 +5,7 @@ struct ZipIndex {
     let total: Int64
     /// Nil when every name is in UTF-8.
     let charset: String?
+    let isEncrypted: Bool
     /// bsdtar treats a literal Unix backslash as a Windows separator. ditto preserves it but logs no directory names.
     let literalPaths: [String]
     private let sums: [Int64]
@@ -52,6 +53,7 @@ struct ZipIndex {
         sums = entries.sorted { $0.offset < $1.offset }.map { sum += $0.size; return sum }
         total = sum
         charset = foreign.isEmpty ? nil : Self.charset(of: foreign)
+        isEncrypted = encrypted
         // Only bsdtar can ask for a password through our pipe and decode legacy character sets.
         literalPaths = needsLiteralPaths && !encrypted && foreign.isEmpty
             ? entries.compactMap { String(bytes: table[$0.name], encoding: .utf8) } : []

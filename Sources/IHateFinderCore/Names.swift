@@ -15,8 +15,17 @@ public struct NamePattern: Equatable, Sendable {
     private enum Word: Equatable, Sendable {
         case part(String)
         case glob([Character])
+        case fileExtension([Character])
         /// With what was typed for its last character, which may still grow into another syllable.
-        case hangul([UInt16], last: [UInt16])
+        case hangul([UInt16], last: [UInt16], ignoresSpaces: Bool)
+
+        var ignoresSpaces: Bool {
+            switch self {
+            case .part(let text): !text.contains(where: \.isWhitespace)
+            case .hangul(_, _, let ignoresSpaces): ignoresSpaces
+            case .glob, .fileExtension: false
+            }
+        }
     }
 
     private let words: [Word]
@@ -25,12 +34,14 @@ public struct NamePattern: Equatable, Sendable {
         words = Self.split(query).map { word in
             let units = word.plainUnits
             if word.lowercased().hasPrefix("ext:"), word.count > 4 {
-                return .glob("*.\(word.dropFirst(4).drop { $0 == "." || $0 == "*" })".bareUnits)
+                let suffix = word.dropFirst(4)
+                let pattern = suffix.hasPrefix("*.") ? suffix.dropFirst(2) : suffix.drop { $0 == "." }
+                return .fileExtension(String(pattern).bareUnits)
             }
             if word.contains(where: { $0 == "*" || $0 == "?" }) { return .glob(word.bareUnits) }
             guard units.contains(where: { Hangul.isSyllable($0) || Hangul.isLetter($0) }) else { return .part(word) }
             let typed = units.flatMap { Hangul.isSyllable($0) ? [$0] : Hangul.letters($0) }
-            return .hangul(typed, last: typed.last.map(Hangul.letters) ?? [])
+            return .hangul(typed, last: typed.last.map(Hangul.letters) ?? [], ignoresSpaces: !word.contains(where: \.isWhitespace))
         }
     }
 
@@ -39,16 +50,18 @@ public struct NamePattern: Equatable, Sendable {
     public func matches(_ name: String) -> Bool {
         words.allSatisfy { word in
             if Self.matches(name, word) { return true }
-            if case .glob = word { return false }
-            return name.utf8.contains(32) && Self.matches(name.replacingOccurrences(of: " ", with: ""), word)
+            return name.utf8.contains(32) && word.ignoresSpaces && Self.matches(name.replacingOccurrences(of: " ", with: ""), word)
         }
     }
 
     private static func matches(_ name: String, _ word: Word) -> Bool {
         switch word {
-        case .part(let text): name.localizedStandardContains(text)
-        case .glob(let pattern): glob(pattern, name.bareUnits)
-        case let .hangul(typed, last): contains(name, typed, last)
+        case .part(let text): return name.localizedStandardContains(text)
+        case .glob(let pattern): return glob(pattern, name.bareUnits)
+        case .fileExtension(let pattern):
+            let type = name.fileExtension
+            return !type.isEmpty && glob(pattern, type.bareUnits)
+        case let .hangul(typed, last, _): return contains(name, typed, last)
         }
     }
 
@@ -64,7 +77,7 @@ public struct NamePattern: Equatable, Sendable {
                 word.append(character)
             }
         }
-        return (words + [word]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return (words + [word]).filter { !$0.isEmpty }
     }
 
     /// `*` stands for any run of characters and `?` for one.

@@ -2,13 +2,46 @@ import Foundation
 
 /// Undoing what operations did. Undoing what this reports does the same things again.
 extension FileOps {
+    private enum MissingItem { case blocked, gone }
+
     /// Undoes the steps last to first. Steps that changed nothing can be tried again.
-    public func undo(_ steps: [UndoStep], job: FileJob = FileJob()) -> [Outcome] {
-        steps.reversed().enumerated().map { index, step in
+    public func undo(_ steps: [UndoStep], job: FileJob = FileJob(), unlock: (([URL]) -> Bool)? = nil) -> [Outcome] {
+        if let unlock, !job.isCancelled {
+            // Never offer to unlock a replacement, even when the original was locked too.
+            let locked = steps.map(\.mark).filter { (try? Stat($0.url.path).isLocked) == true && changed($0) == nil }
+            if !locked.isEmpty {
+                guard unlock(locked.map(\.url)), !job.isCancelled else { return [] }
+                for mark in locked where changed(mark) == nil { setLocked(mark.url, false) }
+            }
+        }
+        // A later step may need a folder, or a temporary name in a rotation, that an earlier one puts back.
+        var missing: [String: MissingItem] = [:]
+        return steps.reversed().enumerated().map { index, step in
             guard !job.isCancelled else { return .blocked(step.item, reason: "취소해서 그대로 두었습니다.", retry: step) }
             job.start(step.item, item: index, of: steps.count)
-            return undo(step, job: job)
+            let result: Outcome
+            if let dependency = dependency(of: step, in: missing) {
+                let reason = "먼저 되돌려야 하는 항목을 복원하지 못해 그대로 두었습니다."
+                result = dependency == .blocked ? .blocked(step.item, reason: reason, retry: step) : .skipped(step.item, reason: reason)
+            } else {
+                result = undo(step, job: job)
+            }
+            if result.destination == nil, let place = step.origin { missing[place.path] = result.retry == nil ? .gone : .blocked }
+            return result
         }
+    }
+
+    /// Whether the prerequisite can be retried. Never put children into a different folder occupying the original name.
+    private func dependency(of step: UndoStep, in missing: [String: MissingItem]) -> MissingItem? {
+        guard !missing.isEmpty else { return nil }
+        for url in [step.item, step.origin].compactMap({ $0 }) {
+            var path = url.path
+            while !path.isEmpty, path != "/" {
+                if let item = missing[path] { return item }
+                path = (path as NSString).deletingLastPathComponent
+            }
+        }
+        return nil
     }
 
     private func undo(_ step: UndoStep, job: FileJob) -> Outcome {
@@ -50,16 +83,18 @@ extension FileOps {
             return .done(copy.url, to: back, undo: [.move(Mark(back), back: copy.url)])
         case let .move(mark, back), let .restore(mark, _, back):
             if !sameVolume(mark.url, back.deletingLastPathComponent()), let size = try? measure([mark.url], job: job).bytes { job.expect(size) }
-            let outcome = try put(mark.url, at: back, move: true, replace: false, job: job)
+            let parent = mark.url.deletingLastPathComponent()
+            let fromTrash = trashOrigins.origin(of: mark) != nil || (isInTrash(parent) && !isInTrash(parent.deletingLastPathComponent()))
+            let outcome = try put(mark.url, at: back, move: true, job: job)
             // Only the system can put something into the Trash.
-            guard isInTrash(mark.url), case let .done(_, _, _, warning) = outcome else { return outcome }
+            guard fromTrash, case let .done(_, _, _, warning) = outcome else { return outcome }
             return .done(mark.url, to: back, undo: [.trash(Mark(back), ifEmpty: isEmptyFolder(back))], warning: warning)
         }
     }
 
     /// Nobody would miss it: a new folder, or one that a move has emptied.
     func isEmptyFolder(_ url: URL) -> Bool {
-        isPlainFolder(url) && (try? names(in: url))?.allSatisfy { $0 == ".DS_Store" } == true
+        isPlainFolder(url) && (try? userNames(in: url))?.isEmpty == true
     }
 
     /// A failed move may have copied only part of the original. Every copied item must still have a counterpart.
@@ -68,7 +103,7 @@ extension FileOps {
               one.raw.st_mode == other.raw.st_mode, sameAttributes(copy.path, original.path) else { return false }
         if one.isDirectory {
             let names = { (folder: URL) in
-                try? names(in: folder).filter { $0 != ".DS_Store" }.map(\.precomposedStringWithCanonicalMapping).sorted()
+                try? userNames(in: folder).map(\.precomposedStringWithCanonicalMapping).sorted()
             }
             guard let inside = names(copy), partial || inside == names(original) else { return false }
             return inside.allSatisfy { matches(copy.appendingPathComponent($0), original.appendingPathComponent($0), partial: partial, job: job) }
@@ -83,7 +118,7 @@ extension FileOps {
     }
 
     /// A tag or resource fork can change without touching the data fork or its modification time.
-    private func sameAttributes(_ copy: String, _ original: String) -> Bool {
+    func sameAttributes(_ copy: String, _ original: String) -> Bool {
         guard let names = try? Self.attributes(of: copy), names == (try? Self.attributes(of: original)) else { return false }
         return names.allSatisfy { name in
             let size = getxattr(copy, name, nil, 0, 0, XATTR_NOFOLLOW)

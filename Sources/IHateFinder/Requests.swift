@@ -12,7 +12,7 @@ enum OpenRequest: Equatable {
     /// "show in Finder" on a folder means the place it is in.
     static func all(_ urls: [URL], entersFolders: Bool = true) -> [OpenRequest] {
         guard let first = urls.first else { return [] }
-        let found = urls.map { $0.resolvingSymlinksInPath() }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        let found = urls.filter(\.isLocalFile).map { $0.resolvingSymlinksInPath() }.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !found.isEmpty else { return [.failure("‘\(first.lastPathComponent)’을(를) 찾을 수 없습니다.\n\(first.path)")] }
         var (requests, groups) = ([OpenRequest](), [(folder: String, items: [URL])]())
         for url in found {
@@ -81,11 +81,12 @@ extension AppDelegate {
             newWindow(nil)
             return browsers.last?.handle(request) ?? ()
         }
-        let paneThere = { (browser: BrowserWindowController) in
-            ([browser.focused] + (browser.dual ? [browser.other] : [])).first { $0.session.url.path == place.path && !$0.isSearching }
-        }
         for browser in [active] + browsers {
-            guard let pane = paneThere(browser) else { continue }
+            let panes = browser.dual ? [browser.focused, browser.other] : [browser.focused]
+            // A pane on its way elsewhere still shows its old folder, but handling the request there would cancel the trip.
+            guard let pane = panes.first(where: {
+                $0.session.url.path == place.path && !$0.isSearching && !$0.session.isNavigating && !$0.way.isLooking
+            }) else { continue }
             if pane !== browser.focused { browser.focus(pane) }
             return browser.handle(request)
         }

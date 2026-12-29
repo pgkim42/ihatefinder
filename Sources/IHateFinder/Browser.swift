@@ -38,6 +38,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// The share menu lives only as long as someone holds it.
     var sharing: NSSharingServicePicker?
     var onSettled: (() -> Void)?
+    var onClosingTabs: ((Int) -> Void)?
     var onClose: (() -> Void)?
     /// Something that is restored at the next launch may have changed.
     var onChange: (() -> Void)?
@@ -274,7 +275,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             footer.textColor = color
             footer.toolTip = text
         }
-        if !inspector.isHidden { inspector.update(pane.selection) }
+        if !inspector.isHidden { inspector.update(pane.selection, revision: pane.session.revision) }
         onChange?()
     }
 

@@ -27,6 +27,7 @@ final class InfoSheet {
     /// What has to be read from the disk first.
     struct Facts: Sendable {
         let urls: [URL]
+        let ids: [FileID?]
         let rows: [(String, String)]
         /// Their contents have to be added up to know the size.
         let needsSum: Bool
@@ -34,6 +35,7 @@ final class InfoSheet {
 
         init(_ urls: [URL], _ ops: FileOps) {
             self.urls = urls
+            ids = urls.map(FileID.init)
             locked = ops.locked(urls).count
             guard urls.count == 1 else {
                 let folders = Set(urls.map { $0.deletingLastPathComponent().path }).sorted()
@@ -50,10 +52,18 @@ final class InfoSheet {
     static let width: CGFloat = 480
     let alert = NSAlert()
     let size = InfoSheet.value("계산하는 중…")
-    let lock = NSButton(checkboxWithTitle: "잠금 (바꾸거나 지울 수 없게 합니다)", target: nil, action: nil)
+    private static let lockTitle = "잠금 (바꾸거나 지울 수 없게 합니다)"
+    let lock = NSButton(checkboxWithTitle: InfoSheet.lockTitle, target: nil, action: nil)
     private let facts: Facts
     private let ops: FileOps
     private let job = FileJob()
+
+    /// A mixed check mark does not say which direction to retry.
+    private enum LockAction: String {
+        case lock = "잠금"
+        case unlock = "잠금 해제"
+    }
+    private var retryLock: LockAction?
 
     init(_ facts: Facts, _ ops: FileOps) {
         (self.facts, self.ops) = (facts, ops)
@@ -61,8 +71,7 @@ final class InfoSheet {
         alert.messageText = facts.urls.count == 1 ? ops.name(of: first) : FileOperation.name(facts.urls)
         alert.icon = facts.urls.count == 1 ? NSWorkspace.shared.icon(forFile: first.path) : NSImage(named: NSImage.multipleDocumentsName)
         alert.addButton(withTitle: "닫기")
-        lock.allowsMixedState = facts.locked > 0 && facts.locked < facts.urls.count
-        lock.state = facts.locked == 0 ? .off : lock.allowsMixedState ? .mixed : .on
+        showLockCount(facts.locked)
         (lock.target, lock.action) = (self, #selector(changeLock))
         var rows = facts.rows.map { Self.row($0, Self.value($1)) }
         if facts.needsSum { rows.insert(Self.row("크기", size), at: min(2, rows.count)) }
@@ -102,12 +111,35 @@ final class InfoSheet {
     }
 
     @objc private func changeLock() {
-        lock.allowsMixedState = false
-        let isLocked = lock.state == .on
-        for url in facts.urls { ops.setLocked(url, isLocked) }
-        // Someone else's file cannot be locked.
-        lock.state = ops.locked(facts.urls).count == facts.urls.count ? .on : .off
-        if (lock.state == .on) != isLocked { NSSound.beep() }
+        let action = retryLock ?? (lock.state == .on ? .lock : .unlock)
+        var replaced = false
+        let current = zip(facts.urls, facts.ids).compactMap { url, id -> URL? in
+            guard let id, let now = FileID(url) else { return nil }
+            guard id == now else {
+                replaced = true
+                return nil
+            }
+            return url
+        }
+        for url in current { ops.setLocked(url, action == .lock) }
+        let locked = ops.locked(current).count
+        let applied = action == .lock ? locked : current.count - locked
+        let failed = facts.urls.count - applied
+        showLockCount(locked, incomplete: current.count < facts.urls.count)
+        retryLock = nil
+        if replaced {
+            lock.title = "잠금 (바뀐 항목은 제외했습니다. 정보를 다시 여세요)"
+        } else if failed > 0 {
+            retryLock = action
+            lock.title = "\(action.rawValue) (\(failed)개 실패. 권한을 확인하고 다시 시도하세요)"
+        } else {
+            lock.title = Self.lockTitle
+        }
+    }
+
+    private func showLockCount(_ locked: Int, incomplete: Bool = false) {
+        lock.allowsMixedState = incomplete || (locked > 0 && locked < facts.urls.count)
+        lock.state = lock.allowsMixedState ? .mixed : locked == 0 ? .off : .on
     }
 
     private static func value(_ text: String) -> NSTextField {

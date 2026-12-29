@@ -416,7 +416,7 @@ extension FilePaneController {
         }
         let indexes = IndexSet(rows.indices.filter { paths.contains(rows[$0].url.path) })
         guard let first = indexes.first else { return }
-        pendingReveal = nil
+        if !pending.isAskedFor || indexes.count == paths.count { pendingReveal = nil }
         (anchor, lead, selectedBeforeFilter) = (nil, nil, [])
         table.selectRowIndexes(indexes, byExtendingSelection: false)
         // The table says nothing when it had just these rows selected, but the grid may have forgotten them.

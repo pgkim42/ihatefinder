@@ -1,4 +1,5 @@
 import AppKit
+import IHateFinderCore
 
 /// File URLs on a pasteboard, plus this app's intent to move them. The intent lives exactly as long as the
 /// pasteboard holds what the cut wrote, so any other copy, here or in another app, ends it.
@@ -6,14 +7,15 @@ import AppKit
 final class FileClipboard {
     struct Contents: Equatable {
         let urls: [URL]
-        let isCut: Bool
+        let cut: [Mark]
+        var isCut: Bool { !cut.isEmpty }
         fileprivate let changeCount: Int
     }
 
     static let changed = Notification.Name("IHateFinder.clipboardDidChange")
     private let pasteboard: NSPasteboard
-    /// The paths a cut wrote, and the change count that says the pasteboard still holds them.
-    private var cut: (changeCount: Int, paths: Set<String>)?
+    /// The original items by path, and the change count that says the pasteboard still holds them.
+    private var cut: (changeCount: Int, items: [String: Mark])?
     /// The last change count seen holding files. Reading thousands of files on every selection change is slow.
     private var filesCount: Int?
 
@@ -23,10 +25,16 @@ final class FileClipboard {
 
     @discardableResult
     func write(_ urls: [URL], cut: Bool) -> Bool {
-        guard !urls.isEmpty, urls.allSatisfy(Self.isLocal) else { return false }
+        guard !urls.isEmpty, urls.allSatisfy(\.isLocalFile) else { return false }
+        let files = urls.map(\.standardizedFileURL)
+        return write(files, keeping: cut ? files.map(Mark.init) : [])
+    }
+
+    private func write(_ urls: [URL], keeping items: [Mark]) -> Bool {
         pasteboard.clearContents()
-        let written = pasteboard.writeObjects(urls.map { $0.standardizedFileURL as NSURL })
-        self.cut = written && cut ? (pasteboard.changeCount, Set(urls.map(\.standardizedFileURL.path))) : nil
+        let written = pasteboard.writeObjects(urls.map { $0 as NSURL })
+        let originals = Dictionary(items.map { ($0.url.path, $0) }, uniquingKeysWith: { first, _ in first })
+        cut = written && !items.isEmpty ? (pasteboard.changeCount, originals) : nil
         NotificationCenter.default.post(name: Self.changed, object: self)
         return written
     }
@@ -35,6 +43,7 @@ final class FileClipboard {
     @discardableResult
     func write(text: String) -> Bool {
         pasteboard.clearContents()
+        cut = nil
         NotificationCenter.default.post(name: Self.changed, object: self)
         return pasteboard.setString(text, forType: .string)
     }
@@ -43,8 +52,14 @@ final class FileClipboard {
     func read() -> Contents? {
         let count = pasteboard.changeCount
         let urls = pasteboard.pasteboardItems?.map { $0.string(forType: .fileURL).flatMap(URL.init(string:)) } ?? []
-        guard !urls.isEmpty, let files = urls as? [URL], files.allSatisfy(Self.isLocal) else { return nil }
-        return Contents(urls: files.map(\.standardizedFileURL), isCut: cut?.changeCount == count, changeCount: count)
+        guard !urls.isEmpty, let files = urls as? [URL], files.allSatisfy(\.isLocalFile) else { return nil }
+        let places = files.map(\.standardizedFileURL)
+        guard let cut, cut.changeCount == count else {
+            return Contents(urls: places, cut: [], changeCount: count)
+        }
+        let originals = places.compactMap { cut.items[$0.path] }
+        guard originals.count == places.count else { return nil }
+        return Contents(urls: places, cut: originals, changeCount: count)
     }
 
     /// Whether `read` would return files. Only a yes is remembered: another app can still be writing after it clears the pasteboard.
@@ -57,17 +72,24 @@ final class FileClipboard {
     private static let pictures: [NSPasteboard.PasteboardType] = [.png, .tiff]
 
     /// A picture without a file of its own, such as a screenshot.
-    var hasPicture: Bool { !hasFiles && pasteboard.availableType(from: Self.pictures) != nil }
+    private var imageItem: NSPasteboardItem? {
+        guard let items = pasteboard.pasteboardItems, items.count == 1, let item = items.first,
+              !item.types.contains(.fileURL), item.availableType(from: Self.pictures) != nil else { return nil }
+        return item
+    }
+
+    var hasPicture: Bool { imageItem != nil }
 
     /// The picture as a PNG file.
     var picture: Data? {
-        guard hasPicture else { return nil }
-        if let data = pasteboard.data(forType: .png) { return data }
-        return pasteboard.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+        guard let item = imageItem else { return nil }
+        if let data = item.data(forType: .png) { return data }
+        return item.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
     }
 
     func isCut(_ url: URL) -> Bool {
-        cut?.changeCount == pasteboard.changeCount && cut?.paths.contains(url.standardizedFileURL.path) == true
+        guard let cut, cut.changeCount == pasteboard.changeCount, let item = cut.items[url.standardizedFileURL.path] else { return false }
+        return item == Mark(item.url)
     }
 
     /// Escape keeps the files as a copy and drops only the intent to move them.
@@ -87,19 +109,23 @@ final class FileClipboard {
     func consume(_ moved: [URL], from contents: Contents) {
         guard contents.isCut, cut?.changeCount == contents.changeCount, pasteboard.changeCount == contents.changeCount else { return }
         let gone = Set(moved.map(\.standardizedFileURL.path))
-        let remaining = contents.urls.filter { !FileOperation.isInside($0, gone) }
-        guard remaining.count != contents.urls.count else { return }
+        let remaining = contents.cut.filter { !FileOperation.isInside($0.url, gone) }
+        guard remaining.count != contents.cut.count else { return }
         if remaining.isEmpty {
             pasteboard.clearContents()
             cut = nil
             NotificationCenter.default.post(name: Self.changed, object: self)
         } else {
-            write(remaining, cut: true)
+            // A retry must not adopt a replacement that caused the first move to fail.
+            _ = write(remaining.map(\.url), keeping: remaining)
         }
     }
+}
 
-    private static func isLocal(_ url: URL) -> Bool {
-        url.isFileURL && url.path.hasPrefix("/") && url.query == nil && url.fragment == nil && url.user == nil
-            && url.password == nil && url.port == nil && ["", "localhost", nil].contains(url.host?.lowercased())
+extension URL {
+    /// A URL received from another app must name the local file, not merely have the same path.
+    var isLocalFile: Bool {
+        isFileURL && path.hasPrefix("/") && query == nil && fragment == nil && user == nil
+            && password == nil && port == nil && ["", "localhost", nil].contains(host?.lowercased())
     }
 }

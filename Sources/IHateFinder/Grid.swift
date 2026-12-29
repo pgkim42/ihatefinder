@@ -121,7 +121,10 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
         let start = convert(event.locationInWindow, from: nil)
         let adds = !event.modifierFlags.isDisjoint(with: [.command, .control, .shift])
         let kept = adds ? IndexSet(selectionIndexPaths.map(\.item)) : []
-        guard let end = track(event) else { return }
+        guard let end = track(event) else {
+            pane?.table.deselectAll(nil)
+            return
+        }
         let box = NSRect(x: min(start.x, end.x), y: min(start.y, end.y), width: max(1, abs(end.x - start.x)), height: max(1, abs(end.y - start.y)))
         let tiles = layout.layoutAttributesForElements(in: box).filter { $0.representedElementCategory == .item && $0.frame.intersects(box) }
         // The item nearest the press starts the next Shift range, whichever way the rectangle was drawn.
@@ -362,11 +365,13 @@ extension FilePaneController: NSCollectionViewDataSource, NSCollectionViewDelega
     func collectionView(_ collectionView: NSCollectionView, validateDrop info: any NSDraggingInfo,
                         proposedIndexPath path: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
                         dropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
-        let drop = drop(info, row: dropOperation.pointee == .on ? path.pointee.item : -1)
-        if drop?.isInside != true {
-            path.pointee = NSIndexPath(forItem: rows.count, inSection: 0)
-            dropOperation.pointee = .before
-        }
+        // As in the list, an edge may be proposed as a gap even when the pointer is on an item.
+        let point = collectionView.convert(info.draggingLocation, from: nil)
+        let row = dropOperation.pointee == .on ? path.pointee.item : collectionView.indexPathForItem(at: point)?.item ?? -1
+        let drop = drop(info, row: row)
+        let inside = drop?.isInside == true
+        path.pointee = NSIndexPath(forItem: inside ? row : rows.count, inSection: 0)
+        dropOperation.pointee = inside ? .on : .before
         return drop?.operation ?? []
     }
 

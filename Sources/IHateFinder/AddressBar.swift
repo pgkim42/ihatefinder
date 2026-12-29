@@ -140,19 +140,22 @@ extension BrowserWindowController {
         footer.stringValue = "‘\(server.host ?? server.absoluteString)’에 연결하는 중…"
         mount(server) { [weak self, weak pane] result in
             guard let self, let pane else { return }
-            paneChanged(focused)
-            switch result {
-            case .success(let folder):
+            if case .success = result {
                 // A password belongs in the keychain.
                 var address = URLComponents(url: server, resolvingAgainstBaseURL: false)
                 address?.password = nil
                 if let text = address?.string {
                     shared.settings.keep { $0.recentServers = Array(([text] + $0.recentServers.filter { $0 != text }).prefix(10)) }
                 }
-                arrive { pane.navigate(to: folder) }
-            case .failure(let problem):
-                arrive {}
-                if !problem.message.isEmpty { alert("‘\(server.host ?? "")’에 연결하지 못했습니다.\n\(problem.message)", since: asked) }
+            }
+            arrive {
+                paneChanged(focused)
+                switch result {
+                case .success(let folder): pane.navigate(to: folder)
+                case .failure(let problem) where !problem.message.isEmpty:
+                    alert("‘\(server.host ?? "")’에 연결하지 못했습니다.\n\(problem.message)", since: asked)
+                case .failure: break
+                }
             }
         }
     }
@@ -183,6 +186,8 @@ final class Hint {
         let content = NSViewController()
         content.view = NSView()
         label.preferredMaxLayoutWidth = 320
+        // On first presentation AppKit would otherwise compress the wrapping label to its empty width.
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
         content.view.pin(label, inset: 10)
         popover.contentViewController = content
         popover.behavior = .transient

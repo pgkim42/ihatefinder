@@ -25,8 +25,10 @@ final class BatchRenameController: NSViewController, NSTextFieldDelegate, NSTabl
     }
 
     private let entries: [FileEntry]
-    /// The names that other items of the folder have.
-    private let others: [String]
+    /// Names on disk, including those not shown in the list or search.
+    private typealias Contents = [URL: (names: [String], exact: Bool)]
+    private var contents: Result<Contents, Error>?
+    private lazy var rowsByFolder = Dictionary(grouping: entries.indices) { entries[$0].url.deletingLastPathComponent() }
     private let done: ([String]) -> Void
     let modes = NSSegmentedControl(labels: Mode.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     let first = NSTextField()
@@ -43,9 +45,16 @@ final class BatchRenameController: NSViewController, NSTextFieldDelegate, NSTabl
     private var problems: [Int: String] = [:]
 
     /// Calls back with the new names in the order of the items, or without any when someone changed their mind.
-    init(_ entries: [FileEntry], others: [String], done: @escaping ([String]) -> Void) {
-        (self.entries, self.others, self.done) = (entries, others, done)
+    init(_ entries: [FileEntry], ops: FileOps, done: @escaping ([String]) -> Void) {
+        (self.entries, self.done) = (entries, done)
         super.init(nibName: nil, bundle: nil)
+        let folders = Array(rowsByFolder.keys)
+        background({
+            try Dictionary(uniqueKeysWithValues: folders.map { ($0, try ops.namesForRenaming(in: $0)) })
+        }, then: { [weak self] result in
+            self?.contents = result
+            self?.update()
+        })
     }
 
     @available(*, unavailable)
@@ -128,13 +137,33 @@ final class BatchRenameController: NSViewController, NSTextFieldDelegate, NSTabl
 
     @objc func update() {
         names = rule.names(for: entries)
-        problems = BatchName.problems(names, for: entries, others: others)
+        defer { table.reloadData() }
+        accept.isEnabled = false
+        switch contents {
+        case nil:
+            message.stringValue = "기존 이름을 확인하는 중…"
+            message.textColor = Studio.muted
+        case .failure(let error):
+            message.stringValue = "폴더를 읽지 못했습니다. \(error.localizedDescription)"
+            message.textColor = Studio.ink
+            message.toolTip = message.stringValue
+        case .success(let folders):
+            checkNames(in: folders)
+        }
+    }
+
+    private func checkNames(in folders: Contents) {
+        problems = [:]
+        for (folder, contents) in folders {
+            let rows = rowsByFolder[folder, default: []]
+            let issues = BatchName.problems(rows.map { names[$0] }, for: rows.map { entries[$0] }, others: contents.names, exact: contents.exact)
+            for (index, issue) in issues { problems[rows[index]] = issue }
+        }
         let changes = zip(names, entries).filter { $0 != $1.name }.count
         let problem = problems.min { $0.key < $1.key }
         message.stringValue = problem.map { "‘\(names[$0.key])’: \($0.value)" } ?? (changes == 0 ? "바뀌는 이름이 없습니다." : "이름 \(changes)개가 바뀝니다.")
         message.textColor = problem == nil ? Studio.muted : .systemRed
         accept.isEnabled = problem == nil && changes > 0
-        table.reloadData()
     }
 
     @objc private func cancelled() { done([]) }
@@ -161,19 +190,21 @@ extension BrowserWindowController {
     func showBatchRename() {
         let entries = focused.selection
         guard entries.count > 1, let window, window.attachedSheet == nil else { return }
-        let folder = entries[0].url.deletingLastPathComponent()
-        let others = focused.session.url.path == folder.path ? focused.session.entries.map(\.name) : []
+        let items = entries.map { Mark($0.url) }
         let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
-        sheet.contentViewController = BatchRenameController(entries, others: others) { [weak self, weak sheet] names in
+        sheet.contentViewController = BatchRenameController(entries, ops: focused.session.ops) { [weak self, weak sheet] names in
             if let sheet { window.endSheet(sheet) }
-            if !names.isEmpty { self?.rename(entries.map(\.url), to: names) }
+            if !names.isEmpty { self?.rename(items, to: names) }
         }
         window.beginSheet(sheet)
     }
 
-    private func rename(_ urls: [URL], to names: [String]) {
+    private func rename(_ items: [Mark], to names: [String]) {
+        let urls = items.map(\.url)
         let operation = FileOperation("\(FileOperation.name(urls)) 이름 바꾸기", undo: "이름 바꾸기") { ops, job, questions in
-            questions.mayChange(urls, ops) ? ops.rename(urls, to: names, job: job) : []
+            items.onOriginals(together: true) { current in
+                questions.changing(current, ops, job: job) { ops.rename(current, to: names, job: job) }
+            }
         }
         (operation.items, operation.changesItems, operation.isQuick, operation.selectsResults) = (urls, true, true, true)
         run(operation)

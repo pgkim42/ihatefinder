@@ -122,7 +122,9 @@ extension URL {
 
 /// Whether an address is a folder or leads to one, other than a package, which acts as a file.
 public func leadsToFolder(_ url: URL) -> Bool {
-    let values = try? url.real.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+    let folder = url.real
+    guard !Stage.contains(folder) else { return false }
+    let values = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
     return values?.isDirectory == true && values?.isPackage != true
 }
 

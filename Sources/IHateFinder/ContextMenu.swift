@@ -58,14 +58,18 @@ extension BrowserWindowController {
         let state = facts
         // Someone who right-clicks a folder and pastes means that folder.
         let paste = chosenFolder.map { Self.item("‘\($0.lastPathComponent)’에 붙여넣기", #selector(paste(_:)), $0) } ?? Self.item("붙여넣기", #selector(paste(_:)))
-        let across = [Self.item("반대쪽으로 복사 (F5, Option-5)", #selector(copyToOther)), Self.item("반대쪽으로 이동 (F6, Option-6)", #selector(moveToOther))]
         let pack = state.contains(.archives) ? [Self.item("압축 풀기", #selector(extractSelection))] : []
         return [
-            [Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:))), paste] + (state.contains(.dual) ? across : []),
+            [Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:))), paste] + acrossItems,
             [Self.item("이름 바꾸기 (F2)", #selector(beginRename)), Self.item("휴지통으로 옮기기 (Delete)", #selector(trash))],
             [Self.item("복제", #selector(duplicate)), Self.item("바로가기 만들기", #selector(makeLinks)), Self.item("선택 항목으로 새 폴더", #selector(groupSelection))]
                 + pack + [Self.item("압축", #selector(compress))],
         ]
+    }
+
+    private var acrossItems: [NSMenuItem] {
+        guard dual else { return [] }
+        return [Self.item("반대쪽으로 복사 (F5, Option-5)", #selector(copyToOther)), Self.item("반대쪽으로 이동 (F6, Option-6)", #selector(moveToOther))]
     }
 
     private func aboutItems() -> [NSMenuItem] {
@@ -88,7 +92,7 @@ extension BrowserWindowController {
 
     private func trashedMenu() -> [[NSMenuItem]] {
         [[Self.item("열기", #selector(openSelection)), Self.item("미리보기 (Space)", #selector(preview))],
-         [Self.item("원래 위치로 되돌리기", #selector(putBack)), Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:)))],
+         [Self.item("원래 위치로 되돌리기", #selector(putBack)), Self.item("잘라두기", #selector(cut(_:))), Self.item("복사", #selector(copy(_:)))] + acrossItems,
          [Self.item("영구히 지우기… (Delete)", #selector(deleteForever))],
          [Self.item("경로 복사", #selector(copyPath(_:))), Self.item("정보 보기", #selector(showInfo(_:)))]]
     }

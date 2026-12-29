@@ -44,14 +44,17 @@ extension BrowserWindowController {
     var facts: Need {
         let (pane, selection) = (focused, focused.selection)
         let count = selection.count
+        // Search results can be in the Trash even when their search root is not.
+        let outsideTrash = !pane.isInTrash && !selection.contains { pane.session.ops.isInTrash($0.url) }
         let holding: [(Need, Bool)] = [
             (.notEditing, !pane.isRenaming), (.listed, pane.session.state != nil), (.notNavigating, !pane.session.isNavigating),
-            (.folder, !pane.isSearching && !pane.isInTrash), (.outsideTrash, !pane.isInTrash), (.trashed, count > 0 && pane.isTrashItself),
+            (.folder, !pane.isSearching && !pane.isInTrash), (.outsideTrash, outsideTrash), (.trashed, count > 0 && pane.isTrashItself),
             (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual), (.rows, !pane.rows.isEmpty),
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
             (.pasteable, clipboard.hasFiles || clipboard.hasPicture), (.newFavorite, pane.session.state != nil && !newFavorites(nil).isEmpty),
             (.undoable, shared.entry(.undo) != nil), (.redoable, shared.entry(.redo) != nil),
-            (.foldersOnly, count > 0 && selection.allSatisfy(\.isDirectory)), (.archives, count > 0 && selection.allSatisfy { FileOps.isArchive($0.url) }),
+            (.foldersOnly, count > 0 && selection.allSatisfy(\.isDirectory)),
+            (.archives, count > 0 && selection.allSatisfy { !$0.isDirectory && FileOps.isArchive($0.url) }),
             (.elsewhere, pane.isSearching || selection.first?.isLink == true), (.package, count == 1 && selection[0].isPackage),
             (.remote, selection.contains { $0.cloud == .remote }), (.downloaded, selection.contains { $0.cloud == .local }),
         ]
@@ -69,10 +72,10 @@ extension BrowserWindowController {
         if action == #selector(copyToOther) || action == #selector(moveToOther) {
             guard other.session.state != nil, !other.session.isNavigating, !other.isRenaming else { return false }
             // Only a move into the Trash means something, and not for items already there.
-            if other.isInTrash, action == #selector(copyToOther) || focused.isInTrash { return false }
+            if other.isInTrash, action == #selector(copyToOther) || !state.contains(.outsideTrash) { return false }
         }
         // Things deep inside the Trash can only go together with what they are in.
-        if action == #selector(trash), focused.isInTrash, !focused.isTrashItself { return false }
+        if action == #selector(trash), !focused.isTrashItself, !state.contains(.outsideTrash) { return false }
         return state.isSuperset(of: Self.needs[action] ?? [])
     }
 

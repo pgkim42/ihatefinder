@@ -20,9 +20,10 @@ extension BrowserWindowController {
     }
 
     @objc func putBack() {
-        let (urls, known) = (focused.selectedURLs, shared.history.steps)
+        let urls = focused.selectedURLs
+        let items = focused.session.ops.trashedItems(urls)
         let operation = FileOperation("\(FileOperation.name(urls)) 되돌려 놓기", undo: "되돌려 놓기") { ops, job, questions in
-            ops.putBack(urls, known: known, job: job, resolve: questions.resolve)
+            items.onOriginals { ops.putBack($0, job: job, resolve: questions.resolve) }
         }
         (operation.items, operation.changesItems) = (urls, true)
         run(operation)

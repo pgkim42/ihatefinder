@@ -55,11 +55,6 @@ extension FileOps {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    /// Whether a path leads to one of those folders that have such a Trash.
-    static func isCloud(_ parts: ArraySlice<String>) -> Bool {
-        parts.last == mobile || parts.suffix(2) == [mobile, drive] || parts.dropLast().last == storage
-    }
-
     /// Asks the system to download items, or to drop their local copies while they stay in iCloud.
     /// Goes on after a failure, since the items do not depend on each other.
     public func setDownloaded(_ downloaded: Bool, _ urls: [URL]) -> [Outcome] {

@@ -7,6 +7,7 @@ public func search(_ root: URL, for query: String, includeHidden: Bool, sort: So
                    soFar: @escaping @Sendable ([FileEntry]) -> Void = { _ in }) throws -> (entries: [FileEntry], issues: [String]) {
     // The chosen root may itself be a link, such as /tmp.
     let start = root.resolvingSymlinksInPath()
+    try Stage.check(start)
     let pattern = NamePattern(query)
     let findings = Findings(sort: sort, soFar: soFar)
     for place in [start, FileOps.systemApplications(for: start)].compactMap({ $0 }) {
@@ -67,23 +68,37 @@ private final class Findings: @unchecked Sendable {
 
 /// Subfolders of the folder `text` points into whose names start with its last component. `~` is home.
 public func folderCompletions(_ text: String, base: URL, includeHidden: Bool) throws -> [URL] {
-    let expanded = (text as NSString).expandingTildeInPath
-    let path = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : base.appendingPathComponent(expanded)
-    let whole = text.hasSuffix("/") || text == "~"
+    var readFolder = false
+    var problem: Error?
+    for reading in Address.readings(text) {
+        do {
+            let path = Address.url(for: reading, from: base)
+            let urls = try matchingFolders(at: path, whole: reading.hasSuffix("/") || text == "~", includeHidden: includeHidden)
+            readFolder = true
+            if !urls.isEmpty { return urls }
+        } catch {
+            problem = error
+        }
+    }
+    if !readFolder, let problem { throw problem }
+    return []
+}
+
+private func matchingFolders(at path: URL, whole: Bool, includeHidden: Bool) throws -> [URL] {
     let prefix = whole ? "" : path.lastPathComponent
-    let folder = whole ? path : path.deletingLastPathComponent()
+    let folder = Address.follow(whole ? path : path.deletingLastPathComponent())
     let options: FileManager.DirectoryEnumerationOptions = includeHidden || prefix.hasPrefix(".") ? [] : [.skipsHiddenFiles]
     // The last syllable may still be growing: 하 leads to 한글, and 한 to 하늘.
-    let strokes = Hangul.strokes(prefix.plainUnits)
-    return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: options)
+    let units = prefix.plainUnits
+    let strokes = Hangul.strokes(units)
+    let initials = units.allSatisfy(Hangul.isConsonant)
+    return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: options)
         .filter { url in
             let name = url.lastPathComponent
-            return prefix.isEmpty || name.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+            let matches = prefix.isEmpty || name.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
                 || Hangul.strokes(name.plainUnits).starts(with: strokes)
-        }
-        .filter { url in
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-            return values?.isDirectory == true && values?.isPackage != true
+                || (initials && Hangul.strokes(name.plainUnits.map(Hangul.initial)).starts(with: strokes))
+            return matches && leadsToFolder(Address.follow(url))
         }
         .map(\.standardizedFileURL)
         .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
@@ -112,7 +127,33 @@ extension FileOps {
         return target.standardizedFileURL
     }
 
-    /// Only a replaced or restored folder needs another search. Moves keep following the items already found.
+    /// A copy or a move into scope can add results below its destination, not just at that path.
+    private func incomingFolder(_ outcome: Outcome, includeHidden: Bool, queryForFolder: (URL) -> String?, entered: (URL) -> Bool) -> URL? {
+        let source = outcome.source
+        guard let target = outcome.destination, source != target, queryForFolder(target) != nil, isPlainFolder(target) else { return nil }
+        // Moving out of a hidden folder or a package exposes descendants a search never saw.
+        if outcome.undo.contains(where: { $0.origin == source }), queryForFolder(source) != nil,
+           includeHidden || !source.lastPathComponent.hasPrefix("."), source.pathExtension == target.pathExtension,
+           entered(source.deletingLastPathComponent()) { return nil }
+        return target.standardizedFileURL
+    }
+
+    /// An incremental search starts below the original root, so check the folders it would have needed to enter.
+    private func canSearch(_ folder: URL, includeHidden: Bool, queryForFolder: (URL) -> String?) -> Bool {
+        var place = folder
+        while queryForFolder(place) != nil {
+            guard isPlainFolder(place) else { return false }
+            if !includeHidden, place.lastPathComponent.hasPrefix(".") || (try? place.resourceValues(forKeys: [.isHiddenKey]))?.isHidden == true {
+                return false
+            }
+            let parent = place.deletingLastPathComponent()
+            if parent.path == place.path { break }
+            place = parent
+        }
+        return true
+    }
+
+    /// Follow existing matches, and search only the new or changed subtrees that may add matches.
     public func update(_ found: [FileEntry], after outcomes: [Outcome], sort: Sort, includeHidden: Bool = false,
                        queryForFolder: (URL) -> String? = { _ in nil }, belongs: (URL) -> Bool)
         -> (entries: [FileEntry], moved: [URL: URL], issues: [String]) {
@@ -121,10 +162,17 @@ extension FileOps {
         moves.add(outcomes) { isInTrash($0) && !exists($0) }
         let replaced = Set(outcomes.compactMap(replacedOrRestored))
         let replacedPaths = Set(replaced.map(\.path))
+        var visible: [URL: Bool] = [:]
+        func entered(_ folder: URL) -> Bool {
+            if let known = visible[folder] { return known }
+            let result = canSearch(folder, includeHidden: includeHidden, queryForFolder: queryForFolder)
+            visible[folder] = result
+            return result
+        }
         var moved: [URL: URL] = [:]
         var entries = found.compactMap { entry -> FileEntry? in
             guard let place = moves.place(of: entry.url) else { return entry.afterReplacing(replacedPaths, includeHidden: includeHidden) }
-            guard !isInTrash(place) else { return nil }
+            guard !isInTrash(place), entered(place.deletingLastPathComponent()) else { return nil }
             moved[entry.url] = place
             return try? FileEntry(place, includeHidden: includeHidden)
         }
@@ -132,10 +180,10 @@ extension FileOps {
         var known = Set<String>()
         entries = entries.filter { known.insert($0.url.path).inserted }
         var issues: [String] = []
-        for folder in replaced {
-            guard let text = queryForFolder(folder), !isInTrash(folder), isPlainFolder(folder) else { continue }
+        let incoming = outcomes.compactMap { incomingFolder($0, includeHidden: includeHidden, queryForFolder: queryForFolder, entered: entered) }
+        for folder in replaced.union(incoming) {
+            guard let text = queryForFolder(folder), !isInTrash(folder), entered(folder) else { continue }
             do {
-                guard try FileEntry(folder, includeHidden: includeHidden) != nil else { continue }
                 let found = try search(folder, for: text, includeHidden: includeHidden, sort: sort, job: FileJob())
                 issues += found.issues
                 entries += found.entries.filter { known.insert($0.url.path).inserted }
@@ -143,8 +191,10 @@ extension FileOps {
                 issues.append("\(folder.path): \(error.localizedDescription)")
             }
         }
-        for place in outcomes.compactMap(\.destination) where !isInTrash(place) && belongs(place) && known.insert(place.standardizedFileURL.path).inserted {
-            if let entry = try? FileEntry(place, includeHidden: includeHidden) { entries.append(entry) }
+        for place in outcomes.compactMap(\.destination) where !isInTrash(place) && belongs(place) {
+            guard known.insert(place.standardizedFileURL.path).inserted, entered(place.deletingLastPathComponent()),
+                  let entry = try? FileEntry(place, includeHidden: includeHidden) else { continue }
+            entries.append(entry)
         }
         return (entries.sorted(by: sort), moved, issues)
     }

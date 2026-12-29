@@ -39,6 +39,19 @@ struct Stat {
         return withUnsafeBytes(of: info) { Data($0) }
     }
     func isSame(as later: Stat) -> Bool { isAway ? content == later.content : bytes == later.bytes }
+
+    /// The same directory may have gained or lost children since we started.
+    func identifies(_ item: URL) -> Bool {
+        guard let now = try? Stat(item.path).raw else { return false }
+        return raw.st_dev == now.st_dev && raw.st_ino == now.st_ino
+    }
+
+    func checkUnchanged(_ item: URL) throws {
+        guard let now = try? Stat(item.path), isSame(as: now) else {
+            throw Problem("‘\(item.lastPathComponent)’이(가) 작업 중에 바뀌어 그대로 두었습니다.")
+        }
+    }
+
     var isDirectory: Bool { raw.st_mode & S_IFMT == S_IFDIR }
     var isLink: Bool { raw.st_mode & S_IFMT == S_IFLNK }
     /// Protected from changes by its owner, like a read-only file from a PC.
@@ -73,8 +86,9 @@ struct Snapshot {
         let info = try Stat(url.path)
         stamps[key] = info
         guard info.isDirectory else { return }
-        for child in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) {
-            try visit(child, key: key + "/" + child.lastPathComponent, job: job)
+        // Foundation omits ordinary ._ files that copyfile carries along.
+        for child in try FolderWalk.read(url.path) {
+            try visit(url.appendingPathComponent(child.name, isDirectory: child.isFolder), key: key + "/" + child.name, job: job)
         }
         guard info.isSame(as: try Stat(url.path)) else { throw Problem("원본 폴더가 상태를 확인하는 동안 변경되었습니다.") }
     }
@@ -151,7 +165,7 @@ final class CopyContext {
         guard end == nil else { return COPYFILE_QUIT }
         if let copy, (try? Stat(path))?.isLink == true {
             links.append((copy, path))
-        } else if !Stage.isStage((path as NSString).lastPathComponent) {
+        } else if code != ENOENT || !Stage.hasStageName((path as NSString).lastPathComponent, includingNumbers: true) {
             // What another tab was copying can be done by now, and gone from here.
             job.miss(path, .init(code: code, isHalf: isBegun))
         }
@@ -195,7 +209,7 @@ final class CopyContext {
     func skips(_ what: Int32) -> Bool {
         switch what {
         case COPYFILE_RECURSE_FILE: path != root && isSidecar(path)
-        case COPYFILE_RECURSE_DIR: Stage.isStage((path as NSString).lastPathComponent)
+        case COPYFILE_RECURSE_DIR: Stage.isStage(at: path)
         default: false
         }
     }
@@ -218,7 +232,7 @@ private let copyCallback: copyfile_callback_t = { what, stage, state, source, co
     if let source { context.follow(String(cString: source), what) }
     if stage == COPYFILE_ERR || what == COPYFILE_RECURSE_ERROR { return context.leaveOut(code, copy.map { String(cString: $0) }) }
     if stage == COPYFILE_FINISH, [COPYFILE_RECURSE_FILE, COPYFILE_RECURSE_DIR_CLEANUP].contains(what), let source, let copy {
-        if what == COPYFILE_RECURSE_DIR_CLEANUP, Stage.isStage((String(cString: source) as NSString).lastPathComponent) { rmdir(copy) }
+        if what == COPYFILE_RECURSE_DIR_CLEANUP, Stage.isStage(at: context.path) { rmdir(copy) }
         context.finish(String(cString: source), String(cString: copy))
         return COPYFILE_CONTINUE
     }

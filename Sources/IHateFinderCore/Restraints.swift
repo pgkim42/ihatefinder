@@ -53,7 +53,9 @@ extension FileOps {
         return place
     }
 
-    func putInTrash(_ item: URL) throws -> URL {
-        try whileWritable(item) { try trash(item) }
+    func putInTrash(_ item: URL, from origin: URL? = nil) throws -> URL {
+        let trashed = try whileWritable(item) { try trash(item) }
+        trashOrigins.remember(trashed, from: origin ?? item)
+        return trashed
     }
 }

@@ -44,6 +44,7 @@ struct Tool {
             do {
                 try job.check()
                 try watch(new, String(bytes: rest, encoding: .utf8) ?? "")
+                try job.check()
             } catch {
                 process.terminate()
                 process.waitUntilExit()

@@ -63,15 +63,17 @@ struct Cancelled: LocalizedError {
     var errorDescription: String? { "작업을 취소했습니다." }
 }
 
-/// A path and the identity of the item an operation left there.
+/// A path and the identity of the item chosen or left there.
 public struct Mark: Equatable, Sendable {
     public let url: URL
     let id: FileID?
 
-    init(_ url: URL) {
+    package init(_ url: URL) {
         self.url = url
         id = FileID(url)
     }
+
+    package var isCurrent: Bool { id != nil && id == FileID(url) }
 }
 
 /// One inverse action. A record's steps are undone last to first, and only into empty places.

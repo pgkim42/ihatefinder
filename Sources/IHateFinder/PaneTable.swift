@@ -369,7 +369,8 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
             let passed = rows(in: NSRect(x: 0, y: min(start.y, point.y), width: bounds.width, height: max(1, abs(start.y - point.y))))
             pane?.pick(IndexSet(integersIn: passed.location..<(passed.location + passed.length)), besides: kept, from: first)
         }
-        if !dragged, let first { pane?.choose(first, event.modifierFlags) }
+        guard !dragged else { return }
+        if let first { pane?.choose(first, event.modifierFlags) } else { deselectAll(nil) }
     }
 
     /// Ctrl-click selects instead of opening the menu; secondary clicks still open it.

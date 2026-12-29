@@ -7,7 +7,7 @@ public struct Totals: Equatable, Sendable {
     public var bytes: Int64 = 0
     /// The space they take on the disk: less for compressed and iCloud files, more for many small ones.
     public var allocated: Int64 = 0
-    /// Folders that could not be read, so the rest is the least there is.
+    /// Folders whose contents could not be fully read, so the rest is the least there is.
     public var unreadable = 0
 
     public init() {}
@@ -42,7 +42,13 @@ public func measure(_ urls: [URL], job: FileJob, soFar: @escaping @Sendable (Tot
         FolderWalk(includeHidden: true, entersPackages: true, job: job).run(url.path, visit: { folder, items in
             var part = Totals()
             for item in items {
-                if item.isFolder { part.folders += 1 } else if let info = try? Stat(folder + "/" + item.name) { part.add(info) }
+                if item.isFolder {
+                    part.folders += 1
+                } else if let info = try? Stat(folder + "/" + item.name) {
+                    part.add(info)
+                } else {
+                    part.unreadable = 1
+                }
             }
             sum.add(part)
         }, failed: { _, _ in

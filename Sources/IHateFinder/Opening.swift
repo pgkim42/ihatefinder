@@ -45,9 +45,7 @@ extension BrowserWindowController {
         let files = urls.filter { !archives.contains($0) }
         if !files.isEmpty { launch(.files(files)) }
         folders.forEach { openTab(at: $0, inFront: false) }
-        guard !archives.isEmpty else { return }
-        // What comes out of an archive would be in the Trash as well, and gone when that is emptied.
-        if pane.isInTrash { alert("휴지통에 든 압축 파일은 풀지 않습니다. 원래 위치로 되돌리거나 다른 폴더로 꺼낸 뒤 여십시오.") } else { extract(archives) }
+        extract(archives)
     }
 
     @objc func openWith(_ sender: NSMenuItem) {

@@ -8,13 +8,38 @@ struct Questions: Sendable {
     /// Whether locked items may be unlocked.
     let unlock: @Sendable ([URL]) -> Bool
 
-    /// Takes the locks off items that are about to change. False when the user would rather keep them.
-    func mayChange(_ urls: [URL], _ ops: FileOps) -> Bool {
+    /// The answer applies to the selection the question was about, not new files that have taken their names.
+    func changing(_ urls: [URL], _ ops: FileOps, job: FileJob, into destination: TransferFolder? = nil, _ change: () -> [Outcome]) -> [Outcome] {
         let locked = ops.locked(urls)
-        guard !locked.isEmpty else { return true }
-        guard unlock(locked) else { return false }
+        guard !locked.isEmpty else { return change() }
+        let originals = urls.map(Mark.init)
+        guard !job.isCancelled, unlock(locked), !job.isCancelled else { return [] }
+        if let problem = destination?.problem {
+            return urls.enumerated().map { $0 == 0 ? .failed($1, problem) : .unprocessed($1) }
+        }
+        if let index = originals.firstIndex(where: { !$0.isCurrent }) {
+            let problem = Problem("잠금 해제를 확인하는 동안 항목이 바뀌어 작업을 시작하지 않았습니다.")
+            return urls.enumerated().map { $0 == index ? .failed($1, problem) : .unprocessed($1) }
+        }
         locked.forEach { ops.setLocked($0, false) }
-        return true
+        return change()
+    }
+}
+
+extension Array where Element == Mark {
+    /// A queued transfer can still act on the other files. A batch of new names, however, is one plan.
+    func onOriginals(together: Bool = false, _ work: ([URL]) -> [Outcome]) -> [Outcome] {
+        var current: [URL] = []
+        var failed: [Outcome] = []
+        for item in self {
+            if item.isCurrent {
+                current.append(item.url)
+            } else {
+                failed.append(.failed(item.url, Problem("선택한 항목이 없어졌거나 다른 항목으로 바뀌어 그대로 두었습니다.")))
+            }
+        }
+        if together, !failed.isEmpty { return failed + current.map(Outcome.unprocessed) }
+        return current.isEmpty ? failed : work(current) + failed
     }
 }
 
@@ -28,8 +53,15 @@ final class FileOperation {
         let pane: FilePaneController
         let folder: URL
         let selection: Set<URL>
+        let choices: Int
         /// Takes over when the selected items go away.
         let next: URL?
+
+        @MainActor
+        init(_ pane: FilePaneController) {
+            self.pane = pane
+            (folder, selection, choices, next) = (pane.session.url, Set(pane.selectedURLs), pane.choices, pane.neighbor)
+        }
     }
 
     private static var count = 0
@@ -42,6 +74,8 @@ final class FileOperation {
     /// What it reads or changes, and the folder it fills.
     var items: [URL] = []
     var destination: URL?
+    /// Copies into a different folder can replace an item there. Duplicates and archives always get a free name.
+    var canReplace = false
     /// Moves, renames or deletes its items, so nothing else can count on finding them.
     var changesItems = false
     /// Runs at once instead of waiting for its turn.
@@ -106,18 +140,31 @@ final class FileOperation {
 
     /// The first item one of the two would take away from the other. `sideBySide`: `other` does not wait for this one to end.
     func clash(with other: FileOperation, sideBySide: Bool) -> URL? {
-        let overtakes = other.changesItems && (other.isQuick || sideBySide)
-        if changesItems || overtakes {
+        if changesItems {
             let mine = Set(items.map(\.standardizedFileURL.path))
-            let used = other.items + [(sideBySide || other.isQuick) && changesItems ? other.destination : nil].compactMap { $0 }
+            let used = other.items + [other.destination].compactMap { $0 }
             if let taken = used.first(where: { Self.isInside($0, mine) }) { return taken }
         }
-        guard overtakes else { return nil }
-        let theirs = Set(other.items.map(\.standardizedFileURL.path))
+        guard other.isQuick || sideBySide, other.changesItems || other.canReplace else { return nil }
+        let changing = (other.changesItems ? other.items : []) + other.transferTargets
+        guard !changing.isEmpty else { return nil }
+        let theirs = Set(changing.map(\.standardizedFileURL.path))
         // A folder with the name of a copied one can be the one it is merged with.
-        let places = destination.map { folder in items.map { folder.appendingPathComponent($0.lastPathComponent) } } ?? []
-        return (items + [destination].compactMap { $0 } + places).first { Self.isInside($0, theirs) }
-            ?? other.items.first { Self.isInside($0, Set(places.map(\.standardizedFileURL.path))) }
+        let protected = items + transferTargets
+        let paths = Set(protected.map(\.standardizedFileURL.path))
+        return (protected + [destination].compactMap { $0 }).first { Self.isInside($0, theirs) }
+            ?? changing.first { Self.isInside($0, paths) }
+    }
+
+    private var transferTargets: [URL] {
+        guard let destination else { return [] }
+        let folder = destination.resolvingSymlinksInPath()
+        return items.compactMap { item in
+            let target = folder.appendingPathComponent(item.lastPathComponent, isDirectory: false)
+            // A copy in place gets a free name. Elsewhere, reserve the spelling of the existing directory entry.
+            guard target.path != item.standardizedFileURL.path else { return nil }
+            return Address.listed(target, in: folder)
+        }
     }
 
     /// Whether `url` is one of the paths or lies below one.
@@ -143,7 +190,7 @@ extension BrowserWindowController {
             reload()
             return false
         }
-        operation.places = [left, right].map { .init(pane: $0, folder: $0.session.url, selection: Set($0.selectedURLs), next: $0.neighbor) }
+        operation.places = [left, right].map(FileOperation.Place.init)
         operations.append(operation)
         startNext()
         guard let isFast = operation.isFast else { return true }
@@ -236,7 +283,7 @@ extension BrowserWindowController {
         let left = outcomes.filter { outcome in outcome.destination.map { $0 == outcome.source || folder($0) != folder(outcome.source) } == true }
         let gone = Set(operation.changesItems ? left.map(\.source) : [])
         for place in operation.places where !place.pane.isSearching && place.pane.session.url == place.folder
-            && place.selection.isSuperset(of: place.pane.selectedURLs) {
+            && place.pane.choices == place.choices && place.selection.isSuperset(of: place.pane.selectedURLs) {
             if let items = folders[place.folder.path] {
                 place.pane.selectAfterReload(items)
             } else if let next = place.next, !place.selection.isDisjoint(with: gone) {

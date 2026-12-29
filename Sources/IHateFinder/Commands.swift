@@ -6,15 +6,24 @@ extension BrowserWindowController {
     /// The folder a menu item was made for, such as the one under the pointer; without one a command acts on the pane.
     func place(of sender: Any?) -> URL? { (sender as? NSMenuItem)?.representedObject as? URL }
 
-    func transfer(_ urls: [URL], to folder: URL, move: Bool, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
-        if move, focused.session.ops.isInTrash(folder) { return moveToTrash(urls) }
+    func transfer(_ urls: [URL], to folder: URL, move: Bool, cut: [Mark] = [], then finish: @escaping ([Outcome]) -> Void = { _ in }) {
+        let items = cut.isEmpty ? urls.map(Mark.init) : cut
+        if move, focused.session.ops.isInTrash(folder) { return moveToTrash(urls, cut: items, then: finish) }
+        let destination = TransferFolder(folder)
         let verb = move ? "이동" : "복사"
         let title = "\(FileOperation.name(urls)) \(verb) → \(focused.session.ops.name(of: folder))"
         let operation = FileOperation(title, undo: move ? "옮기기" : "복사") { ops, job, questions in
-            guard !move || questions.mayChange(urls, ops) else { return [] }
-            return ops.transfer(urls, to: folder, move: move, job: job, resolve: questions.resolve)
+            if let problem = destination.problem {
+                return urls.enumerated().map { $0 == 0 ? .failed($1, problem) : .unprocessed($1) }
+            }
+            return items.onOriginals { current in
+                questions.changing(move ? current : [], ops, job: job, into: destination) {
+                    ops.transfer(current, to: folder, move: move, job: job, resolve: questions.resolve)
+                }
+            }
         }
         (operation.items, operation.destination, operation.changesItems) = (urls, folder, move)
+        operation.canReplace = true
         (operation.selectsResults, operation.finish) = (true, finish)
         // Moving within a disk only changes names, so it does not have to wait until a long copy is done.
         let (ops, sources) = (focused.session.ops, Set(urls.map { $0.deletingLastPathComponent() }))
@@ -25,7 +34,7 @@ extension BrowserWindowController {
     @objc func paste(_ sender: Any?) {
         let folder = place(of: sender) ?? focused.session.url
         guard let contents = clipboard.read() else { return pastePicture(into: folder) }
-        transfer(contents.urls, to: folder, move: contents.isCut) { [clipboard] outcomes in
+        transfer(contents.urls, to: folder, move: contents.isCut, cut: contents.cut) { [clipboard] outcomes in
             // Where the files are already, pasting only ends the cut. Nothing happens when they are locked and stay so.
             if !outcomes.isEmpty, outcomes.allSatisfy({ $0.destination == $0.source }) { return clipboard.release(contents) }
             clipboard.consume(outcomes.compactMap { $0.destination == nil ? nil : $0.source }, from: contents)
@@ -74,7 +83,7 @@ extension BrowserWindowController {
     @objc func groupSelection() {
         let (pane, parent, urls, moment) = (focused, focused.session.url, focused.selectedURLs, focused.moment)
         let operation = FileOperation("\(FileOperation.name(urls)) 새 폴더에 넣기", undo: "새 폴더에 넣기") { ops, job, questions in
-            questions.mayChange(urls, ops) ? ops.group(urls, in: parent, job: job) : []
+            questions.changing(urls, ops, job: job) { ops.group(urls, in: parent, job: job) }
         }
         (operation.items, operation.changesItems, operation.isQuick) = (urls, true, true)
         operation.finish = { outcomes in outcomes.first?.destination.map { pane.name($0, since: moment) } }
@@ -84,9 +93,11 @@ extension BrowserWindowController {
     /// Copies each item next to itself.
     @objc func duplicate() {
         let urls = focused.selectedURLs
-        let folders = Dictionary(grouping: urls) { $0.deletingLastPathComponent() }.sorted { $0.key.path < $1.key.path }
+        let folders = Dictionary(grouping: urls.map(Mark.init)) { $0.url.deletingLastPathComponent() }.sorted { $0.key.path < $1.key.path }
         let operation = FileOperation("\(FileOperation.name(urls)) 복제", undo: "복제") { ops, job, questions in
-            folders.flatMap { ops.transfer($0.value, to: $0.key, move: false, job: job, resolve: questions.resolve) }
+            folders.flatMap { folder, items in
+                items.onOriginals { ops.transfer($0, to: folder, move: false, job: job, resolve: questions.resolve) }
+            }
         }
         (operation.items, operation.destination, operation.selectsResults) = (urls, folders.first?.key, true)
         run(operation)
@@ -106,11 +117,15 @@ extension BrowserWindowController {
         if focused.isTrashItself { deleteForever() } else { moveToTrash(focused.selectedURLs) }
     }
 
-    func moveToTrash(_ urls: [URL]) {
-        let operation = FileOperation("\(FileOperation.name(urls)) 휴지통으로 보내기", undo: "휴지통으로 보내기") { ops, _, questions in
-            questions.mayChange(urls, ops) ? ops.trash(urls) : []
+    func moveToTrash(_ urls: [URL], cut: [Mark] = [], then finish: @escaping ([Outcome]) -> Void = { _ in }) {
+        let items = cut.isEmpty ? urls.map(Mark.init) : cut
+        let operation = FileOperation("\(FileOperation.name(urls)) 휴지통으로 보내기", undo: "휴지통으로 보내기") { ops, job, questions in
+            items.onOriginals { current in
+                questions.changing(current, ops, job: job) { ops.trash(current) }
+            }
         }
         (operation.items, operation.changesItems, operation.isQuick) = (urls, true, true)
+        operation.finish = finish
         // Finder can ask for a password where this app is refused.
         operation.offer = { [weak self] outcomes in
             guard let self, let refused = outcomes.first(where: { $0.label == "실패" }) else { return nil }
@@ -121,11 +136,16 @@ extension BrowserWindowController {
     }
 
     /// `selects` the item again under its new name, as long as nobody chooses another one.
-    func rename(_ url: URL, to name: String, selects: Bool = true, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
-        let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, _, questions in
-            questions.mayChange([url], ops) ? ops.rename(url, to: name, resolve: questions.resolve) : []
+    func rename(_ url: URL, to name: String, original: Mark? = nil, selects: Bool = true, then finish: @escaping ([Outcome]) -> Void = { _ in }) {
+        let operation = FileOperation("\(FileOperation.name([url])) 이름 바꾸기", undo: "이름 바꾸기") { ops, job, questions in
+            if let original, original.url != url || !original.isCurrent {
+                return [.failed(url, Problem("이름을 편집하는 동안 항목이 바뀌어 그대로 두었습니다."))]
+            }
+            return questions.changing([url], ops, job: job) { ops.rename(url, to: name, resolve: questions.resolve) }
         }
-        (operation.items, operation.changesItems, operation.isQuick, operation.selectsResults) = ([url], true, true, selects)
+        // Renaming can replace the item at the new name, including a folder another tab is reading.
+        let target = url.deletingLastPathComponent().appendingPathComponent(name.trimmingCharacters(in: .whitespaces))
+        (operation.items, operation.changesItems, operation.isQuick, operation.selectsResults) = ([url, Address.listed(target)], true, true, selects)
         operation.finish = finish
         run(operation)
     }

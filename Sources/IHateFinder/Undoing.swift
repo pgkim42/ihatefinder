@@ -16,7 +16,7 @@ extension BrowserWindowController {
         guard let entry = shared.entry(direction) else { return }
         let (steps, ops) = (entry.steps, focused.session.ops)
         let operation = FileOperation("\(direction.title): \(entry.title)", undo: nil) { ops, job, questions in
-            questions.mayChange(steps.map(\.item), ops) ? ops.undo(steps, job: job) : []
+            ops.undo(steps, job: job, unlock: questions.unlock)
         }
         let id = operation.id
         // Where they go back to is in use as well.

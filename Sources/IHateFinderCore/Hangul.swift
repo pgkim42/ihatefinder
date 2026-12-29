@@ -35,11 +35,26 @@ enum Hangul {
     static func strokes(_ text: some Sequence<UInt16>) -> [UInt16] {
         text.flatMap(letters).map { keys[$0] ?? $0 }
     }
+
+    /// Standalone modern jamo use the same letters as a keyboard's compatibility jamo.
+    fileprivate static func modernLetter(_ unit: UInt16) -> UInt16 {
+        switch unit {
+        case 0x1100...0x1112: initials[Int(unit - 0x1100)]
+        case 0x1161...0x1175: modernVowels[Int(unit - 0x1161)]
+        case 0x11A8...0x11C2: modernFinals[Int(unit - 0x11A8)]
+        default: unit
+        }
+    }
+
+    private static let modernVowels = Array("ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ".utf16)
+    private static let modernFinals = Array("ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ".utf16)
 }
 
 extension String {
-    /// Composed and in lower case, so names compare alike however the disk spells them.
-    var plainUnits: [UInt16] { Array(precomposedStringWithCanonicalMapping.lowercased().utf16) }
+    /// Composed and folded so Hangul and neighboring text follow the same name rules.
+    var plainUnits: [UInt16] {
+        folding(options: .diacriticInsensitive, locale: nil).precomposedStringWithCanonicalMapping.lowercased().utf16.map(Hangul.modernLetter)
+    }
     /// Wildcards count whole characters, including those spanning several UTF-16 units.
     var bareUnits: [Character] { Array(folding(options: .diacriticInsensitive, locale: nil).lowercased()) }
 }

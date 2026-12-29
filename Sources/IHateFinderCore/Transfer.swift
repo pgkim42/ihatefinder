@@ -1,36 +1,101 @@
 import Foundation
 
+/// Where the files were meant to go, even if a dialog or another operation holds up the transfer.
+package struct TransferFolder: Sendable {
+    private let folder: URL
+    private let original: Stat?
+
+    package init(_ folder: URL) {
+        self.folder = folder
+        original = try? Stat(folder.real.path)
+    }
+
+    package var problem: Problem? {
+        guard let original, original.isDirectory else { return Problem("대상 폴더가 없습니다: \(folder.path)") }
+        let resolved = folder.real
+        guard original.identifies(resolved) else { return Problem("작업 중 대상 폴더가 바뀌었습니다: \(folder.path)") }
+        if Stage.contains(resolved) { return Stage.unavailable }
+        return nil
+    }
+}
+
 extension FileOps {
+    /// Copies or moves each item into `folder`. Goes on after a failure, unless nothing else can work either.
+    /// Merging folders reports what was in them as well, before the folder itself.
+    public func transfer(_ items: [URL], to folder: URL, move: Bool, job: FileJob, resolve: Resolve) -> [Outcome] {
+        // Someone who takes everything in a folder to one of its folders means everything else.
+        let destination = folder.resolvingSymlinksInPath()
+        let others = items.count > 1 ? items.filter { $0.path != folder.path && $0.standardizedFileURL.path != destination.path } : items
+        let urls = move ? Self.outermost(others) : others
+        let originals = urls.map { try? Stat($0.path) }
+        let home = TransferFolder(folder)
+        let copies = urls.filter { !move || !sameVolume($0, folder) }
+        let isInstant = clone && copies.allSatisfy { sameVolume($0, folder) } && Volume(folder).clones
+        // Adding up takes a moment, so only for bytes that have to travel.
+        if !isInstant, !copies.isEmpty, let sum = try? measure(copies, job: job) {
+            job.expect(sum.bytes)
+            if let problem = lackOfRoom(for: sum, copies, in: folder) { return urls.enumerated().map { $0 == 0 ? .failed($1, problem) : .unprocessed($1) } }
+        }
+        return each(urls) { index, url in
+            job.start(url, item: index, of: urls.count)
+            try job.check()
+            guard let original = originals[index] else { throw Problem("원본 항목이 없습니다.") }
+            guard original.identifies(url) else { throw Problem("작업을 기다리는 동안 원본 항목이 바뀌었습니다.") }
+            // Only losing the common destination prevents the remaining, unrelated transfers.
+            if let problem = home.problem { throw Problem(problem.message, endsAll: true) }
+            guard try !isInside(folder, url) else { throw Problem("폴더를 그 안으로 옮길 수 없습니다.") }
+            return try place(url, at: folder.appendingPathComponent(url.lastPathComponent), move: move, job: job, resolve: resolve)
+        }
+    }
+
+    /// Why the items cannot fit, when that is certain: sparse and iCloud files say little about the room they need,
+    /// and what is there already may stay as it is.
+    private func lackOfRoom(for sum: Totals, _ items: [URL], in folder: URL) -> Problem? {
+        let free = freeSpace(folder)
+        guard sum.bytes > free, sum.allocated > sum.bytes / 10 * 9,
+              !items.contains(where: { exists(folder.appendingPathComponent($0.lastPathComponent)) }) else { return nil }
+        let text = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        return Problem("디스크 공간이 부족해 시작하지 않았습니다. 필요한 공간 \(text(sum.bytes)), 남은 공간 \(text(free))", endsAll: true)
+    }
+
     /// Settles a name conflict at `target`, then writes there.
     func place(_ source: URL, at target: URL, move: Bool, job: FileJob, resolve: Resolve) throws -> [Outcome] {
-        if move, target.standardizedFileURL == source.standardizedFileURL {
-            return [.done(source, to: source, undo: [])]
+        guard !Stage.protects(source), !Stage.protects(target) else { throw Stage.unavailable }
+        guard let existing = try? Stat(target.path) else {
+            return [try put(source, at: target, move: move, job: job)]
         }
-        guard exists(target), !move || !sameEntry(source, target) else {
-            return [try put(source, at: target, move: move, replace: false, job: job)]
-        }
-        // An item copied into its own folder, even through a link, can only be a duplicate.
+        // Resolve the parent, not the item: moving a link must not move what it points to.
         let folders = [source, target].map { $0.deletingLastPathComponent().resolvingSymlinksInPath().path }
+        if move, folders[0] == folders[1] {
+            if source.lastPathComponent == target.lastPathComponent { return [.done(source, to: source, undo: [])] }
+            if sameEntry(source, target) { return [try put(source, at: target, move: true, job: job)] }
+        }
+        let original = try Stat(source.path)
+        let home = TransferFolder(target.deletingLastPathComponent())
         let choice = !move && folders[0] == folders[1] ? .keepBoth : resolve(source, target)
         try job.check()
+        if choice != .skip {
+            if let problem = home.problem { throw problem }
+            try original.checkUnchanged(source)
+        }
         switch choice {
         case .skip:
             job.leaveOut((try? measure([source], job: job).bytes) ?? 0)
             return [.skipped(source)]
         case .replace:
-            return [try put(source, at: target, move: move, replace: true, job: job)]
+            return [try put(source, at: target, move: move, replacing: existing, job: job)]
         case .keepBoth:
             let free = freeName(target.lastPathComponent, in: target.deletingLastPathComponent(), from: 1, isFolder: isPlainFolder(source))
-            return [try put(source, at: free, move: move, replace: false, job: job)]
+            return [try put(source, at: free, move: move, job: job)]
         case .merge:
+            try existing.checkUnchanged(target)
             return try merge(source, into: target, move: move, job: job, resolve: resolve)
         }
     }
 
     /// Hard links share a file ID, but only a case-only rename refers to the same directory entry.
-    private func sameEntry(_ source: URL, _ target: URL) -> Bool {
+    func sameEntry(_ source: URL, _ target: URL) -> Bool {
         guard let id = FileID(source), id == FileID(target),
-              let parent = FileID(source.deletingLastPathComponent()), parent == FileID(target.deletingLastPathComponent()),
               let name = try? source.resourceValues(forKeys: [.nameKey]).name else { return false }
         return name == (try? target.resourceValues(forKeys: [.nameKey]).name)
     }
@@ -44,14 +109,16 @@ extension FileOps {
     /// and a file that is there already stays.
     private func placeInside(_ target: URL, _ source: URL, move: Bool, job: FileJob, resolve: Resolve) throws -> [Outcome] {
         if canMerge(source, target) { return try merge(source, into: target, move: move, job: job, resolve: resolve) }
-        guard let size = try sameFile(source, target, job: job) else { return try place(source, at: target, move: move, job: job, resolve: resolve) }
+        guard let size = try sameFile(source, target, job: job), sameAttributes(source.path, target.path) else {
+            return try place(source, at: target, move: move, job: job, resolve: resolve)
+        }
         job.leaveOut(size)
         return [.done(source, to: target, undo: move ? [.move(Mark(try putInTrash(source)), back: source)] : [])]
     }
 
     /// The size of two files with the same contents. Size and date alone are not enough: files written together often share both.
     func sameFile(_ source: URL, _ target: URL, job: FileJob) throws -> Int64? {
-        guard let (a, b) = try? (Stat(source.path).raw, Stat(target.path).raw), a.st_mode & S_IFMT == S_IFREG, b.st_mode & S_IFMT == S_IFREG,
+        guard let (a, b) = try? (Stat(source.path).raw, Stat(target.path).raw), a.st_mode & S_IFMT == S_IFREG, a.st_mode == b.st_mode,
               a.st_size == b.st_size, let one = try? FileHandle(forReadingFrom: source), let other = try? FileHandle(forReadingFrom: target) else { return nil }
         defer { [one, other].forEach { try? $0.close() } }
         var place: Int64 = 0
@@ -65,7 +132,8 @@ extension FileOps {
             place += Int64(count)
         }
         // Reading can take minutes, and the other file can be another one by then, or gone. One of the two is about to go because of it.
-        guard let now = try? Stat(target.path), Stat(raw: b).isSame(as: now) else { return nil }
+        try Stat(raw: a).checkUnchanged(source)
+        try Stat(raw: b).checkUnchanged(target)
         return Int64(a.st_size)
     }
 
@@ -73,39 +141,57 @@ extension FileOps {
     /// A folder emptied by a move goes to the Trash last, so that undoing brings it back first.
     private func merge(_ source: URL, into target: URL, move: Bool, job: FileJob, resolve: Resolve) throws -> [Outcome] {
         guard canMerge(source, target) else { throw Problem("폴더끼리만 합칠 수 있습니다.") }
-        let children = { try names(in: source).filter { $0 != ".DS_Store" && !Stage.isStage($0) }.sorted() }
-        let outcomes = each(try children().map(source.appendingPathComponent)) { _, child in
+        let original = try Stat(source.path)
+        let home = TransferFolder(target)
+        func problem() -> Problem? {
+            guard original.identifies(source) else { return Problem("합치는 동안 원본 폴더가 바뀌었습니다.") }
+            return home.problem
+        }
+        let children = { try userNames(in: source).filter { !Stage.isStage(at: source.path + "/" + $0) }.sorted() }
+        let items = try children().map(source.appendingPathComponent)
+        let originals = items.map { try? Stat($0.path) }
+        let outcomes = each(items) { index, child in
             job.phase(.preparing, file: child)
             try job.check()
+            if let issue = problem() { throw issue }
+            guard originals[index]?.identifies(child) == true else { throw Problem("합치는 동안 원본 항목이 바뀌었습니다.") }
             return try placeInside(target.appendingPathComponent(child.lastPathComponent), child, move: move, job: job, resolve: resolve)
         }
         guard !outcomes.contains(where: \.stops) else { return outcomes }
+        if let issue = problem() { return outcomes + [.failed(source, issue)] }
         guard move else { return outcomes + [.done(source, to: target, undo: [])] }
-        let left: [String]
         // What has been moved by now is still worth telling, and undoing.
-        do { left = try children() } catch { return outcomes + [.failed(source, Problem(error))] }
-        guard left.isEmpty else {
-            return outcomes + [.skipped(source, reason: "옮기지 않은 항목이 있어 원본 폴더를 남겨 두었습니다.")]
-        }
+        let last = attempt(source) { try finishMerge(source, into: target, empty: children().isEmpty, problem: problem) }
+        return outcomes + [last]
+    }
+
+    private func finishMerge(_ source: URL, into target: URL, empty: Bool, problem: () -> Problem?) throws -> Outcome {
+        guard empty else { return .skipped(source, reason: "옮기지 않은 항목이 있어 원본 폴더를 남겨 두었습니다.") }
+        if let issue = problem() { throw issue }
         do {
-            return outcomes + [.done(source, to: target, undo: [.move(Mark(try putInTrash(source)), back: source)])]
+            return .done(source, to: target, undo: [.move(Mark(try putInTrash(source)), back: source)])
         } catch {
             let warning = Problem("내용은 모두 옮겼지만 빈 원본 폴더를 휴지통으로 보내지 못했습니다: \(error.localizedDescription)", keep: [source])
-            return outcomes + [.done(source, to: target, undo: [], warning: warning)]
+            return .done(source, to: target, undo: [], warning: warning)
         }
     }
 
     /// Copies are staged on the destination volume, so a cancelled or failed copy never touches the target.
     /// A replaced item is moved aside, then trashed once the new one is in place.
     /// A move across volumes trashes the source only after the copy and an unchanged-source check.
-    func put(_ source: URL, at target: URL, move: Bool, replace: Bool, job: FileJob) throws -> Outcome {
+    func put(_ source: URL, at target: URL, move: Bool, replacing: Stat? = nil, job: FileJob) throws -> Outcome {
         let local = sameVolume(source, target.deletingLastPathComponent())
+        let replace = replacing != nil
         if let item = locked((move ? [source] : []) + (replace ? [target] : [])).first {
             throw Problem("‘\(item.lastPathComponent)’은(는) 잠긴 항목입니다. 정보 보기에서 잠금을 푼 뒤 다시 시도하십시오.")
         }
         if move, local, !replace {
+            let original = try Stat(source.path)
+            let home = TransferFolder(target.deletingLastPathComponent())
             job.phase(.committing)
             try job.check()
+            if let problem = home.problem { throw problem }
+            try original.checkUnchanged(source)
             try moveItem(source, to: target)
             return .done(source, to: target, undo: [.move(Mark(target), back: source)])
         }
@@ -113,11 +199,15 @@ extension FileOps {
             throw Problem("‘\(source.lastPathComponent)’은(는) 바꾸려는 폴더 안에 있습니다. 합치기나 둘 다 유지를 고르십시오.")
         }
         let snapshot = move && !local ? try Snapshot(source, job: job) : nil
+        let original = move && local ? try Stat(source.path) : nil
         var stage = try Stage(beside: target, in: stages)
         do {
             if !(move && local) { stage.missing = try copy(source, into: stage, clone: clone && local, job: job) }
             job.phase(.committing)
             try job.check()
+            try stage.checkHome()
+            try original?.checkUnchanged(source)
+            try replacing?.checkUnchanged(target)
         } catch {
             stage.discard()
             throw error
@@ -135,14 +225,15 @@ extension FileOps {
             try copy(source, stage.incoming, clone, job)
         } catch let error as POSIXError where clone && !Problem.endsAll(error.code.rawValue) {
             // Cloning locks a folder before it is filled; copying does not.
-            stage.empty()
+            try stage.empty()
             _ = job.takeMissing()
             return try copy(source, into: stage, clone: false, job: job)
         }
+        try stage.checkHome()
         let missing = job.takeMissing().map { (path: String($0.key.dropFirst(source.path.count + 1)), miss: $0.value) }.sorted { $0.path < $1.path }
         if clone, !missing.isEmpty {
             // The same goes for a read-only folder.
-            stage.empty()
+            try stage.empty()
             return try copy(source, into: stage, clone: false, job: job)
         }
         // Half a file would look like a whole one. Where nothing of it was written there can be another item, with the same name in other letters.
@@ -162,7 +253,7 @@ extension FileOps {
         var replaced: URL?
         if exists(stage.old) {
             do {
-                replaced = try putInTrash(stage.old)
+                replaced = try putInTrash(stage.old, from: stage.beside(target))
             } catch {
                 let kept = keep(stage.old, in: stage.place.deletingLastPathComponent())
                 if kept != stage.old { replaced = kept }

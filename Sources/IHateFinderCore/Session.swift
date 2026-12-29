@@ -119,7 +119,7 @@ public final class BrowserSession {
         let leaving = captureView?()
         guard destination != url || leaving?.lens.isSearch == true else {
             // Coming back to where we are gives up the way elsewhere.
-            return isNavigating && revision > 0 ? start(Request(url: url, step: .reload)) : reload()
+            return isNavigating ? start(Request(url: url, step: .reload)) : reload()
         }
         // Leaving a search for its own folder is still a new visit.
         start(Request(url: destination, step: .visit, leaving: leaving, arriving: destination == url ? View() : nil, climbs: climbs))

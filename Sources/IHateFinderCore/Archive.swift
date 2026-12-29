@@ -16,12 +16,13 @@ extension FileOps {
         let name = items.count == 1 ? first.lastPathComponent : folder.path == "/" ? "압축" : folder.lastPathComponent
         let title = "‘\(first.lastPathComponent)’" + (items.count > 1 ? " 외 \(items.count - 1)개" : "")
         return attempt(first) {
+            let sources = Self.outermost(items).map(Mark.init)
             let stage = try Stage(beside: first, in: stages)
             defer { stage.discard() }
             let (zip, list) = (stage.url.appendingPathComponent(name + ".zip"), stage.url.appendingPathComponent("list"))
             job.phase(.preparing)
-            var contents = ZipContents()
-            for item in items { try contents.add(item, job: job) }
+            let contents = try ZipContents(sources, job: job)
+            try stage.checkHome()
             try contents.text.write(to: list, atomically: false, encoding: .utf8)
             var finished = 0
             let result = try Tool(command: tool + [zip.path, "@" + list.path]).run(log: stage.url.appendingPathComponent("log"), job: job) { lines, _ in
@@ -30,6 +31,8 @@ extension FileOps {
                 job.phase(.copying(bytes, of: bytes == 0 ? nil : contents.total))
             }
             guard result.succeeded else { throw Problem("\(title)을(를) 압축하지 못했습니다.\(Self.complaint(result.said))") }
+            try contents.checkSources(job: job)
+            try stage.checkHome()
             guard exists(zip) else { throw Problem("\(title)을(를) 압축하지 못했습니다. 압축 파일이 만들어지지 않았습니다.") }
             let target = freeName(zip.lastPathComponent, in: folder, from: 2)
             try moveItem(zip, to: target)
@@ -51,10 +54,15 @@ extension FileOps {
     /// Unpacks each archive next to itself: a single item inside goes there directly, more get a folder named after the archive.
     /// Goes on after a failure, since the archives do not depend on each other.
     public func extract(_ archives: [URL], job: FileJob, password: AskPassword) -> [Outcome] {
-        archives.enumerated().map { index, archive in
+        archives.map(Mark.init).enumerated().map { index, item in
+            let archive = item.url
             guard !job.isCancelled else { return .unprocessed(archive) }
             job.start(archive, item: index, of: archives.count)
-            return attempt(archive) { try extract(archive, job: job, password: password) }
+            return attempt(archive) {
+                try job.check()
+                guard item.isCurrent else { throw Problem("선택한 압축 파일이 바뀌어 풀지 않았습니다.") }
+                return try extract(archive, job: job, password: password)
+            }
         }
     }
 
@@ -63,6 +71,7 @@ extension FileOps {
     }
 
     private func extract(_ archive: URL, job: FileJob, password: AskPassword) throws -> Outcome {
+        let original = try Stat(archive.path)
         let isLocked = Problem("‘\(archive.lastPathComponent)’에는 암호가 걸려 있습니다. 암호가 걸린 7z와 rar는 이 앱에서 풀 수 없습니다.")
         guard !RarIndex.isLocked(archive) else { throw isLocked }
         let stage = try Stage(beside: archive, in: stages)
@@ -70,6 +79,7 @@ extension FileOps {
         let name = archive.deletingPathExtension().lastPathComponent
         let stem = Self.isCompressedTar(archive) ? (name as NSString).deletingPathExtension : name
         let (box, complaint, lost) = try unpack(archive, in: stage, as: stem, job: job, password: password)
+        try stage.checkHome()
         // Its files have the right size, but nothing in them that can be read.
         if complaint?.contains("encrypted, but currently not supported") == true { throw isLocked }
         try adoptResources(in: box)
@@ -81,6 +91,8 @@ extension FileOps {
         guard let first = items.first else { throw Problem("‘\(archive.lastPathComponent)’ 안에 든 항목이 없습니다.") }
         try job.check()
         job.phase(.committing)
+        try original.checkUnchanged(archive)
+        try stage.checkHome()
         quarantine(box, like: archive)
         let folder = archive.deletingLastPathComponent()
         let unpacked = items.count == 1 ? box.appendingPathComponent(first) : box
@@ -100,10 +112,11 @@ extension FileOps {
         let index = ZipIndex(archive)
         // Nil when it takes another password. Each try starts in an empty folder.
         let attempt = { (password: Data, isUnlocked: Bool) throws -> Unpacked? in
+            try stage.checkHome()
             let box = stage.url.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: box, withIntermediateDirectories: false)
-            var progress = Progress(index: index, isUnlocked: isUnlocked)
             let tool = Self.tool(for: archive, into: box, as: stem, index: index, password: password)
+            var progress = Progress(index: index, canAsk: tool.input != nil, isUnlocked: isUnlocked)
             do {
                 let result = try tool.run(log: stage.url.appendingPathComponent("log"), job: job) { try progress.follow($0, $1, job) }
                 let paths = index?.literalPaths ?? []
@@ -138,17 +151,18 @@ extension FileOps {
 
     /// A lone compressed file has no names or folders inside, which takes another tool.
     private static func tool(for archive: URL, into box: URL, as stem: String, index: ZipIndex?, password: Data) -> Tool {
+        // Both extractors leave sidecars for adoptResources to distinguish from user files.
         if index?.literalPaths.isEmpty == false {
-            return Tool(command: ["/usr/bin/ditto", "-V", "-x", "-k", archive.path, box.path])
+            return Tool(command: ["/usr/bin/ditto", "--norsrc", "-V", "-x", "-k", archive.path, box.path])
         }
         if !isCompressedTar(archive), let single = ["gz": "/usr/bin/gzip", "bz2": "/usr/bin/bzip2"][archive.pathExtension.lowercased()] {
             return Tool(command: [single, "-dc", archive.path], output: box.appendingPathComponent(stem))
         }
-        // Let adoptResources distinguish user files from metadata instead of treating all of __MACOSX as metadata.
         let options = index.map { zip in
             ["--options", "zip:!mac-ext" + (zip.charset.map { ",zip:hdrcharset=\($0)" } ?? "")]
         } ?? []
-        return Tool(command: ["/usr/bin/bsdtar"] + options + ["-xvf", archive.path, "-C", box.path], input: password)
+        let canAsk = index?.isEncrypted ?? (archive.pathExtension.lowercased() == "zip")
+        return Tool(command: ["/usr/bin/bsdtar"] + options + ["-xvf", archive.path, "-C", box.path], input: canAsk ? password : nil)
     }
 
     private struct PasswordNeeded: Error {}
@@ -156,23 +170,36 @@ extension FileOps {
     /// Reads progress off what the tool says: a line for each finished item, and then the name of the one it is at.
     private struct Progress {
         let index: ZipIndex?
+        let canAsk: Bool
         /// An empty answer waits when no password is known, so the first question already means one is needed.
         let isUnlocked: Bool
         private var finished = 0
         private var questions = 0
 
-        init(index: ZipIndex?, isUnlocked: Bool) {
-            (self.index, self.isUnlocked) = (index, isUnlocked)
+        init(index: ZipIndex?, canAsk: Bool, isUnlocked: Bool) {
+            (self.index, self.canAsk, self.isUnlocked) = (index, canAsk, isUnlocked)
         }
 
         mutating func follow(_ lines: [String], _ rest: String, _ job: FileJob) throws {
-            let asked = { (text: String) in text.components(separatedBy: "Enter passphrase").count - 1 }
             finished += lines.count
-            questions += lines.map(asked).reduce(0, +)
-            guard questions + asked(rest) < (isUnlocked ? 2 : 1) else { throw PasswordNeeded() }
+            if canAsk {
+                questions += lines.map(Self.prompts).reduce(0, +)
+                guard questions + Self.prompts(rest) < (isUnlocked ? 2 : 1) else { throw PasswordNeeded() }
+            }
             let bytes = index?.bytes(through: finished) ?? 0
             let name = rest.hasPrefix("x ") ? rest : lines.last { $0.hasPrefix("x ") } ?? ""
             job.phase(.copying(bytes, of: bytes == 0 ? nil : index?.total), file: name.isEmpty ? nil : URL(fileURLWithPath: "/" + name.dropFirst(2)))
+        }
+
+        /// bsdtar appends the prompt to the current progress line, without a newline between retries.
+        private static func prompts(_ line: String) -> Int {
+            let prompt = "Enter passphrase:"
+            var (tail, count) = (line[...], 0)
+            while tail.hasSuffix(prompt) {
+                tail = tail.dropLast(prompt.count)
+                count += 1
+            }
+            return count
         }
     }
 
@@ -180,24 +207,27 @@ extension FileOps {
     private static func sharedNames(_ said: [String], in box: URL, of archive: URL) -> Problem? {
         let isExact = (try? box.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames == true
         let key = { (name: String) in isExact ? name : name.lowercased() }
-        var (files, folders) = ([String: [String]](), [String: String]())
+        var (files, folders) = ([String: [String]](), [String: Set<Data>]())
         for line in said where line.hasPrefix("x ") {
             let name = String(line.dropFirst(2))
             if !name.hasSuffix("/") { files[key(name), default: []].append(name) }
             var folder = name.hasSuffix("/") ? String(name.dropLast()) : (name as NSString).deletingLastPathComponent
-            // What is above a folder seen before has been seen as well.
-            while !folder.isEmpty, folder != "/", folders[key(folder)] == nil {
-                folders[key(folder)] = folder
+            // Keep each byte spelling; another spelling of this folder may also spell its parents differently.
+            while !folder.isEmpty, folder != "/", folders[key(folder), default: []].insert(Data(folder.utf8)).inserted {
                 folder = (folder as NSString).deletingLastPathComponent
             }
         }
         let type = archive.pathExtension.lowercased()
         // The tool can say two ways to write Hangul alike. A tar can hold a file twice on purpose, the newer one last.
         let (marksFolders, countsTwice) = (["zip", "7z"].contains(type), ["zip", "7z", "rar"].contains(type))
-        let shared = files.compactMap { key, names -> String? in
+        let shared = Set(files.keys).union(folders.keys).compactMap { key -> String? in
+            let names = files[key] ?? []
             // Where folders are not marked, this can be the line for the folder itself.
-            let folder = folders[key].flatMap { folder in !marksFolders && names.contains { $0.utf8.elementsEqual(folder.utf8) } ? nil : folder + "/" }
-            let all = names + [folder].compactMap { $0 }
+            let directories = (folders[key] ?? []).compactMap { spelling -> String? in
+                guard marksFolders || !names.contains(where: { $0.utf8.elementsEqual(spelling) }) else { return nil }
+                return String(bytes: spelling, encoding: .utf8).map { $0 + "/" }
+            }
+            let all = names + directories
             guard Set(all.map { Array($0.utf8) }).count > 1 || countsTwice && names.count > 1 else { return nil }
             let shown = Set(all.map(\.precomposedStringWithCanonicalMapping)).sorted()
             return shown.count > 1 ? shown.joined(separator: ", ") : "\(shown[0]) (\(all.count)개)"
@@ -216,8 +246,10 @@ extension FileOps {
 
     /// A zip made on a Mac keeps tags, icons and the like in `__MACOSX`. Gives them back to their files.
     private func adoptResources(in box: URL) throws {
-        Stage.remove(box.appendingPathComponent(".DS_Store"))
-        guard try FolderWalk.read(box.path).contains(where: { $0.name == "__MACOSX" && $0.isFolder }) else { return }
+        let items = try FolderWalk.read(box.path)
+        items.filter { isFinderStore($0.name, in: box.path) }
+            .forEach { Stage.remove(box.appendingPathComponent($0.name)) }
+        guard items.contains(where: { $0.name == "__MACOSX" && $0.isFolder }) else { return }
         let extra = box.appendingPathComponent("__MACOSX", isDirectory: true)
         guard let real = realpath(box.path, nil).map({ pointer in defer { free(pointer) }; return String(cString: pointer) }) else { return }
         for path in (try? FileManager.default.subpathsOfDirectory(atPath: extra.path)) ?? [] {

@@ -36,7 +36,7 @@ extension BrowserWindowController {
         // Quick Look in front of the tab has the keyboard, so it goes first.
         if QLPreviewPanel.sharedPreviewPanelExists(), let preview = QLPreviewPanel.shared(), preview.isKeyWindow { return preview.orderOut(nil) }
         guard let window, window.attachedSheet == nil, windowShouldClose(window) else { return }
-        window.close()
+        closeTabs([self])
     }
 
     /// All the tabs of this window, from the left.
@@ -51,6 +51,11 @@ extension BrowserWindowController {
             tab.showWindow(nil)
             return tab.closeTab(sender)
         }
+        closeTabs(tabs)
+    }
+
+    private func closeTabs(_ tabs: [BrowserWindowController]) {
+        onClosingTabs?(tabs.count)
         tabs.forEach { $0.window?.close() }
     }
 
@@ -93,6 +98,10 @@ extension AppDelegate {
 
     private func makeBrowser(_ workspace: Workspace, builds: Bool = true) -> BrowserWindowController {
         let browser = BrowserWindowController(clipboard: clipboard, store: store, ops: ops, workspace: workspace, shared: shared, builds: builds)
+        browser.onClosingTabs = { [weak self] count in
+            guard let self, browsers.count == count else { return }
+            save()
+        }
         browser.onChange = { [weak self] in self?.saveSoon() }
         browser.onClose = { [weak self, weak browser] in
             guard let self, let browser else { return }
@@ -149,8 +158,7 @@ extension AppDelegate {
         DispatchQueue.main.async { [weak self] in self?.save() }
     }
 
-    /// Closing the last window ends the app and leaves nothing to write, so the next launch shows that window again.
-    /// Its tabs close in one turn of the run loop, before a pending save, so it comes back with all of them.
+    /// Closing the last window saves it before removing its tabs; afterward there is nothing new to write.
     func save() {
         savePending = false
         let states = windowStates

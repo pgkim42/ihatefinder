@@ -9,7 +9,7 @@ private struct InspectorDetails: Sendable {
     var tags: [String] = []
     var dimensions: String?
     var colorSpace: String?
-    var itemCount: Int?
+    var itemCount: String?
     var thumbnail: CGImage?
 }
 
@@ -19,8 +19,14 @@ private enum InspectorLoader {
         var details = InspectorDetails()
         let values = try? url.resourceValues(forKeys: [.tagNamesKey, .contentTypeKey])
         details.tags = values?.tagNames ?? []
-        if isDirectory {
-            details.itemCount = (try? FileManager.default.contentsOfDirectory(atPath: url.path))?.count
+        if isDirectory, reads {
+            do {
+                details.itemCount = "\(try FileManager.default.contentsOfDirectory(atPath: url.path).count)개"
+            } catch let error as CocoaError where error.code == .fileReadNoPermission {
+                details.itemCount = "권한 확인 후 새로고침하세요"
+            } catch {
+                details.itemCount = "읽지 못했습니다. 새로고침하세요"
+            }
         } else if reads, values?.contentType?.conforms(to: .image) == true,
                   let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
@@ -52,6 +58,8 @@ final class FileInspector: NSView {
     private let tagsBox = NSStackView()
     private let chipsRow = NSStackView()
     private var current: [FileEntry] = []
+    private var listingRevision: Int?
+    private var readAgain = false
     private(set) var work: Task<Void, Never>?
     private var request: QLThumbnailGenerator.Request?
     private var generation = 0
@@ -76,12 +84,20 @@ final class FileInspector: NSView {
         NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
     }
 
-    /// Shows the selection. Calling it with the same selection again keeps the preview that is already there.
-    func update(_ entries: [FileEntry]) {
-        guard entries != current else { return }
+    /// Shows the selection without discarding an unchanged preview.
+    func update(_ entries: [FileEntry], revision: Int? = nil) {
+        // A new listing can have the same folder metadata. Focus and progress updates need no disk read.
+        let folder = entries.count == 1 && entries[0].isDirectory
+        guard entries != current || (folder && (revision == nil || revision != listingRevision)) else { return }
+        listingRevision = revision
+        // A changing date does not make this a different folder. Finish the read and use the latest listing for the next one.
+        let sameFolder = folder && current.count == 1 && current[0].isDirectory && current[0].url == entries[0].url
+        if !sameFolder {
+            work?.cancel()
+            work = nil
+        }
         current = entries
         generation += 1
-        work?.cancel()
         if let request { QLThumbnailGenerator.shared.cancel(request) }
         request = nil
         switch entries.count {
@@ -188,16 +204,26 @@ final class FileInspector: NSView {
         (nameLabel.stringValue, nameLabel.toolTip) = (entry.title, entry.name)
         kindLabel.stringValue = entry.kind
         setRows(baseRows(entry, details: nil), tags: [])
+        if work != nil {
+            readAgain = true
+            return
+        }
         work = Task { [weak self] in
-            // Looking at an item that is only in iCloud must not download it.
-            let reads = entry.cloud?.isAway != true
-            let loaded = await InspectorLoader.details(entry.url, isDirectory: entry.isDirectory, reads: reads)
-            guard !Task.isCancelled, let self else { return }
-            setRows(baseRows(entry, details: loaded), tags: loaded.tags)
-            if let image = loaded.thumbnail {
-                show(image: NSImage(cgImage: image, size: .zero))
-            } else if reads, !entry.isDirectory {
-                requestPreview(entry.url)
+            while !Task.isCancelled, let item = self?.current.first {
+                self?.readAgain = false
+                // Looking at an item that is only in iCloud must not download it.
+                let reads = item.cloud?.isAway != true
+                let loaded = await InspectorLoader.details(item.url, isDirectory: item.isDirectory, reads: reads)
+                guard !Task.isCancelled, let self else { return }
+                if readAgain { continue }
+                work = nil
+                setRows(baseRows(item, details: loaded), tags: loaded.tags)
+                if let image = loaded.thumbnail {
+                    show(image: NSImage(cgImage: image, size: .zero))
+                } else if reads, !item.isDirectory {
+                    requestPreview(item.url)
+                }
+                return
             }
         }
     }
@@ -220,7 +246,9 @@ final class FileInspector: NSView {
     private func baseRows(_ entry: FileEntry, details: InspectorDetails?) -> [(String, String)] {
         var rows: [(String, String?)] = [("크기", entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")]
         rows.append(("iCloud", entry.cloud?.isAway == true ? "내려받지 않음" : nil))
-        rows.append(("항목 수", details?.itemCount.map { "\($0)개" }))
+        if entry.isDirectory, entry.cloud?.isAway != true {
+            rows.append(("항목 수", details?.itemCount ?? "확인하는 중…"))
+        }
         rows.append(("해상도", details?.dimensions))
         rows.append(("색상 공간", details?.colorSpace))
         rows.append(("수정한 날짜", Studio.modifiedDate(entry.modified)))
