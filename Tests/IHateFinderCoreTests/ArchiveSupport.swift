@@ -44,17 +44,6 @@ class ArchiveTestCase: TempTestCase {
         return try XCTUnwrap(text.data(using: String.Encoding(rawValue: encoding)))
     }
 
-    func run(_ command: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: command[0])
-        process.arguments = Array(command.dropFirst())
-        process.currentDirectoryURL = root
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0, command.joined(separator: " "))
-    }
-
     /// A rar with files that are stored as they are, and a folder where there is no text. Up to version 4 a number has a fixed length;
     /// here every number of version 5 is small enough for one byte.
     func rar(_ name: String, _ items: [(name: String, text: String?)], isNew: Bool, isLocked: Bool = false) throws -> URL {

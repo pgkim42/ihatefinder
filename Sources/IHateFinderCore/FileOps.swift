@@ -299,12 +299,10 @@ public struct FileOps: Sendable {
 
     /// `name`, else `stem (n).ext` for the first free n from `first`. A folder has no extension, whatever is after its last dot.
     func freeName(_ name: String, in folder: URL, from first: Int, isFolder: Bool = false) -> URL {
-        let ext = isFolder ? "" : name.fileExtension
-        let stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
         var candidate = folder.appendingPathComponent(name)
         var number = first
         while exists(candidate) {
-            candidate = folder.appendingPathComponent(ext.isEmpty ? "\(stem) (\(number))" : "\(stem) (\(number)).\(ext)")
+            candidate = folder.appendingPathComponent(name.appendingNameSuffix(" (\(number))", in: folder, beforeExtension: !isFolder))
             number += 1
         }
         return candidate

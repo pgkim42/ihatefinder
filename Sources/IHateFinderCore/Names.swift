@@ -1,6 +1,24 @@
 import Foundation
 
 extension String {
+    /// Reserve room for the generated suffix without splitting a character or dropping the number.
+    func appendingNameSuffix(_ suffix: String, in folder: URL, beforeExtension: Bool = false) -> String {
+        let type = beforeExtension ? fileExtension : ""
+        var stem = type.isEmpty ? self : (self as NSString).deletingPathExtension
+        var tail = type.isEmpty ? suffix : suffix + "." + type
+        // APFS accepts multibyte names that exceed NAME_MAX bytes.
+        var info = stat()
+        while !stem.isEmpty, stem.utf8.count + tail.utf8.count > Int(NAME_MAX),
+              lstat(folder.appendingPathComponent(stem + tail).path, &info) != 0, errno == ENAMETOOLONG {
+            if stem.count == 1, tail != suffix {
+                stem = self
+                tail = suffix
+            }
+            stem.removeLast()
+        }
+        return stem + tail
+    }
+
     /// The end of a file's name that says what it is. `보고서 1.2 최종` and `메모 v1.3` have none, although there is a dot in them.
     public var fileExtension: String {
         let type = (self as NSString).pathExtension

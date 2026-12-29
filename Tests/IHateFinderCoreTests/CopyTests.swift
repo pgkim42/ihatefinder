@@ -36,12 +36,44 @@ final class CopyTests: TempTestCase {
         XCTAssertTrue(try isComposed(dest))
     }
 
+    func testCopyingOverlappingSearchResultsKeepsOnlyIndependentRoots() throws {
+        let parent = try folder("report")
+        let child = try file("report/note.txt", "nested")
+        let other = try file("elsewhere/note.txt", "independent")
+        for (index, selection) in [[parent, child], [child, parent], [child, parent, other]].enumerated() {
+            let dest = try folder("out-\(index)")
+            let results = transfer(selection, to: dest, ops())
+            XCTAssertEqual(results.map(\.source), index == 2 ? [parent, other] : [parent])
+            XCTAssertEqual(text(dest.appendingPathComponent("report/note.txt")), "nested")
+            XCTAssertEqual(text(dest.appendingPathComponent("note.txt")), index == 2 ? "independent" : nil)
+        }
+    }
+
+    func testDuplicateAndKeepBothPreserveTheExtensionAtTheNameLimit() throws {
+        for length in [251, 252, 255] {
+            let name = String(repeating: "x", count: length - 4) + ".txt"
+            let source = try file("in-\(length)/\(name)", "new")
+            let existing = try file("out-\(length)/\(name)", "old")
+            for dest in [source.deletingLastPathComponent(), existing.deletingLastPathComponent()] {
+                for number in 1...2 {
+                    let results = ops().transfer([source], to: dest, move: false, job: FileJob(), resolve: Answer(.keepBoth).resolve)
+                    let copy = try XCTUnwrap(results.first?.destination)
+                    XCTAssertEqual(copy.lastPathComponent, String(repeating: "x", count: 247) + " (\(number)).txt")
+                    XCTAssertEqual(text(copy), "new")
+                }
+            }
+            XCTAssertEqual(text(existing), "old")
+            XCTAssertEqual(text(source), "new")
+        }
+    }
+
     func testALockedFileIsCopiedWithItsLock() throws {
         let (source, dest) = (try file("folder/a.txt", "A"), try folder("dest"))
         let folder = source.deletingLastPathComponent()
         XCTAssertTrue(ops().setLocked(source, true))
         XCTAssertFalse(ops().setLocked(source, true), "it is locked already")
-        XCTAssertEqual(transfer([source, folder], to: dest, ops()).map(\.label), ["완료", "완료"])
+        XCTAssertEqual(transfer([source, folder], to: dest, ops()).map(\.label), ["완료"])
+        XCTAssertEqual(transfer([source], to: dest, ops()).map(\.label), ["완료"])
         let copies = [dest.appendingPathComponent("a.txt"), dest.appendingPathComponent("folder/a.txt")]
         XCTAssertEqual(ops().locked(copies + [dest]), copies)
         XCTAssertEqual(names(dest), ["a.txt", "folder"], "nothing hidden is left behind")
@@ -71,7 +103,7 @@ final class CopyTests: TempTestCase {
         try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: bad.path)
         for move in [false, true] {
             let outcomes = transfer([photos, good], to: dest, move: move, ops(sameVolume: !move))
-            XCTAssertEqual(try fm.subpathsOfDirectory(atPath: dest.path).sorted(), ["good.jpg", "photos", "photos/a", "photos/a/good.jpg", "photos/z.jpg"])
+            XCTAssertEqual(try fm.subpathsOfDirectory(atPath: dest.path).sorted(), ["photos", "photos/a", "photos/a/good.jpg", "photos/z.jpg"])
             let details = report(outcomes)?.details ?? ""
             for part in ["빠진 항목이 2개", "a/bad.jpg: ", "pipe: "] { XCTAssertTrue(details.contains(part), "\(part) in \(details)") }
             XCTAssertEqual(outcomes.first?.label, move ? "실패" : "완료", "a source with something left out is never trashed")

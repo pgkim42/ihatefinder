@@ -107,6 +107,31 @@ final class FolderToolsTests: TempTestCase {
         }
     }
 
+    func testBatchRejectsAnOverlongNameBeforeChangingAnyItem() throws {
+        for length in [251, 252] {
+            let short = try file("batch-\(length)/a.txt", "first")
+            let long = try file("batch-\(length)/" + String(repeating: "z", count: length - 4) + ".txt", "second")
+            let contents = try ops().namesForRenaming(in: short.deletingLastPathComponent())
+            for items in [[short, long], [long, short]] {
+                let entries = try items.map { try XCTUnwrap(FileEntry($0, includeHidden: true)) }
+                let proposed = BatchName.add(before: "new-", after: "").names(for: entries)
+                let issues = BatchName.problems(proposed, for: entries, others: contents.names, exact: contents.exact)
+                let outcomes = ops().rename(items, to: proposed, job: FileJob())
+                if length == 251 {
+                    XCTAssertEqual(issues, [:])
+                    XCTAssertEqual(outcomes.map(\.label), ["완료", "완료"])
+                    XCTAssertEqual(ops().undo(outcomes.flatMap(\.undo)).map(\.label), ["완료", "완료"])
+                } else {
+                    XCTAssertEqual(Array(issues.keys), [try XCTUnwrap(items.firstIndex(of: long))])
+                    XCTAssertEqual(outcomes.map(\.label), ["실패"])
+                    XCTAssertTrue(outcomes.flatMap(\.undo).isEmpty)
+                }
+                XCTAssertEqual(text(short), "first")
+                XCTAssertEqual(text(long), "second")
+            }
+        }
+    }
+
     func testANameThatIsTakenChangesNothing() throws {
         let items = try ["a.txt", "b.txt"].map { try file("n/\($0)", $0) }
         try file("n/c.txt")
@@ -177,6 +202,20 @@ final class FolderToolsTests: TempTestCase {
         XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: made[0].path), item.path)
     }
 
+    func testMeasuringOverlappingSelectionsCountsOnlyIndependentFiles() throws {
+        let parent = try folder("report")
+        let child = try file("report/note.txt", "0123456789")
+        let other = try file("elsewhere/note.txt", "abc")
+        for items in [[parent, child], [child, parent]] {
+            let single = try IHateFinderCore.measure(items, job: FileJob())
+            XCTAssertEqual(single.files, 1)
+            XCTAssertEqual(single.bytes, 10)
+            let both = try IHateFinderCore.measure(items + [other], job: FileJob())
+            XCTAssertEqual(both.files, 2)
+            XCTAssertEqual(both.bytes, 13)
+        }
+    }
+
     func testMeasuringCountsEverythingOnceWithoutFollowingLinks() throws {
         let folder = try folder("m")
         try file("m/a.txt", "12345")
@@ -188,8 +227,8 @@ final class FolderToolsTests: TempTestCase {
         defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
         let sum = try IHateFinderCore.measure([folder, folder.appendingPathComponent("a.txt")], job: FileJob())
         let link = Int64(root.path.utf8.count)
-        XCTAssertEqual([sum.files, sum.folders, sum.unreadable], [5, 4, 1])
-        XCTAssertEqual(sum.bytes, 5 + 1 + 3 + 5 + link)
+        XCTAssertEqual([sum.files, sum.folders, sum.unreadable], [4, 4, 1])
+        XCTAssertEqual(sum.bytes, 5 + 1 + 3 + link)
         let job = FileJob()
         job.cancel()
         XCTAssertThrowsError(try IHateFinderCore.measure([folder], job: job))

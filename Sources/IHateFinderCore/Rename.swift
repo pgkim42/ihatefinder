@@ -82,6 +82,9 @@ extension FileOps {
         if name.utf8.contains(0) { return "이름에 널 문자는 쓸 수 없습니다." }
         if name == "." || name == ".." { return "그 이름은 쓸 수 없습니다." }
         if name.rangeOfCharacter(from: .newlines) != nil { return "이름에 줄바꿈은 쓸 수 없습니다." }
+        // Foundation decomposes names before the move. Count the spelling it sends, not UTF-8 bytes.
+        let spelling = String(cString: FileManager.default.fileSystemRepresentation(withPath: name))
+        if spelling.utf16.count > Int(NAME_MAX) { return Problem.text(ENAMETOOLONG) }
         return nil
     }
 

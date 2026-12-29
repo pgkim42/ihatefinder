@@ -49,6 +49,22 @@ class TempTestCase: XCTestCase {
     func names(_ url: URL) -> [String] {
         ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).filter { $0 != ".bin" }.sorted()
     }
+
+    func run(_ command: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: command[0])
+        process.arguments = Array(command.dropFirst())
+        process.currentDirectoryURL = root
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, command.joined(separator: " "))
+    }
+
+    func denyWriting(_ item: URL) throws {
+        try run(["/bin/chmod", "+a", "group:everyone deny write", item.path])
+        XCTAssertFalse(fm.isWritableFile(atPath: item.path))
+    }
 }
 
 /// Moves trashed items into their own folder under `bin`; names in `failing` refuse.

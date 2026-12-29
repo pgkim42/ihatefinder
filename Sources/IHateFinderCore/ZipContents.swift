@@ -7,15 +7,20 @@ struct ZipContents {
     private(set) var total: Int64 = 0
     /// The bytes up to and including each item.
     private var sums: [Int64] = []
-    private var names = Set<String>()
+    private var roots: [String: String] = [:]
     private var sources: [(path: String, info: Stat)] = []
 
     init(_ items: [Mark], job: FileJob) throws {
+        var names = Set<String>()
         for item in items {
             try job.check()
             guard item.isCurrent else { throw Problem("‘\(item.url.lastPathComponent)’이(가) 바뀌어 압축하지 않았습니다.") }
             guard !Stage.protects(item.url) else { throw Stage.unavailable }
-            try add(item.url, job: job)
+            roots[item.url.path] = try Self.reserve(item.url, in: &names)
+        }
+        for item in items {
+            guard item.isCurrent, let name = roots[item.url.path] else { throw Problem("압축할 항목이 바뀌었습니다.") }
+            try add(item.url.path, as: name, depth: 0, job: job)
         }
     }
 
@@ -30,31 +35,51 @@ struct ZipContents {
     }
 
     /// Items picked from different folders can share a name; the later ones get a number.
-    private mutating func add(_ item: URL, job: FileJob) throws {
-        let type = try Stat(item.path).isDirectory ? "" : item.lastPathComponent.fileExtension
-        let stem = type.isEmpty ? item.lastPathComponent : item.deletingPathExtension().lastPathComponent
+    private static func reserve(_ item: URL, in names: inout Set<String>) throws -> String {
+        let isFolder = try Stat(item.path).isDirectory
         var (name, number) = (item.lastPathComponent, 1)
         while !names.insert(name.precomposedStringWithCanonicalMapping.lowercased()).inserted {
-            name = "\(stem) (\(number))" + (type.isEmpty ? "" : ".\(type)")
+            name = item.lastPathComponent.appendingNameSuffix(" (\(number))", in: item.deletingLastPathComponent(), beforeExtension: !isFolder)
             number += 1
         }
-        try add(item.path, as: name, job: job)
+        return name
     }
 
-    private mutating func add(_ path: String, as name: String, job: FileJob) throws {
+    /// Resolve only within the selected roots. Keep links to unselected items as written.
+    private func linkTarget(_ path: String, depth: Int) throws -> String {
+        let target = try FileManager.default.destinationOfSymbolicLink(atPath: path)
+        guard !target.hasPrefix("/") else { return target }
+        let parent = URL(fileURLWithPath: path).deletingLastPathComponent()
+        var item = parent.appendingPathComponent(target).standardizedFileURL
+        var tail = [String]()
+        while item.path != "/" {
+            // Ask the volume for the entry's spelling, without following the link itself.
+            if let root = roots[item.path] ?? roots[Address.listed(item, in: item.deletingLastPathComponent()).path] {
+                if path.hasPrefix(item.path + "/") { return target }
+                return (Array(repeating: "..", count: depth) + [root] + tail.reversed()).joined(separator: "/")
+            }
+            tail.append(item.lastPathComponent)
+            item.deleteLastPathComponent()
+        }
+        return target
+    }
+
+    private mutating func add(_ path: String, as name: String, depth: Int, job: FileJob) throws {
         try job.check()
         let info = try Stat(path)
         sources.append((path, info))
         let common = "mode=\(String(info.raw.st_mode & 0o7777, radix: 8)) time=\(info.raw.st_mtimespec.tv_sec).0"
         let name = Self.escaped(name.precomposedStringWithCanonicalMapping)
         if info.isLink {
-            let target = try FileManager.default.destinationOfSymbolicLink(atPath: path).precomposedStringWithCanonicalMapping
+            let target = try linkTarget(path, depth: depth).precomposedStringWithCanonicalMapping
             append("\(name) type=link link=\(Self.escaped(target)) \(common)", 0)
         } else if info.isDirectory {
             append("\(name) type=dir \(common)", 0)
             for child in try FolderWalk.read(path).map(\.name).sorted() {
                 let source = path + "/" + child
-                if !Stage.isStage(at: source), !isFinderStore(child, in: path), !isAppleDouble(source) { try add(source, as: child, job: job) }
+                if !Stage.isStage(at: source), !isFinderStore(child, in: path), !isAppleDouble(source) {
+                    try add(source, as: child, depth: depth + 1, job: job)
+                }
             }
             text += "..\n"
         } else if info.raw.st_mode & S_IFMT == S_IFREG {

@@ -103,6 +103,27 @@ final class MergeTests: TempTestCase {
         XCTAssertEqual(text(source.appendingPathComponent("a.txt")), "new a")
     }
 
+    func testMergeAsksBeforeDiscardingDifferentPermissionsOrFlags() throws {
+        let source = try folder("src/box")
+        let dest = try folder("dest")
+        for name in ["acl", "hidden", "nodump", "same"] {
+            try file("src/box/" + name)
+            try file("dest/box/" + name)
+        }
+        try denyWriting(source.appendingPathComponent("acl"))
+        try denyWriting(source.appendingPathComponent("same"))
+        try denyWriting(dest.appendingPathComponent("box/same"))
+        XCTAssertEqual(chflags(source.appendingPathComponent("hidden").path, UInt32(UF_HIDDEN)), 0)
+        XCTAssertEqual(chflags(source.appendingPathComponent("nodump").path, UInt32(UF_NODUMP)), 0)
+        let answer = Answer(.skip, folders: .merge)
+        let outcomes = transfer(source, to: dest, move: true, answer)
+        XCTAssertEqual(answer.asked, ["box", "acl", "hidden", "nodump"])
+        XCTAssertEqual(names(source), ["acl", "hidden", "nodump"])
+        XCTAssertFalse(fm.isWritableFile(atPath: source.appendingPathComponent("acl").path))
+        XCTAssertEqual(ops().undo(outcomes.flatMap(\.undo)).map(\.label), ["완료"])
+        XCTAssertEqual(names(source), ["acl", "hidden", "nodump", "same"])
+    }
+
     func testAnEmptiedFolderThatCannotBeTrashedIsReported() throws {
         try file("src/자료/new.txt")
         try file("dest/자료/old.txt")

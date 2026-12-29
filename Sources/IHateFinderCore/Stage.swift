@@ -63,6 +63,8 @@ struct Stage {
     var place: URL { isHome ? url : found ?? url }
     var incoming: URL { place.appendingPathComponent("new") }
     var old: URL { closet.appendingPathComponent(name) }
+    /// The displaced entry may differ in case from the name of the incoming item.
+    var original: URL { place.deletingLastPathComponent().appendingPathComponent(name) }
     fileprivate var closet: URL { Self.closet(in: place) }
 
     init(beside target: URL, in log: StageLog) throws {

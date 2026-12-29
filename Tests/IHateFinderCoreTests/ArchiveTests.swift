@@ -35,6 +35,50 @@ final class ArchiveTests: ArchiveTestCase {
         XCTAssertEqual(outcome.destination.map { $0.appendingPathComponent("a (1).txt") }.flatMap(text), "3")
     }
 
+    func testRelativeLinkFollowsTheNumberedFileEvenWhenPackedFirst() throws {
+        let first = try file("first/note.txt", "alpha")
+        let second = try file("second/note.txt", "beta")
+        let link = root.appendingPathComponent("second/shortcut")
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "note.txt")
+        for items in [[first, second, link], [link, first, second], [second, first, link]] {
+            let zip = try XCTUnwrap(ops().compress(items, job: FileJob()).destination)
+            let result = try XCTUnwrap(extract(zip).outcome.destination)
+            let shortcut = result.appendingPathComponent("shortcut")
+            let target = items.first == second ? "note.txt" : "note (1).txt"
+            XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: shortcut.path), target)
+            XCTAssertEqual(text(shortcut), "beta")
+        }
+    }
+
+    func testRelativeLinkUsesTheVolumesSpellingWhenZipNamesCollide() throws {
+        let first = try file("first/note.txt", "alpha")
+        let second = try file("second/note.txt", "beta")
+        let upper = root.appendingPathComponent("second/NOTE.TXT")
+        let link = root.appendingPathComponent("second/shortcut")
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "NOTE.TXT")
+        var items = [first, link, second]
+        if !fm.fileExists(atPath: upper.path) { items.append(try file("second/NOTE.TXT", "third")) }
+        let zip = try XCTUnwrap(ops().compress(items, job: FileJob()).destination)
+        let result = try XCTUnwrap(extract(zip).outcome.destination)
+        let shortcut = result.appendingPathComponent("shortcut")
+        XCTAssertEqual(text(shortcut), items.count == 3 ? "beta" : "third")
+        XCTAssertEqual(text(result.appendingPathComponent("note.txt")), "alpha")
+    }
+
+    func testLongZipNamesLeaveRoomForNumbersAndExtractWithoutOverwriting() throws {
+        let item = try file(String(repeating: "x", count: 251) + ".txt", "original")
+        for suffix in [".zip", " (2).zip"] {
+            let archive = try XCTUnwrap(ops().compress([item], job: FileJob()).destination)
+            XCTAssertTrue(archive.lastPathComponent.hasSuffix(suffix))
+            let copy = try XCTUnwrap(extract(archive).outcome.destination)
+            XCTAssertNotEqual(copy.path, item.path)
+            XCTAssertEqual(copy.pathExtension, "txt")
+            XCTAssertEqual(text(copy), "original")
+        }
+        XCTAssertEqual(names(root).count, 5)
+        XCTAssertEqual(text(item), "original")
+    }
+
     func testAnUnreadableItemFailsTheWholeZip() throws {
         let locked = try file("a/locked.txt")
         try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)

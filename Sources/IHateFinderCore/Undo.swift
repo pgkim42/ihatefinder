@@ -99,27 +99,44 @@ extension FileOps {
 
     /// A failed move may have copied only part of the original. Every copied item must still have a counterpart.
     private func matches(_ copy: URL, _ original: URL, partial: Bool, job: FileJob) -> Bool {
-        guard !job.isCancelled, let one = try? Stat(copy.path), let other = try? Stat(original.path),
-              one.raw.st_mode == other.raw.st_mode, sameAttributes(copy.path, original.path) else { return false }
+        guard !job.isCancelled, let one = try? Stat(copy.path), let other = try? Stat(original.path) else { return false }
+        let (new, old) = (one.raw.st_mtimespec, other.raw.st_mtimespec)
+        if !one.isDirectory && !one.isLink {
+            guard partial || abs(new.tv_sec - old.tv_sec) <= 2 else { return false }
+            return (try? sameFile(copy, original, job: job)) != nil
+        }
+        guard sameAttributes(copy.path, one, original.path, other) else { return false }
         if one.isDirectory {
+            guard partial || (new.tv_sec == old.tv_sec && new.tv_nsec == old.tv_nsec) else { return false }
             let names = { (folder: URL) in
                 try? userNames(in: folder).map(\.precomposedStringWithCanonicalMapping).sorted()
             }
             guard let inside = names(copy), partial || inside == names(original) else { return false }
             return inside.allSatisfy { matches(copy.appendingPathComponent($0), original.appendingPathComponent($0), partial: partial, job: job) }
         }
-        if one.isLink {
-            let targets = [copy, original].map { try? FileManager.default.destinationOfSymbolicLink(atPath: $0.path).precomposedStringWithCanonicalMapping }
-            return targets[0] != nil && targets[0] == targets[1]
-        }
-        let (new, old) = (one.raw.st_mtimespec, other.raw.st_mtimespec)
-        guard partial || abs(new.tv_sec - old.tv_sec) <= 2 else { return false }
-        return (try? sameFile(copy, original, job: job)) != nil
+        let targets = [copy, original].map { try? FileManager.default.destinationOfSymbolicLink(atPath: $0.path).precomposedStringWithCanonicalMapping }
+        return targets[0] != nil && targets[0] == targets[1]
     }
 
-    /// A tag or resource fork can change without touching the data fork or its modification time.
-    func sameAttributes(_ copy: String, _ original: String) -> Bool {
-        guard let names = try? Self.attributes(of: copy), names == (try? Self.attributes(of: original)) else { return false }
+    private static func accessRules(_ path: String) -> Data? {
+        guard let rules = acl_get_link_np(path, ACL_TYPE_EXTENDED) else {
+            // Darwin also returns ENOENT for an existing file without an ACL.
+            return errno == ENOENT && (try? Stat(path)) != nil ? Data() : nil
+        }
+        defer { acl_free(UnsafeMutableRawPointer(rules)) }
+        let size = acl_size(rules)
+        guard size > 0 else { return nil }
+        var data = Data(count: size)
+        let copied = data.withUnsafeMutableBytes { acl_copy_ext($0.baseAddress, rules, size) }
+        return copied == size ? data : nil
+    }
+
+    /// Neither merging nor undoing should discard a file with different permissions, flags, tags or resource forks.
+    func sameAttributes(_ copy: String, _ one: Stat, _ original: String, _ other: Stat) -> Bool {
+        let differences = one.raw.st_flags ^ other.raw.st_flags
+        guard one.raw.st_mode == other.raw.st_mode, differences & ~UInt32(SF_DATALESS | UF_COMPRESSED) == 0,
+              let rules = Self.accessRules(copy), rules == Self.accessRules(original),
+              let names = try? Self.attributes(of: copy), names == (try? Self.attributes(of: original)) else { return false }
         return names.allSatisfy { name in
             let size = getxattr(copy, name, nil, 0, 0, XATTR_NOFOLLOW)
             // A resource fork can be as large as a file. Keep the copy rather than loading it all into memory.

@@ -19,7 +19,8 @@ extension FileOps {
             let sources = Self.outermost(items).map(Mark.init)
             let stage = try Stage(beside: first, in: stages)
             defer { stage.discard() }
-            let (zip, list) = (stage.url.appendingPathComponent(name + ".zip"), stage.url.appendingPathComponent("list"))
+            let zip = stage.url.appendingPathComponent(name.appendingNameSuffix(".zip", in: stage.url))
+            let list = stage.url.appendingPathComponent("list")
             job.phase(.preparing)
             let contents = try ZipContents(sources, job: job)
             try stage.checkHome()

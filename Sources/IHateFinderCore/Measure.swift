@@ -32,7 +32,7 @@ public struct Totals: Equatable, Sendable {
 /// `soFar` gets the sum from time to time.
 public func measure(_ urls: [URL], job: FileJob, soFar: @escaping @Sendable (Totals) -> Void = { _ in }) throws -> Totals {
     let sum = Sum(soFar)
-    for url in urls {
+    for url in FileOps.outermost(urls) {
         try job.check()
         let info = try Stat(url.path)
         var own = Totals()

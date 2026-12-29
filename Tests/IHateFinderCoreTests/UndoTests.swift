@@ -36,6 +36,28 @@ final class UndoTests: TempTestCase {
         }
     }
 
+    func testUndoAndRedoRememberBothSpellingsOfAReplacedName() throws {
+        let source = try file("src/doc.txt", "new")
+        let dest = try folder("dest")
+        let old = try file("dest/Doc.TXT", "old")
+        let sameName = fm.fileExists(atPath: dest.appendingPathComponent("doc.txt").path)
+        for move in [false, true] {
+            let operations = ops()
+            let answer = Answer(.replace)
+            var changes = operations.transfer([source], to: dest, move: move, job: FileJob(), resolve: answer.resolve)
+            XCTAssertEqual(answer.asked, sameName ? ["doc.txt"] : [])
+            for pass in 1...2 {
+                XCTAssertEqual(names(dest), sameName ? ["doc.txt"] : ["Doc.TXT", "doc.txt"])
+                XCTAssertEqual(text(dest.appendingPathComponent("doc.txt")), "new")
+                let restored = undo(changes, with: operations)
+                XCTAssertEqual(names(dest), ["Doc.TXT"])
+                XCTAssertEqual(text(old), "old")
+                XCTAssertEqual(text(source), "new")
+                if pass == 1 { changes = undo(restored, with: operations) }
+            }
+        }
+    }
+
     func testAnItemReplacedByAnotherIsSkippedNotOverwritten() throws {
         let item = try file("a.txt", "A")
         let outcomes = ops().transfer([item], to: try folder("dest"), move: true, job: FileJob(), resolve: Answer(.skip).resolve)
@@ -73,6 +95,34 @@ final class UndoTests: TempTestCase {
         XCTAssertEqual(undo(outcomes, with: crossing).map(\.label), ["완료"])
         XCTAssertEqual(text(item), "edited")
         XCTAssertFalse(fm.fileExists(atPath: moved.path))
+    }
+
+    func testUndoKeepsAccessRulesAddedAfterMovingToAnotherDisk() throws {
+        let item = try file("src/private.txt")
+        let crossing = ops(sameVolume: false)
+        let moved = crossing.transfer([item], to: try folder("dest"), move: true, job: FileJob(), resolve: Answer(.skip).resolve)
+        let copy = try XCTUnwrap(moved.first?.destination)
+        try denyWriting(copy)
+        XCTAssertEqual(undo(moved, with: crossing).map(\.label), ["완료"])
+        XCTAssertEqual(text(item), "x")
+        XCTAssertFalse(fm.isWritableFile(atPath: item.path))
+        XCTAssertFalse(fm.fileExists(atPath: copy.path))
+    }
+
+    func testUndoKeepsFlagsAndFolderDatesChangedAfterMovingToAnotherDisk() throws {
+        let item = try file("src/file")
+        let directory = try folder("src/box")
+        let crossing = ops(sameVolume: false)
+        let dest = try folder("dest")
+        let moved = crossing.transfer([item, directory], to: dest, move: true, job: FileJob(), resolve: Answer(.skip).resolve)
+        let flags = UInt32(UF_HIDDEN | UF_NODUMP)
+        XCTAssertEqual(chflags(dest.appendingPathComponent("file").path, flags), 0)
+        let date = Date(timeIntervalSince1970: 1_000_000_000)
+        try fm.setAttributes([.modificationDate: date], ofItemAtPath: dest.appendingPathComponent("box").path)
+        XCTAssertEqual(undo(moved, with: crossing).map(\.label), ["완료", "완료"])
+        XCTAssertEqual(try Stat(item.path).raw.st_flags & flags, flags)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: directory.path)[.modificationDate] as? Date, date)
+        XCTAssertEqual(names(dest), [])
     }
 
     func testUndoingACaseOnlyRename() throws {

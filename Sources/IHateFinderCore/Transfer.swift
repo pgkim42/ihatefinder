@@ -26,7 +26,7 @@ extension FileOps {
         // Someone who takes everything in a folder to one of its folders means everything else.
         let destination = folder.resolvingSymlinksInPath()
         let others = items.count > 1 ? items.filter { $0.path != folder.path && $0.standardizedFileURL.path != destination.path } : items
-        let urls = move ? Self.outermost(others) : others
+        let urls = Self.outermost(others)
         let originals = urls.map { try? Stat($0.path) }
         let home = TransferFolder(folder)
         let copies = urls.filter { !move || !sameVolume($0, folder) }
@@ -109,7 +109,7 @@ extension FileOps {
     /// and a file that is there already stays.
     private func placeInside(_ target: URL, _ source: URL, move: Bool, job: FileJob, resolve: Resolve) throws -> [Outcome] {
         if canMerge(source, target) { return try merge(source, into: target, move: move, job: job, resolve: resolve) }
-        guard let size = try sameFile(source, target, job: job), sameAttributes(source.path, target.path) else {
+        guard let size = try sameFile(source, target, job: job) else {
             return try place(source, at: target, move: move, job: job, resolve: resolve)
         }
         job.leaveOut(size)
@@ -118,11 +118,12 @@ extension FileOps {
 
     /// The size of two files with the same contents. Size and date alone are not enough: files written together often share both.
     func sameFile(_ source: URL, _ target: URL, job: FileJob) throws -> Int64? {
-        guard let (a, b) = try? (Stat(source.path).raw, Stat(target.path).raw), a.st_mode & S_IFMT == S_IFREG, a.st_mode == b.st_mode,
-              a.st_size == b.st_size, let one = try? FileHandle(forReadingFrom: source), let other = try? FileHandle(forReadingFrom: target) else { return nil }
+        guard let (a, b) = try? (Stat(source.path), Stat(target.path)), a.raw.st_mode & S_IFMT == S_IFREG,
+              a.raw.st_size == b.raw.st_size, sameAttributes(source.path, a, target.path, b),
+              let one = try? FileHandle(forReadingFrom: source), let other = try? FileHandle(forReadingFrom: target) else { return nil }
         defer { [one, other].forEach { try? $0.close() } }
         var place: Int64 = 0
-        while place < a.st_size {
+        while place < a.raw.st_size {
             try job.check()
             let count: Int? = autoreleasepool {
                 guard let part = try? one.read(upToCount: 1 << 20), !part.isEmpty, part == (try? other.read(upToCount: 1 << 20)) else { return nil }
@@ -132,9 +133,9 @@ extension FileOps {
             place += Int64(count)
         }
         // Reading can take minutes, and the other file can be another one by then, or gone. One of the two is about to go because of it.
-        try Stat(raw: a).checkUnchanged(source)
-        try Stat(raw: b).checkUnchanged(target)
-        return Int64(a.st_size)
+        try a.checkUnchanged(source)
+        try b.checkUnchanged(target)
+        return Int64(a.raw.st_size)
     }
 
     /// Puts what is in a folder into another one, item by item; a name taken there is settled like any other clash.
@@ -200,7 +201,8 @@ extension FileOps {
         }
         let snapshot = move && !local ? try Snapshot(source, job: job) : nil
         let original = move && local ? try Stat(source.path) : nil
-        var stage = try Stage(beside: target, in: stages)
+        let displaced = replace ? Address.listed(target, in: target.deletingLastPathComponent()) : target
+        var stage = try Stage(beside: displaced, in: stages)
         do {
             if !(move && local) { stage.missing = try copy(source, into: stage, clone: clone && local, job: job) }
             job.phase(.committing)
@@ -253,7 +255,7 @@ extension FileOps {
         var replaced: URL?
         if exists(stage.old) {
             do {
-                replaced = try putInTrash(stage.old, from: stage.beside(target))
+                replaced = try putInTrash(stage.old, from: stage.original)
             } catch {
                 let kept = keep(stage.old, in: stage.place.deletingLastPathComponent())
                 if kept != stage.old { replaced = kept }
@@ -262,7 +264,7 @@ extension FileOps {
         }
         // Another app can have given a folder above them another name by now.
         let target = stage.beside(target)
-        var steps = replaced.map { [UndoStep.move(Mark($0), back: target)] } ?? []
+        var steps = replaced.map { [UndoStep.move(Mark($0), back: stage.original)] } ?? []
         if !stage.discard(), !exists(stage.old) { problems.append(Problem("임시 폴더를 지우지 못했습니다.", keep: [stage.place])) }
         guard let snapshot else {
             steps.append(move ? .move(Mark(target), back: source) : .trash(Mark(target)))
@@ -299,7 +301,7 @@ extension FileOps {
             }
             try moveItem(isCopied ? stage.incoming : source, to: target)
         } catch {
-            let isStuck = isAside && (try? moveItem(stage.old, to: stage.beside(target))) == nil
+            let isStuck = isAside && (try? moveItem(stage.old, to: stage.original)) == nil
             let (old, name) = (stage.old, (isCopied || isAside != replace ? target : source).lastPathComponent)
             stage.discard()
             let reason = "‘\(name)’을(를) 옮기지 못했습니다. \(Problem.reason(error))"
