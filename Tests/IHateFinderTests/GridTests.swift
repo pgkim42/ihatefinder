@@ -204,6 +204,7 @@ final class ReachTests: BrowserTestCase {
         pane.kinds.selectItem(at: SpotlightQuery.Kind.document.rawValue)
         await loaded(pane, until: { self.asked.expressions.last?.contains("hwp") == true && pane.rows.count == 1 }, after: { pane.changeConditions() })
         XCTAssertNil(asked.folder)
+        asked.found.append(try file("left/away/회의록.txt"))
         pane.reach.selectItem(at: 1)
         await loaded(pane, until: { self.asked.folder == self.left && pane.rows.count == 1 }, after: { pane.changeConditions() })
         XCTAssertTrue(pane.summary().0.hasPrefix("이 폴더 안 검색 1개"), pane.summary().0)
