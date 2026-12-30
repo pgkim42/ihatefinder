@@ -243,9 +243,9 @@ extension FilePaneController {
         }
         guard !outcomes.isEmpty, case let .search(query, .found(entries, _)) = lens else { return }
         let (ops, sort, root) = (session.ops, session.sort, session.url.path)
-        let (pattern, order, hidden) = (NamePattern(query.text), resultOrder, session.includeHidden)
+        let (pattern, sorting, order, hidden) = (NamePattern(query.text), sorting, resultOrder, session.includeHidden)
         updates += 1
-        background({
+        background(on: resultsQueue, {
             func inScope(_ url: URL) -> Bool {
                 guard case .subfolders = query, !query.isEmpty else { return false }
                 return url.path.hasPrefix(root == "/" ? root : root + "/")
@@ -260,7 +260,7 @@ extension FilePaneController {
             guard case .success(let updated) = result, case let .search(now, .found(current, issues)) = lens,
                   now == query, session.includeHidden == hidden, session.url.path == root else { return }
             // Another operation or another order was quicker.
-            guard current == entries else { return updateResults(after: outcomes) }
+            guard current == entries, sorting == self.sorting else { return updateResults(after: outcomes) }
             lens = .search(query, .found(updated.entries, issues: issues + updated.issues))
             showResults(updated.entries, moved: updated.moved)
             // A new name does not have to be one the search would find.
@@ -286,9 +286,11 @@ extension FilePaneController {
     /// Puts search results in another order without searching again. Off the main thread, since there can be very many.
     func sortResults() {
         guard case let .search(query, .found(entries, issues)) = lens else { return }
-        let order = resultOrder
-        background({ order(entries) }, then: { [weak self] result in
-            guard let self, case .success(let sorted) = result, case let .search(now, .found(current, _)) = lens, now == query else { return }
+        sorting += 1
+        let (sorting, order) = (sorting, resultOrder)
+        background(on: resultsQueue, { order(entries) }, then: { [weak self] result in
+            guard let self, sorting == self.sorting, case .success(let sorted) = result,
+                  case let .search(now, .found(current, _)) = lens, now == query else { return }
             guard current == entries else { return sortResults() }
             lens = .search(query, .found(sorted, issues: issues))
             showRows(selecting: Set(selectedURLs), scroll: .keep)

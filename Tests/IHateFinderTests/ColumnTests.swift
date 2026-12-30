@@ -126,4 +126,39 @@ final class ColumnTests: BrowserTestCase {
         await loaded(pane, until: found(["x2", "x1"]), after: { self.browser.toggleFolderSizes() })
         browser.toggleFolderSizes()
     }
+
+    // MARK: Orders that overtake each other
+
+    /// Waits for what a serial queue has been given, and for its results to arrive.
+    private func finish(_ queue: DispatchQueue) async {
+        queue.sync {}
+        await drainMainQueue()
+    }
+
+    /// Asks for the opposite order, and for the first one again before that has been worked out.
+    private func turnBack(after change: () -> Void = {}) async {
+        await loaded(pane, until: { self.pane.rows.count == 3 }, after: { self.pane.runSearch(.subfolders("txt"), restoring: nil) })
+        let (slow, quick) = (DispatchQueue(label: "ihf.slow"), DispatchQueue(label: "ihf.quick"))
+        slow.suspend()
+        pane.resultsQueue = slow
+        pane.sortChanged(Sort(ascending: false))
+        change()
+        pane.resultsQueue = quick
+        pane.sortChanged(Sort())
+        await finish(quick)
+        slow.resume()
+        await finish(slow)
+        // What came too late may have to be worked out again.
+        await finish(quick)
+    }
+
+    func testAnOrderThatComesTooLateIsNotShown() async {
+        await turnBack()
+        XCTAssertEqual(pane.rows.map(\.name), ["1.txt", "2.txt", "z.txt"])
+    }
+
+    func testResultsThatFollowAnOperationKeepTheLastOrder() async {
+        await turnBack(after: { pane.updateResults(after: pane.session.ops.trash([left.appendingPathComponent("b/1.txt")])) })
+        XCTAssertEqual(pane.rows.map(\.name), ["2.txt", "z.txt"])
+    }
 }

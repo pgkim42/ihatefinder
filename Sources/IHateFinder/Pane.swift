@@ -106,6 +106,10 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
     var outcomesMeanwhile: [Outcome] = []
     /// How many changes to the results are still being worked out.
     var updates = 0
+    /// How often the results have been asked for in another order.
+    var sorting = 0
+    /// Where changes to the results are worked out.
+    var resultsQueue = DispatchQueue.global(qos: .userInitiated)
     /// How often someone has chosen other items.
     private(set) var choices = 0
     /// What folders add up to, when the list shows that.
