@@ -191,7 +191,7 @@ extension BrowserWindowController {
             return false
         }
         operation.places = [left, right].map(FileOperation.Place.init)
-        operations.append(operation)
+        shared.add(operation, of: self)
         startNext()
         guard let isFast = operation.isFast else { return true }
         background({ isFast() }, then: { [weak self, weak operation] result in
@@ -216,7 +216,7 @@ extension BrowserWindowController {
                 if let parent = sheet.sheetParent { parent.endSheet(sheet, returnCode: .cancel) } else { question.answer(.cancel) }
             }
         } else if operations.contains(where: { $0 === operation }) {
-            operations.removeAll { $0 === operation }
+            shared.remove(operation, of: self)
             operation.drop()
             // The next one may only have waited for this one.
             startNext()
@@ -256,7 +256,7 @@ extension BrowserWindowController {
 
     private func finished(_ operation: FileOperation, _ outcomes: [Outcome]) {
         operation.end()
-        operations.removeAll { $0 === operation }
+        shared.remove(operation, of: self)
         lastOutcomes = outcomes
         let steps = outcomes.flatMap(\.undo)
         if let title = operation.undo, !steps.isEmpty { shared.history.record(.init(id: operation.id, title: title, steps: steps)) }

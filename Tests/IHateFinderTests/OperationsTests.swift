@@ -192,4 +192,31 @@ final class OperationsTests: BrowserTestCase {
         XCTAssertEqual(names(left), ["b.txt", "box", "c.txt", "z.txt"])
         await settle { gate.signal() }
     }
+
+    /// Tabs do not wait for each other, so a move that would wait for its turn in the same tab is refused in another.
+    func testWhatAnotherTabUsesIsLeftAlone() async throws {
+        let tab = BrowserWindowController(clipboard: browser.clipboard, store: nil, ops: browser.left.session.ops, workspace: browser.workspace,
+                                          shared: browser.shared)
+        defer { tab.window?.close() }
+        select("b.txt")
+        await settle { [self] in browser.trash() }
+        XCTAssertNotNil(tab.shared.entry(.undo))
+        let gate = hold([url("a.txt")], to: right)
+        XCTAssertFalse(tab.busy, "each tab has its own operations")
+        XCTAssertNil(tab.shared.entry(.undo), "but nothing is undone before the last thing asked for in any of them")
+        tab.transfer([url("a.txt")], to: other, move: true)
+        XCTAssertFalse(tab.busy)
+        let refusal = try XCTUnwrap(tab.window?.attachedSheet)
+        tab.window?.endSheet(refusal)
+        XCTAssertEqual(browser.operations.map(\.status), ["진행 중"])
+        await settle { gate.signal() }
+        XCTAssertFalse(browser.busy)
+        let moved = expectation(description: "operation")
+        tab.onSettled = { moved.fulfill() }
+        tab.transfer([url("a.txt")], to: other, move: true)
+        XCTAssertTrue(tab.busy)
+        XCTAssertFalse(browser.busy)
+        await fulfillment(of: [moved], timeout: 5)
+        XCTAssertEqual(names(other), ["a.txt", "x.txt"])
+    }
 }

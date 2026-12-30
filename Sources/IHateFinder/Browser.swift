@@ -15,8 +15,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private(set) var dual: Bool
     private(set) var favorites: [URL]
     var lastOutcomes: [Outcome] = []
-    /// Running and waiting file operations, in the order they were asked for.
-    var operations: [FileOperation] = [] { didSet { shared.update(operations, of: self) } }
+    /// Running and waiting file operations of this tab, in the order they were asked for.
+    var operations: [FileOperation] { shared.operations(of: self) }
     /// Test seams: conflicts (nil cancels the batch), passwords, confirmations, launches, and the end of each operation.
     var decideConflict: ((URL, URL) -> Conflict?)?
     var decidePassword: ((URL, Bool) -> String?)?

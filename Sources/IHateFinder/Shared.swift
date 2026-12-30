@@ -40,7 +40,7 @@ final class Shared {
     var lastKey: TimeInterval = 0
     /// What went wrong with files and waits to be said until it is not in the way.
     private(set) var reports: [Report] = []
-    /// The running and waiting operations of each tab.
+    /// The running and waiting operations of each tab, in the order they were asked for.
     private var operations: [ObjectIdentifier: [FileOperation]] = [:]
 
     init(_ store: Store? = nil) {
@@ -63,8 +63,13 @@ final class Shared {
 
     var allOperations: [FileOperation] { operations.values.flatMap { $0 } }
 
-    func update(_ operations: [FileOperation], of tab: BrowserWindowController) {
-        self.operations[ObjectIdentifier(tab)] = operations.isEmpty ? nil : operations
+    func operations(of tab: BrowserWindowController) -> [FileOperation] { operations[ObjectIdentifier(tab)] ?? [] }
+
+    func add(_ operation: FileOperation, of tab: BrowserWindowController) { operations[ObjectIdentifier(tab), default: []].append(operation) }
+
+    func remove(_ operation: FileOperation, of tab: BrowserWindowController) {
+        let left = operations(of: tab).filter { $0 !== operation }
+        operations[ObjectIdentifier(tab)] = left.isEmpty ? nil : left
     }
 
     /// The first item that `operation` and one that was asked for earlier would take from each other. Another tab's run at the same time.
