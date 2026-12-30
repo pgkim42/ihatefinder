@@ -296,7 +296,7 @@ final class FindingTests: BrowserTestCase {
     func testAMovedResultStaysSelectedWhileTheMouseIsDown() async throws {
         await search("txt", finds: 3)
         select("b.txt")
-        let renamed = pane.session.ops.rename(pane.rows[1].url, to: "b2.txt", resolve: { _, _ in .skip })
+        let renamed = pane.session.ops.rename(pane.rows[1].url, to: "b2.txt", job: FileJob(), resolve: { _, _ in .skip })
         pane.isPressed = true
         pane.updateResults(after: renamed)
         await look { if case .search(_, .found(let entries, _)) = self.pane.lens { entries.contains { $0.name == "b2.txt" } } else { false } }
@@ -318,7 +318,7 @@ final class FindingTests: BrowserTestCase {
         pane.updateResults(after: ops.transfer([entries[1].url], to: right, move: true, job: FileJob(), resolve: { _, _ in .skip }))
         XCTAssertEqual(pane.rows.map(\.name), ["a.txt", "c.txt"])
         select("a.txt")
-        pane.updateResults(after: ops.rename(entries[0].url, to: "a2.txt", resolve: { _, _ in .skip }))
+        pane.updateResults(after: ops.rename(entries[0].url, to: "a2.txt", job: FileJob(), resolve: { _, _ in .skip }))
         XCTAssertEqual(pane.rows.map(\.name), ["c.txt"])
         XCTAssertEqual(picked, [], "it is not gone, so the next one does not take over")
         pane.setLens(.all)
@@ -355,7 +355,7 @@ final class FindingTests: BrowserTestCase {
     func testAChoiceMadeWhileResultsCatchUpCounts() async throws {
         await search("txt", finds: 3)
         select("a.txt")
-        let renamed = pane.session.ops.rename(pane.rows[0].url, to: "a2.txt", resolve: { _, _ in .skip })
+        let renamed = pane.session.ops.rename(pane.rows[0].url, to: "a2.txt", job: FileJob(), resolve: { _, _ in .skip })
         await loaded(pane, until: { self.pane.rows.contains { $0.name == "a2.txt" } }, after: {
             self.pane.updateResults(after: renamed)
             self.pane.pick(2)

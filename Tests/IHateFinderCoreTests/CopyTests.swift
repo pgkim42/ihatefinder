@@ -26,7 +26,8 @@ final class CopyTests: TempTestCase {
         let source = root.appendingPathComponent("원본/보고서.txt")
         let created = ops().create(folder: true, in: made)
         let outcomes = transfer([source], to: made, ops()) + ops().create(folder: false, in: made).asList + ops().link([made.appendingPathComponent("보고서.txt")])
-            + ops().rename(try XCTUnwrap(created.destination), to: "이름", resolve: Answer(.skip).resolve) + ops().compress([source], job: FileJob()).asList
+            + ops().rename(try XCTUnwrap(created.destination), to: "이름", job: FileJob(), resolve: Answer(.skip).resolve)
+            + ops().compress([source], job: FileJob()).asList
         XCTAssertEqual(Set(outcomes.map(\.label)), ["완료"])
         XCTAssertEqual(transfer([try XCTUnwrap(outcomes.last?.destination)], to: made, move: true, ops()).map(\.label), ["완료"])
         XCTAssertEqual(names(made).map(\.precomposedStringWithCanonicalMapping),
@@ -78,7 +79,7 @@ final class CopyTests: TempTestCase {
         XCTAssertEqual(ops().locked(copies + [dest]), copies)
         XCTAssertEqual(names(dest), ["a.txt", "folder"], "nothing hidden is left behind")
         let refused = [transfer([source], to: dest, ops()), transfer([source], to: dest, move: true, ops(sameVolume: false)),
-                       ops().rename(source, to: "b", resolve: Answer(.skip).resolve)]
+                       ops().rename(source, to: "b", job: FileJob(), resolve: Answer(.skip).resolve)]
         for outcomes in refused {
             XCTAssertTrue(report(outcomes)?.details.contains("은(는) 잠긴 항목입니다.") == true, "\(outcomes)")
         }

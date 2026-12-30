@@ -10,7 +10,7 @@ final class FileOpsTests: TempTestCase {
         XCTAssertEqual(rename(item.path, root.path + "/" + pieces), 0)
         let stored = { (try? self.fm.contentsOfDirectory(atPath: self.root.path)).flatMap { $0.first { $0.hasSuffix(".txt") } } ?? "" }
         XCTAssertTrue(FileOps.isInPieces(stored()), "the disk keeps a name as it is given")
-        XCTAssertEqual(ops().rename(root.appendingPathComponent(pieces), to: "보고서.txt", resolve: Answer(.skip).resolve).count, 0)
+        XCTAssertEqual(ops().rename(root.appendingPathComponent(pieces), to: "보고서.txt", job: FileJob(), resolve: Answer(.skip).resolve).count, 0)
         XCTAssertFalse(FileOps.isInPieces(stored()))
     }
 
@@ -262,16 +262,16 @@ final class FileOpsTests: TempTestCase {
     func testRenameValidatesNamesAndHandlesCaseOnlyChanges() throws {
         let item = try file("name.txt")
         let answer = Answer(.skip)
-        XCTAssertEqual(ops().rename(item, to: " name.txt ", resolve: answer.resolve), [])
+        XCTAssertEqual(ops().rename(item, to: " name.txt ", job: FileJob(), resolve: answer.resolve), [])
         for bad in ["", "a/b", ".", ".."] {
-            XCTAssertEqual(ops().rename(item, to: bad, resolve: answer.resolve).map(\.label), ["실패"], bad)
+            XCTAssertEqual(ops().rename(item, to: bad, job: FileJob(), resolve: answer.resolve).map(\.label), ["실패"], bad)
         }
-        let caseOnly = ops().rename(item, to: "NAME.txt", resolve: answer.resolve)
+        let caseOnly = ops().rename(item, to: "NAME.txt", job: FileJob(), resolve: answer.resolve)
         XCTAssertEqual(caseOnly.map(\.label), ["완료"])
         XCTAssertEqual(answer.asked, [], "a case-only rename is not a conflict")
         XCTAssertEqual(names(root), ["NAME.txt"])
         try file("other.txt")
-        XCTAssertEqual(ops().rename(root.appendingPathComponent("NAME.txt"), to: "other.txt", resolve: answer.resolve).map(\.label), ["건너뜀"])
+        XCTAssertEqual(ops().rename(root.appendingPathComponent("NAME.txt"), to: "other.txt", job: FileJob(), resolve: answer.resolve).map(\.label), ["건너뜀"])
     }
 
     func testCompressNumbersZipsAndReportsToolFailures() throws {

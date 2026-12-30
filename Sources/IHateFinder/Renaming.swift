@@ -179,7 +179,7 @@ extension FilePaneController {
         let isPlain = name.trimmingCharacters(in: .whitespacesAndNewlines) == name
         guard isPlain, browser?.shared.allOperations.isEmpty == true else { return }
         let ops = session.ops
-        background({ item.isCurrent ? ops.rename(item.url, to: name) { _, _ in .skip } : [] }, then: { [weak self] _ in
+        background({ item.isCurrent ? ops.rename(item.url, to: name, job: FileJob()) { _, _ in .skip } : [] }, then: { [weak self] _ in
             self?.redraws = true
             self?.session.reload()
         })

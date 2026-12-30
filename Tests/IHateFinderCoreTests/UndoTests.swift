@@ -12,7 +12,7 @@ final class UndoTests: TempTestCase {
         let operations: [[Outcome]] = [
             ops().transfer([copied], to: dest, move: false, job: FileJob(), resolve: Answer(.skip).resolve),
             ops().transfer([moved], to: dest, move: true, job: FileJob(), resolve: Answer(.skip).resolve),
-            ops().rename(renamed, to: "renamed.txt", resolve: Answer(.skip).resolve),
+            ops().rename(renamed, to: "renamed.txt", job: FileJob(), resolve: Answer(.skip).resolve),
             ops().trash([trashed]),
             [ops().create(folder: true, in: dest)],
             [ops().compress([copied], job: FileJob())],
@@ -127,7 +127,7 @@ final class UndoTests: TempTestCase {
 
     func testUndoingACaseOnlyRename() throws {
         let item = try file("name.txt")
-        let outcomes = ops().rename(item, to: "NAME.txt", resolve: Answer(.skip).resolve)
+        let outcomes = ops().rename(item, to: "NAME.txt", job: FileJob(), resolve: Answer(.skip).resolve)
         XCTAssertEqual(undo(outcomes).map(\.label), ["완료"])
         XCTAssertEqual(names(root), ["name.txt"])
     }
@@ -140,7 +140,7 @@ final class UndoTests: TempTestCase {
         let operations: [[Outcome]] = [
             ops().transfer([copied], to: dest, move: false, job: FileJob(), resolve: Answer(.skip).resolve),
             ops().transfer([moved], to: dest, move: true, job: FileJob(), resolve: Answer(.replace).resolve),
-            ops().rename(renamed, to: "renamed.txt", resolve: Answer(.skip).resolve),
+            ops().rename(renamed, to: "renamed.txt", job: FileJob(), resolve: Answer(.skip).resolve),
             ops().trash([trashed]),
             [ops().create(folder: true, in: dest)],
         ]

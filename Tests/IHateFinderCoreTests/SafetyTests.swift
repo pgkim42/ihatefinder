@@ -152,7 +152,7 @@ final class SafetyTests: TempTestCase {
         let source = try file("src/album/1.jpg", "one")
         let (album, dest, crossing) = (source.deletingLastPathComponent(), try folder("dest"), ops(sameVolume: false))
         let id = FileID(album)
-        let renamed = ops().rename(album, to: "사진", resolve: Answer(.skip).resolve)
+        let renamed = ops().rename(album, to: "사진", job: FileJob(), resolve: Answer(.skip).resolve)
         let moved = transfer([root.appendingPathComponent("src/사진")], to: dest, move: true, crossing)
         XCTAssertEqual(moved.map(\.label), ["완료"])
         var silent = crossing

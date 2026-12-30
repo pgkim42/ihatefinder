@@ -253,7 +253,7 @@ public struct FileOps: Sendable {
     }
 
     /// Empty when the name did not change. One that is stored in pieces is put together then.
-    public func rename(_ url: URL, to name: String, resolve: Resolve) -> [Outcome] {
+    public func rename(_ url: URL, to name: String, job: FileJob, resolve: Resolve) -> [Outcome] {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         if name == url.lastPathComponent, name != trimmed { return [] }
         if let problem = Self.nameProblem(trimmed) { return [.failed(url, Problem(problem))] }
@@ -264,7 +264,7 @@ public struct FileOps: Sendable {
         return attemptAll(url) {
             guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
             let target = url.deletingLastPathComponent().appendingPathComponent(trimmed)
-            return try place(url, at: target, move: true, job: FileJob(), resolve: resolve)
+            return try place(url, at: target, move: true, job: job, resolve: resolve)
         }
     }
 

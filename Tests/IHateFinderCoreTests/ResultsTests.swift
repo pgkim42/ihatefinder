@@ -14,7 +14,7 @@ final class ResultsTests: TempTestCase {
 
     func testRenamedAndMovedItemsStayAndTrashedOnesLeave() throws {
         let found = try entries([try file("a/one.txt"), try file("a/two.txt"), try file("b/three.txt")])
-        let renamed = ops().rename(found[0].url, to: "first.txt") { _, _ in .skip }
+        let renamed = ops().rename(found[0].url, to: "first.txt", job: FileJob()) { _, _ in .skip }
         XCTAssertEqual(update(found, after: renamed).0, ["first.txt", "three.txt", "two.txt"])
         XCTAssertEqual(update(found, after: renamed).1, ["one.txt": "first.txt"])
         XCTAssertEqual(update(Array(found.dropFirst()), after: ops().trash([found[1].url])).0, ["three.txt"])
@@ -51,7 +51,7 @@ final class ResultsTests: TempTestCase {
         let found = try entries([try file("a/one.txt"), try file("a/two.txt")])
         try folder("b")
         let copied = ops().transfer(found.map(\.url), to: root.appendingPathComponent("b"), move: false, job: FileJob()) { _, _ in .skip }
-        let renamed = ops().rename(found[0].url, to: "first.txt") { _, _ in .skip }
+        let renamed = ops().rename(found[0].url, to: "first.txt", job: FileJob()) { _, _ in .skip }
         let trashed = ops().trash([found[1].url])
         XCTAssertEqual(update(found, after: copied + renamed + trashed).0, ["first.txt"])
         let undone = ops().undo(trashed.flatMap(\.undo))

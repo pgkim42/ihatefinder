@@ -239,4 +239,22 @@ final class ClashTests: BrowserTestCase {
         browser.onSettled = nil
         _ = dismissAlert()
     }
+
+    /// A new name can be that of another folder, and putting the two together stops like any other operation.
+    func testCancellingWhileARenamedFolderIsMergedLeavesTheRest() async throws {
+        for name in ["a.txt", "z.txt"] { try file("left/자료/\(name)") }
+        let (folder, old) = (left.appendingPathComponent("자료"), try file("left/기록/one.txt", "old"))
+        let taken = old.deletingLastPathComponent()
+        await reload()
+        browser.decideConflict = { item, _ in item.lastPathComponent == "자료" ? .merge : nil }
+        await settle { self.browser.rename(folder, to: "기록") }
+        XCTAssertEqual(browser.lastOutcomes.map(\.label), ["완료", "취소", "미처리"])
+        XCTAssertEqual(names(folder), ["one.txt", "z.txt"])
+        XCTAssertEqual(names(taken), ["a.txt", "one.txt"], "what was done by then stays")
+        XCTAssertEqual(try String(contentsOf: old, encoding: .utf8), "old")
+        _ = dismissAlert()
+        await settle { self.browser.undoFileOperation() }
+        XCTAssertEqual(names(folder), ["a.txt", "one.txt", "z.txt"])
+        XCTAssertEqual(names(taken), ["one.txt"])
+    }
 }

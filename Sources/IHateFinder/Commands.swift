@@ -141,7 +141,7 @@ extension BrowserWindowController {
             if let original, original.url != url || !original.isCurrent {
                 return [.failed(url, Problem("이름을 편집하는 동안 항목이 바뀌어 그대로 두었습니다."))]
             }
-            return questions.changing([url], ops, job: job) { ops.rename(url, to: name, resolve: questions.resolve) }
+            return questions.changing([url], ops, job: job) { ops.rename(url, to: name, job: job, resolve: questions.resolve) }
         }
         // Renaming can replace the item at the new name, including a folder another tab is reading.
         let target = url.deletingLastPathComponent().appendingPathComponent(name.trimmingCharacters(in: .whitespaces))
