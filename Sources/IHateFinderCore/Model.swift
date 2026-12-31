@@ -170,8 +170,9 @@ extension Array where Element == FileEntry {
     }
 
     /// By the folder each one is in, for search results. Those of one folder go by name.
-    public func sortedByFolder(ascending: Bool) -> [FileEntry] {
+    public func sortedByFolder(ascending: Bool, foldersFirst: Bool = true) -> [FileEntry] {
         map { (entry: $0, folder: $0.url.deletingLastPathComponent().path) }.sorted { lhs, rhs in
+            if foldersFirst, lhs.entry.isDirectory != rhs.entry.isDirectory { return lhs.entry.isDirectory }
             let order = lhs.folder.localizedStandardCompare(rhs.folder)
             guard order != .orderedSame else { return lhs.entry.title.localizedStandardCompare(rhs.entry.title) == .orderedAscending }
             return order == (ascending ? .orderedAscending : .orderedDescending)

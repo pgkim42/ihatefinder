@@ -47,6 +47,9 @@ public final class BrowserSession {
     public private(set) var url: URL
     public private(set) var entries: [FileEntry] = []
     public private(set) var load = Load.idle
+    /// Losing the current folder and failing to visit a different one are independent failures.
+    private var listingFailure: String?
+    package var hasCurrentListing: Bool { revision > 0 && listingFailure == nil }
     /// Advances with each committed listing.
     public private(set) var revision = 0
     /// The view to restore for the listing just committed by back, forward or a new visit.
@@ -70,6 +73,8 @@ public final class BrowserSession {
     private var ticket = 0
     private var sorting = 0
     private var pending: Request?
+    /// If a visit takes over a refresh but fails, the folder still on screen needs that refresh.
+    private var refreshRequested = false
     private var changedWhileLoading = false
     /// A folder that keeps changing is not read again before this.
     private var rest = DispatchTime.now()
@@ -109,6 +114,7 @@ public final class BrowserSession {
     }
 
     public func reload() {
+        refreshRequested = revision > 0
         start(pending ?? Request(url: url, step: .reload))
     }
 
@@ -178,14 +184,15 @@ public final class BrowserSession {
     public func setSort(_ sort: Sort) {
         guard sort != self.sort else { return }
         self.sort = sort
-        guard !isLoading, revision > 0 else { return reload() }
+        guard revision > 0 else { return reload() }
+        if let pending { start(pending) }
         sortAgain()
     }
 
     public func setSums(_ sums: [URL: Int64]) {
         guard sums != self.sums else { return }
         self.sums = sums
-        if sort.column == .size, !isLoading, revision > 0 { sortAgain() }
+        if sort.column == .size, revision > 0 { sortAgain() }
     }
 
     private var order: @Sendable ([FileEntry]) -> [FileEntry] {
@@ -194,9 +201,10 @@ public final class BrowserSession {
 
     private func sortAgain() {
         sorting += 1
-        let (ticket, sorting, entries, order) = (ticket, sorting, entries, order)
+        // A request can fail. Only replacing or clearing the listing makes its new order obsolete.
+        let (sorting, entries, order) = (sorting, entries, order)
         background({ order(entries) }, then: { [weak self] result in
-            guard let self, ticket == self.ticket, sorting == self.sorting, case .success(let sorted) = result else { return }
+            guard let self, sorting == self.sorting, case .success(let sorted) = result else { return }
             self.entries = sorted
             self.onChange?()
         })
@@ -246,7 +254,7 @@ public final class BrowserSession {
         ticket += 1
         pending = request
         // Why another folder could not be opened stays to be read while this one is read again.
-        if request.step != .reload || !hasFailedElsewhere { load = .loading(request.url) }
+        if request.step != .reload || !hasCurrentListing || !hasFailedElsewhere { load = .loading(request.url) }
         onChange?()
         let (ticket, ops, hidden, before, order, sums) = (ticket, ops, includeHidden, entries, order, sums)
         let (since, started) = (FSEventsGetCurrentEventId(), DispatchTime.now())
@@ -279,6 +287,8 @@ public final class BrowserSession {
     }
 
     private func commit(_ request: Request, _ listing: Listing, since: FSEventStreamEventId) {
+        refreshRequested = false
+        sorting += 1
         let folder = listing.folder
         if let restoring, let failure = restoring.failure {
             notice = "이전 폴더 \(restoring.original.path)를 열 수 없습니다: \(failure). 대신 \(folder.path)를 열었습니다."
@@ -302,6 +312,7 @@ public final class BrowserSession {
         isSameAsBefore = listing.isSameAsBefore && url == folder && revision > 0
         if request.step != .reload || !hasFailedElsewhere { load = .idle }
         (url, entries, isRemote) = (folder, listing.entries, listing.isRemote)
+        listingFailure = nil
         arrived = request.arriving ?? (staysHere && endsSearch ? View() : nil)
         revision += 1
         onChange?()
@@ -314,7 +325,7 @@ public final class BrowserSession {
     /// The reason why a visit failed has been seen. A folder that cannot be read itself keeps it.
     public func dismissFailure() {
         notice = nil
-        if hasFailedElsewhere { load = .idle }
+        if hasFailedElsewhere { load = listingFailure.map { .failed(url, $0) } ?? .idle }
     }
 
     /// The visits passed over change sides as well; the last of them is where the session goes.
@@ -327,7 +338,10 @@ public final class BrowserSession {
     private func fail(_ request: Request, _ loss: Loss) {
         let message = loss.message
         // A folder that cannot be read is not tried again and again. The one on screen may have changed during a visit elsewhere.
-        if request.step == .reload { changedWhileLoading = false }
+        if request.step == .reload {
+            listingFailure = message
+            (refreshRequested, changedWhileLoading) = (false, false)
+        }
         if var restoring {
             restoring.failure = restoring.failure ?? message
             if let next = restoring.fallbacks.first {
@@ -346,6 +360,7 @@ public final class BrowserSession {
                 return start(Request(url: moved, step: .reload))
             }
             // What was here is gone with it. The folder is watched on, in case it is made again.
+            sorting += 1
             (entries, notice) = ([], nil)
         }
         // The next step back or forward leads past a folder that is gone.
@@ -355,6 +370,7 @@ public final class BrowserSession {
         default: break
         }
         load = .failed(request.step == .reload && revision > 0 ? url : request.url, message)
+        if refreshRequested { return reload() }
         onChange?()
     }
 

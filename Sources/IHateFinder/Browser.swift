@@ -33,6 +33,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// What the sidebar shows besides the places in the home folder. Looked up off the main thread.
     var disks: [Place] = []
     var services: [Place] = []
+    var placesRevision = 0
     /// Where panes go when their disk is gone.
     var home = FileManager.default.homeDirectoryForCurrentUser
     /// The share menu lives only as long as someone holds it.
@@ -75,6 +76,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// A tab that is not looked at yet can stay empty until `build()`.
     init(clipboard: FileClipboard, store: Store?, ops: FileOps, workspace: Workspace, shared: Shared? = nil, builds: Bool = true) {
         let shared = shared ?? Shared(store)
+        // Hidden items are a tab choice, even when the second pane came from another tab.
+        var workspace = workspace
+        workspace.right.includeHidden = workspace.left.includeHidden
         let start = { (state: PaneState) in
             let fallbacks = [FileManager.default.homeDirectoryForCurrentUser, FileManager.default.temporaryDirectory]
             let session = BrowserSession(state, ops: ops, fallbacks: fallbacks, foldersFirst: shared.settings.current.foldersFirst)
@@ -265,8 +269,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         guard pane === focused else { return }
         tree.includeHidden = pane.session.includeHidden
-        tree.highlight(pane.session.url)
-        tree.showStorage(of: pane.session.url)
+        tree.showCurrent(pane.session.url, following: shared.settings.current.sidebarFollows)
         window?.title = pane.folderName
         if !busy {
             // With two panes each says this below its own list.
@@ -313,6 +316,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// What to restore. Only folders that were read count, so one still loading never replaces the last good one.
     var workspace: Workspace {
         var workspace = Workspace(left: left.session.state ?? opened.left, right: right.session.state ?? opened.right, dual: dual)
+        (workspace.left.includeHidden, workspace.right.includeHidden) = (left.session.includeHidden, left.session.includeHidden)
         (workspace.left.grid, workspace.right.grid) = (left.isGrid, right.isGrid)
         // The Trash has its own order, which is not for other folders.
         if let order = left.orderOutsideTrash { (workspace.left.sortColumn, workspace.left.ascending) = (order.column, order.ascending) }

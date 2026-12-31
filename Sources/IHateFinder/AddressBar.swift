@@ -22,8 +22,7 @@ extension FilePaneController {
             return (near, far.prefix(5).filter { FileOps().isFolder(URL(fileURLWithPath: $0)) }.map { URL(fileURLWithPath: $0, isDirectory: true) })
         }, then: { [weak self] (result: Result<([URL], [URL]), Error>) in
             guard let self, ticket == completionTicket, case let .success((near, far)) = result else { return }
-            completionFolder = near.first?.deletingLastPathComponent()
-            setCandidates(near + far)
+            setCandidates(near + far, in: near.first?.deletingLastPathComponent())
         })
     }
 
@@ -40,9 +39,9 @@ extension FilePaneController {
         setCandidates([])
     }
 
-    func setCandidates(_ urls: [URL]) {
+    func setCandidates(_ urls: [URL], in folder: URL? = nil) {
         candidates = urls
-        if completionFolder == nil { completionFolder = urls.first?.deletingLastPathComponent() }
+        completionFolder = folder ?? session.url
         completions.reloadData()
         completionScroll.isHidden = urls.isEmpty
         completionHeight.constant = CGFloat(min(8, urls.count)) * (completions.rowHeight + completions.intercellSpacing.height) + 2

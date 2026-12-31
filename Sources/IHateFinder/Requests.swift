@@ -82,6 +82,8 @@ extension AppDelegate {
             return browsers.last?.handle(request) ?? ()
         }
         for browser in [active] + browsers {
+            // Giving either list the keyboard would commit an unfinished name in this tab.
+            guard !browser.left.isRenaming, !browser.right.isRenaming else { continue }
             let panes = browser.dual ? [browser.focused, browser.other] : [browser.focused]
             // A pane on its way elsewhere still shows its old folder, but handling the request there would cancel the trip.
             guard let pane = panes.first(where: {

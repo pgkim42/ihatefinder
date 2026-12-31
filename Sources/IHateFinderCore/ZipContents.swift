@@ -16,10 +16,13 @@ struct ZipContents {
             try job.check()
             guard item.isCurrent else { throw Problem("‘\(item.url.lastPathComponent)’이(가) 바뀌어 압축하지 않았습니다.") }
             guard !Stage.protects(item.url) else { throw Stage.unavailable }
+            guard !isFinderStore(item.url.lastPathComponent, in: item.url.deletingLastPathComponent().path), !isAppleDouble(item.url.path) else { continue }
             roots[item.url.path] = try Self.reserve(item.url, in: &names)
         }
+        guard !roots.isEmpty else { throw Problem("Mac 전용 정보를 제외하면 압축할 항목이 없습니다.") }
         for item in items {
-            guard item.isCurrent, let name = roots[item.url.path] else { throw Problem("압축할 항목이 바뀌었습니다.") }
+            guard let name = roots[item.url.path] else { continue }
+            guard item.isCurrent else { throw Problem("압축할 항목이 바뀌었습니다.") }
             try add(item.url.path, as: name, depth: 0, job: job)
         }
     }
@@ -55,7 +58,7 @@ struct ZipContents {
         while item.path != "/" {
             // Ask the volume for the entry's spelling, without following the link itself.
             if let root = roots[item.path] ?? roots[Address.listed(item, in: item.deletingLastPathComponent()).path] {
-                if path.hasPrefix(item.path + "/") { return target }
+                if path.pathBelow(item.path) != nil { return target }
                 return (Array(repeating: "..", count: depth) + [root] + tail.reversed()).joined(separator: "/")
             }
             tail.append(item.lastPathComponent)

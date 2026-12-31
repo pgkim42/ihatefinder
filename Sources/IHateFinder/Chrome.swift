@@ -10,7 +10,7 @@ enum Studio {
     static let chip = dynamic(0xEDEFF5, 0x33353B)
     static let well = dynamic(0xF0F2F7, 0x2C2E33)
     static let ink = dynamic(0x1E1F26, 0xECEDF1)
-    static let muted = dynamic(0x6C7183, 0x9A9EAD)
+    static let muted = dynamic(0x626678, 0xA7ACBC)
     static let hairline = dynamic(0xE6E8EF, 0x33353B)
     static let selection = NSColor(name: nil) { $0.isDark ? accent.withAlphaComponent(0.26) : accent.withAlphaComponent(0.11) }
     /// The selection of a list that does not have the keyboard.
@@ -168,7 +168,8 @@ final class StudioButton: NSButton {
         (isHighlighted ? Studio.chip : isOn ? Studio.selection : image == nil ? Studio.chip : .clear).setFill()
         let inset: CGFloat = image == nil ? 0 : 2
         NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: 7, yRadius: 7).fill()
-        let color = !isEnabled ? Studio.muted.withAlphaComponent(0.5) : isOn ? Studio.accent : image == nil ? Studio.ink : Studio.muted
+        let color = isEnabled ? (isOn ? Studio.accent : image == nil ? Studio.ink : Studio.muted)
+            : Studio.muted.withAlphaComponent(image == nil ? 1 : 0.8)
         guard let image else {
             let text = NSAttributedString(string: title, attributes: [.font: font ?? Studio.metaFont, .foregroundColor: color])
             text.draw(at: NSPoint(x: (bounds.width - text.size().width) / 2, y: (bounds.height - text.size().height) / 2))

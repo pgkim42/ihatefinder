@@ -30,6 +30,24 @@ extension FilePaneController {
         return rows.firstIndex { $0.url == spot.url }
     }
 
+    /// Ranges and items temporarily hidden by a filter follow renames, but not replacements at a vanished name.
+    func followSelection(_ moves: Moves) {
+        func moved(_ spot: Spot) -> Spot { Spot(url: moves.place(of: spot.url) ?? spot.url, row: spot.row) }
+        (anchor, lead) = (anchor.map(moved), lead.map(moved))
+        guard !selectedBeforeFilter.isEmpty else { return }
+        let kept = Set(selectedBeforeFilter.map { moves.place(of: $0) ?? $0 })
+        selectedBeforeFilter = Set(session.entries.lazy.map(\.url).filter(kept.contains))
+    }
+
+    func discardMissingSpots() {
+        func present(_ spot: Spot) -> Bool {
+            if lens.filterQuery != nil, selectedBeforeFilter.contains(spot.url) { return true }
+            return table.numberOfSelectedRows > 0 && row(of: spot) != nil
+        }
+        if let anchor, !present(anchor) { self.anchor = nil }
+        if let lead, !present(lead) { self.lead = nil }
+    }
+
     /// Selects a row, or everything from where the last choice began to it. `adding` keeps what is selected besides.
     func pick(_ row: Int, extending: Bool = false, adding: Bool = false) {
         guard rows.indices.contains(row) else { return }
@@ -60,6 +78,7 @@ extension FilePaneController {
 
     /// Shift picks a range, Command or Control one more, a double click opens.
     func press(_ event: NSEvent, in view: some FileListView) {
+        typing = TypeSelection()
         let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])
         let adds = !flags.isDisjoint(with: [.command, .control])
         view.window?.makeFirstResponder(view)

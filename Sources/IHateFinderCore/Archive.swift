@@ -111,12 +111,13 @@ extension FileOps {
     /// Asks for a password until one opens the archive. Also returns what went wrong, if anything did.
     private func unpack(_ archive: URL, in stage: Stage, as stem: String, job: FileJob, password: AskPassword) throws -> Unpacked {
         let index = ZipIndex(archive)
+        let source = try index?.source(archive, in: stage, job: job) ?? archive
         // Nil when it takes another password. Each try starts in an empty folder.
         let attempt = { (password: Data, isUnlocked: Bool) throws -> Unpacked? in
             try stage.checkHome()
             let box = stage.url.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: box, withIntermediateDirectories: false)
-            let tool = Self.tool(for: archive, into: box, as: stem, index: index, password: password)
+            let tool = Self.tool(for: source, into: box, as: stem, index: index, password: password)
             var progress = Progress(index: index, canAsk: tool.input != nil, isUnlocked: isUnlocked)
             do {
                 let result = try tool.run(log: stage.url.appendingPathComponent("log"), job: job) { try progress.follow($0, $1, job) }
@@ -189,7 +190,8 @@ extension FileOps {
             }
             let bytes = index?.bytes(through: finished) ?? 0
             let name = rest.hasPrefix("x ") ? rest : lines.last { $0.hasPrefix("x ") } ?? ""
-            job.phase(.copying(bytes, of: bytes == 0 ? nil : index?.total), file: name.isEmpty ? nil : URL(fileURLWithPath: "/" + name.dropFirst(2)))
+            let file = name.isEmpty ? nil : URL(fileURLWithPath: "/" + name.dropFirst(2))
+            job.phase(.copying(bytes, of: bytes == 0 ? nil : index?.total), file: file, cumulative: true)
         }
 
         /// bsdtar appends the prompt to the current progress line, without a newline between retries.
@@ -210,9 +212,12 @@ extension FileOps {
         let key = { (name: String) in isExact ? name : name.lowercased() }
         var (files, folders) = ([String: [String]](), [String: Set<Data>]())
         for line in said where line.hasPrefix("x ") {
-            let name = String(line.dropFirst(2))
-            if !name.hasSuffix("/") { files[key(name), default: []].append(name) }
-            var folder = name.hasSuffix("/") ? String(name.dropLast()) : (name as NSString).deletingLastPathComponent
+            // The extractor treats ./a, a and repeated separators as the same path.
+            let path = String(line.dropFirst(2))
+            let name = (path as NSString).pathComponents.filter { $0 != "/" && $0 != "." }.joined(separator: "/")
+            guard !name.isEmpty else { continue }
+            if !path.hasSuffix("/") { files[key(name), default: []].append(name) }
+            var folder = path.hasSuffix("/") ? name : (name as NSString).deletingLastPathComponent
             // Keep each byte spelling; another spelling of this folder may also spell its parents differently.
             while !folder.isEmpty, folder != "/", folders[key(folder), default: []].insert(Data(folder.utf8)).inserted {
                 folder = (folder as NSString).deletingLastPathComponent
@@ -234,7 +239,7 @@ extension FileOps {
             return shown.count > 1 ? shown.joined(separator: ", ") : "\(shown[0]) (\(all.count)개)"
         }.sorted()
         guard !shared.isEmpty else { return nil }
-        let reason = "대소문자나 한글을 적는 방식만 다른 이름은 이 디스크에 함께 둘 수 없어 하나씩만 남았습니다.\n"
+        let reason = "이 디스크에서 같은 경로를 가리키는 항목은 하나씩만 남았습니다.\n"
         return Problem(reason + (shared.prefix(20) + (shared.count > 20 ? ["외 \(shared.count - 20)개"] : [])).joined(separator: "\n"))
     }
 
@@ -253,22 +258,28 @@ extension FileOps {
         guard items.contains(where: { $0.name == "__MACOSX" && $0.isFolder }) else { return }
         let extra = box.appendingPathComponent("__MACOSX", isDirectory: true)
         guard let real = realpath(box.path, nil).map({ pointer in defer { free(pointer) }; return String(cString: pointer) }) else { return }
-        for path in (try? FileManager.default.subpathsOfDirectory(atPath: extra.path)) ?? [] {
-            let name = (path as NSString).lastPathComponent
-            let resource = extra.appendingPathComponent(path)
-            let folder = box.appendingPathComponent((path as NSString).deletingLastPathComponent, isDirectory: true)
-            // A link inside the archive must not lead this out of the box.
-            guard let resolved = realpath(folder.path, nil) else { continue }
-            defer { free(resolved) }
-            guard (String(cString: resolved) + "/").hasPrefix(real + "/") else { continue }
-            let owner = folder.appendingPathComponent(String(name.dropFirst(2)))
-            guard isAppleDouble(resource.path, ownerFolder: folder.path) else { continue }
+        restoreResources(from: extra, to: box, inside: real)
+    }
+
+    private func restoreResources(from extra: URL, to folder: URL, inside root: String) {
+        // A link inside the archive must not lead this out of the box.
+        guard let resolved = realpath(folder.path, nil) else { return }
+        defer { free(resolved) }
+        let path = String(cString: resolved)
+        guard path == root || path.pathBelow(root) != nil, let items = try? FolderWalk.read(extra.path), !items.isEmpty else { return }
+        for item in items {
+            let resource = extra.appendingPathComponent(item.name, isDirectory: item.isFolder)
+            if item.isFolder {
+                restoreResources(from: resource, to: folder.appendingPathComponent(item.name, isDirectory: true), inside: root)
+                continue
+            }
+            guard let owner = appleDoubleOwner(resource.path, in: folder.path) else { continue }
             let flags = copyfile_flags_t(COPYFILE_UNPACK | COPYFILE_XATTR | COPYFILE_NOFOLLOW)
-            guard copyfile(resource.path, owner.path, nil, flags) == 0 else { continue }
+            guard copyfile(resource.path, owner, nil, flags) == 0 else { continue }
             Stage.remove(resource)
-            var parent = resource.deletingLastPathComponent()
-            while parent.path != box.path, rmdir(parent.path) == 0 { parent.deleteLastPathComponent() }
         }
+        // macOS rmdir can silently remove the remaining ._ files, even ones without an owner.
+        if (try? FolderWalk.read(extra.path))?.isEmpty == true { rmdir(extra.path) }
     }
 
     /// Marks everything from a downloaded archive as downloaded, so macOS checks the programs in it before they first run.

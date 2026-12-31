@@ -138,33 +138,10 @@ final class FileOperation {
     /// Long enough for someone to have turned to something else.
     fileprivate var tookLong: Bool { ProcessInfo.processInfo.systemUptime - started > 10 }
 
-    /// The first item one of the two would take away from the other. `sideBySide`: `other` does not wait for this one to end.
-    func clash(with other: FileOperation, sideBySide: Bool) -> URL? {
-        if changesItems {
-            let mine = Set(items.map(\.standardizedFileURL.path))
-            let used = other.items + [other.destination].compactMap { $0 }
-            if let taken = used.first(where: { Self.isInside($0, mine) }) { return taken }
-        }
-        guard other.isQuick || sideBySide, other.changesItems || other.canReplace else { return nil }
-        let changing = (other.changesItems ? other.items : []) + other.transferTargets
-        guard !changing.isEmpty else { return nil }
-        let theirs = Set(changing.map(\.standardizedFileURL.path))
-        // A folder with the name of a copied one can be the one it is merged with.
-        let protected = items + transferTargets
-        let paths = Set(protected.map(\.standardizedFileURL.path))
-        return (protected + [destination].compactMap { $0 }).first { Self.isInside($0, theirs) }
-            ?? changing.first { Self.isInside($0, paths) }
-    }
-
-    private var transferTargets: [URL] {
-        guard let destination else { return [] }
-        let folder = destination.resolvingSymlinksInPath()
-        return items.compactMap { item in
-            let target = folder.appendingPathComponent(item.lastPathComponent, isDirectory: false)
-            // A copy in place gets a free name. Elsewhere, reserve the spelling of the existing directory entry.
-            guard target.path != item.standardizedFileURL.path else { return nil }
-            return Address.listed(target, in: folder)
-        }
+    /// Reserve both the requested path and the actual entry. Resolve links on the way, not a link being copied.
+    private(set) lazy var reservedItems: [URL] = items + items.compactMap { item in
+        let listed = Address.listed(item)
+        return listed.path == item.path ? nil : listed
     }
 
     /// Whether `url` is one of the paths or lies below one.

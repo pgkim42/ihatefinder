@@ -217,6 +217,18 @@ public final class StageLog: @unchecked Sendable {
         }
     }
 
+    /// Recovery needs the recorded path even after the operation that made the stage has ended.
+    func checkMoving(_ folder: URL) throws {
+        let paths = lock.withLock { Array(owners.keys) }
+        guard !paths.isEmpty else { return }
+        let parent = folder.real.path
+        for path in paths {
+            let stage = URL(fileURLWithPath: path, isDirectory: true)
+            guard Stage.hasStageName(stage.lastPathComponent), stage.real.path.pathBelow(parent) != nil, !Stage.isGone(stage) else { continue }
+            throw Problem("‘\(folder.lastPathComponent)’ 안에 끝나지 않은 파일 작업이 있어 폴더를 남겨 두었습니다.")
+        }
+    }
+
     /// Numbers are given out again, and after a restart soon. The name decides and not the path: a new version runs beside
     /// the old one when it is started from another place, and must leave alone what that one is copying.
     private static func isThisApp(_ process: Int32) -> Bool {

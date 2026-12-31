@@ -148,8 +148,8 @@ extension FileOps {
             guard original.identifies(source) else { return Problem("합치는 동안 원본 폴더가 바뀌었습니다.") }
             return home.problem
         }
-        let children = { try userNames(in: source).filter { !Stage.isStage(at: source.path + "/" + $0) }.sorted() }
-        let items = try children().map(source.appendingPathComponent)
+        let children = try userNames(in: source).filter { !Stage.isStage(at: source.path + "/" + $0) }
+        let items = children.sorted().map(source.appendingPathComponent)
         let originals = items.map { try? Stat($0.path) }
         let outcomes = each(items) { index, child in
             job.phase(.preparing, file: child)
@@ -162,12 +162,12 @@ extension FileOps {
         if let issue = problem() { return outcomes + [.failed(source, issue)] }
         guard move else { return outcomes + [.done(source, to: target, undo: [])] }
         // What has been moved by now is still worth telling, and undoing.
-        let last = attempt(source) { try finishMerge(source, into: target, empty: children().isEmpty, problem: problem) }
+        let last = attempt(source) { try finishMerge(source, into: target, problem: problem) }
         return outcomes + [last]
     }
 
-    private func finishMerge(_ source: URL, into target: URL, empty: Bool, problem: () -> Problem?) throws -> Outcome {
-        guard empty else { return .skipped(source, reason: "옮기지 않은 항목이 있어 원본 폴더를 남겨 두었습니다.") }
+    private func finishMerge(_ source: URL, into target: URL, problem: () -> Problem?) throws -> Outcome {
+        guard try userNames(in: source).isEmpty else { return .skipped(source, reason: "옮기지 않은 항목이 있어 원본 폴더를 남겨 두었습니다.") }
         if let issue = problem() { throw issue }
         do {
             return .done(source, to: target, undo: [.move(Mark(try putInTrash(source)), back: source)])
@@ -225,14 +225,18 @@ extension FileOps {
     private func copy(_ source: URL, into stage: Stage, clone: Bool, job: FileJob) throws -> Problem? {
         do {
             try copy(source, stage.incoming, clone, job)
-        } catch let error as POSIXError where clone && !Problem.endsAll(error.code.rawValue) {
+            try stage.checkHome()
+        } catch {
+            _ = job.takeMissing()
+            guard clone, let failure = error as? POSIXError, !Problem.endsAll(failure.code.rawValue) else { throw error }
             // Cloning locks a folder before it is filled; copying does not.
             try stage.empty()
-            _ = job.takeMissing()
             return try copy(source, into: stage, clone: false, job: job)
         }
-        try stage.checkHome()
-        let missing = job.takeMissing().map { (path: String($0.key.dropFirst(source.path.count + 1)), miss: $0.value) }.sorted { $0.path < $1.path }
+        let missing = try job.takeMissing().map {
+            guard let path = $0.key.pathBelow(source.path) else { throw Problem("복사하지 못한 항목의 위치를 확인할 수 없습니다.") }
+            return (path: path, miss: $0.value)
+        }.sorted { $0.path < $1.path }
         if clone, !missing.isEmpty {
             // The same goes for a read-only folder.
             try stage.empty()

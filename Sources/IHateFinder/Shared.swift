@@ -86,3 +86,39 @@ final class Shared {
         return entry
     }
 }
+
+extension FileOperation {
+    /// Moves reserve their sources even while queued. A replacement can also take an item from a concurrent reader.
+    func clash(with other: FileOperation, sideBySide: Bool) -> URL? {
+        let concurrent = other.isQuick || sideBySide
+        let held = (changesItems ? reservedItems : []) + (concurrent && canReplace ? transferTargets : [])
+        if !held.isEmpty {
+            let mine = Set(held.map(\.standardizedFileURL.path))
+            if let taken = (other.reservedItems + other.folders).first(where: { Self.isInside($0, mine) }) { return taken }
+        }
+        guard concurrent, other.changesItems || other.canReplace else { return nil }
+        let changing = (other.changesItems ? other.reservedItems : []) + other.transferTargets
+        guard !changing.isEmpty else { return nil }
+        let theirs = Set(changing.map(\.standardizedFileURL.path))
+        let protected = reservedItems + transferTargets
+        let paths = Set(protected.map(\.standardizedFileURL.path))
+        return (protected + folders).first { Self.isInside($0, theirs) }
+            ?? changing.first { Self.isInside($0, paths) }
+    }
+
+    private var folders: [URL] {
+        guard let destination else { return [] }
+        return [destination, destination.resolvingSymlinksInPath()]
+    }
+
+    private var transferTargets: [URL] {
+        guard let destination else { return [] }
+        let folder = destination.resolvingSymlinksInPath()
+        return items.compactMap { item in
+            let target = folder.appendingPathComponent(item.lastPathComponent, isDirectory: false)
+            // A copy in place gets a free name. Elsewhere, reserve the spelling of the existing directory entry.
+            guard target.path != item.standardizedFileURL.path else { return nil }
+            return Address.listed(target, in: folder)
+        }
+    }
+}

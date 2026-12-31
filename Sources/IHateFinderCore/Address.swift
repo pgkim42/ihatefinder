@@ -1,5 +1,17 @@
 import Foundation
 
+extension String {
+    /// The path inside a folder, not a sibling with the same prefix. A slash and a leading combining mark
+    /// form one Swift Character, so remove only the slash itself.
+    package func pathBelow(_ folder: String) -> String? {
+        let base = folder == "/" ? "" : folder
+        guard hasPrefix(base) else { return nil }
+        let rest = dropFirst(base.count).unicodeScalars
+        guard rest.first == "/" else { return nil }
+        return String(rest.dropFirst())
+    }
+}
+
 /// What someone typed or pasted into the address bar.
 public enum Address: Equatable, Sendable {
     case folder(URL)
@@ -71,7 +83,14 @@ public enum Address: Equatable, Sendable {
 
     /// `smb://nas/share`, or `\\nas\share` as Windows writes it.
     private static func server(_ text: String) -> URL? {
-        let address = text.hasPrefix("\\\\") ? "smb:" + text.replacingOccurrences(of: "\\", with: "/") : text
+        var address = text
+        if text.hasPrefix("\\\\") {
+            // A Windows path is not a URL: # and % are literal parts of its names.
+            let share = text.dropFirst(2).replacingOccurrences(of: "\\", with: "/")
+            let host = share.prefix { $0 != "/" }
+            guard let path = share.dropFirst(host.count).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+            address = "smb://\(host)\(path)"
+        }
         guard ["smb://", "afp://", "nfs://", "cifs://", "ftp://"].contains(where: address.lowercased().hasPrefix) else { return nil }
         let url = URL(string: address) ?? address.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.union([":"])).flatMap(URL.init)
         return url?.host?.isEmpty == false ? url : nil

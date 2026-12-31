@@ -19,7 +19,7 @@ public func search(_ root: URL, for query: String, includeHidden: Bool, sort: So
             for item in items where pattern.matches(item.name)
                 || (item.isFolder && translatedName(parent.appendingPathComponent(item.name)).map(pattern.matches) == true) {
                 let url = parent.appendingPathComponent(item.name, isDirectory: item.isFolder)
-                if item.name.hasPrefix("._"), isSidecar(url.path) { continue }
+                if item.name.hasAppleDoublePrefix, isSidecar(url.path) { continue }
                 findings.add(Result { try FileEntry(url, includeHidden: includeHidden) }, at: url)
             }
         }, failed: { folder, error in

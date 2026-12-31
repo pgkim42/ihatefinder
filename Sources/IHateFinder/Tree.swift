@@ -65,10 +65,9 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     var onDrop: ((SidebarDrop) -> Void)?
     var includeHidden = false { didSet { if includeHidden != oldValue { refresh() } } }
     private(set) var sections: [TreeNode] = []
-    /// The folder being revealed and the branch whose reading can continue that reveal.
-    private var reveal: (url: URL, node: TreeNode)?
-    /// Where the free space is shown for.
-    private var storage = URL(fileURLWithPath: "/")
+    /// The branch being read for a reveal, or nil while the roots themselves are still coming.
+    private var reveal: (url: URL, node: TreeNode?)?
+    private var currentFolder: URL?
     private var expanded = Set<String>()
     private let loader: Loader
 
@@ -119,18 +118,20 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         view = rail
     }
 
-    /// The free space of the disk that a folder is on.
-    func showStorage(of folder: URL) {
-        guard folder != storage else { return }
-        storage = folder
+    /// Changing the focused pane also changes which folder the sidebar follows.
+    func showCurrent(_ folder: URL, following: Bool) {
+        guard folder != currentFolder else { return highlight(folder) }
+        currentFolder = folder
+        reveal = nil
         updateStorage()
+        if following { show(folder) } else { highlight(folder) }
     }
 
     /// A disk that sleeps or a server that is gone can take long to answer.
     func updateStorage() {
-        let folder = storage
+        guard let folder = currentFolder else { return }
         background(on: .global(qos: .utility), { DiskSpace(of: folder) }, then: { [weak self] result in
-            guard let self, folder == storage, case .success(let space) = result else { return }
+            guard let self, folder == currentFolder, case .success(let space) = result else { return }
             show(space)
         })
     }
@@ -173,7 +174,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             let row = outline.row(forItem: selected)
             if row < 0 { outline.deselectAll(nil) } else { outline.selectRowIndexes([row], byExtendingSelection: false) }
         }
-        if let reveal, outline.row(forItem: reveal.node) < 0 { show(reveal.url) }
+        if let reveal, reveal.node == nil || outline.row(forItem: reveal.node) < 0 { show(reveal.url) }
     }
 
     /// Rereads open folders now, and closed ones when they are opened the next time.
@@ -217,7 +218,10 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         reveal = nil
         let target = url.standardizedFileURL
         let isAbove = { (node: TreeNode) in node.url.map { Self.contains($0, target) } == true }
-        guard let start = sections.flatMap(\.shown).filter(isAbove).max(by: { ($0.url?.path.count ?? 0) < ($1.url?.path.count ?? 0) }) else { return }
+        guard let start = sections.flatMap(\.shown).filter(isAbove).max(by: { ($0.url?.path.count ?? 0) < ($1.url?.path.count ?? 0) }) else {
+            reveal = (target, nil)
+            return
+        }
         approach(target, from: start)
     }
 
@@ -239,7 +243,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     }
 
     private static func contains(_ folder: URL, _ url: URL) -> Bool {
-        url.path == folder.path || url.path.hasPrefix(folder.path == "/" ? "/" : folder.path + "/")
+        url.path == folder.path || url.path.pathBelow(folder.path) != nil
     }
 
     private func openFolder(at row: Int) {
@@ -268,7 +272,9 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
                     outline.reloadItem(node, reloadChildren: true)
                 }
             }
-            if let reveal, reveal.node === node { approach(reveal.url, from: node) }
+            if let reveal {
+                if reveal.node === node { approach(reveal.url, from: node) }
+            } else if let currentFolder { highlight(currentFolder) }
         })
     }
 

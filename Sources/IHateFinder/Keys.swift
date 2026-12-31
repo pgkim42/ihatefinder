@@ -90,6 +90,7 @@ struct KeyBinding {
 
     /// Whether the menus would take a key with Command again and again while it is held down, although it changes something each time.
     static func happensOnce(_ event: NSEvent, inText: Bool) -> Bool {
+        if event.keyCode == 51, event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .shift] { return true }
         guard event.modifierFlags.contains(.command), let key = letter(event.keyCode, event.charactersIgnoringModifiers ?? "").first else { return false }
         // In text those that write go on, and the others are commands there as well.
         return key == "." || key == ">" || (key.isLetter && !(inText && "zxcva".contains(key)))

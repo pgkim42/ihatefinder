@@ -117,7 +117,7 @@ extension BrowserWindowController {
     @objc func toggleHidden() {
         let hidden = !focused.session.includeHidden
         [left, right].forEach { $0.session.includeHidden = hidden }
-        [left, right].forEach { $0.refresh() }
+        [left, right].filter(\.isViewLoaded).forEach { $0.refresh() }
         tree.refresh()
     }
 

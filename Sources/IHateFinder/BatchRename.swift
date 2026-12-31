@@ -121,9 +121,12 @@ final class BatchRenameController: NSViewController, NSTextFieldDelegate, NSTabl
         update()
     }
 
-    private var rule: BatchName {
+    private var rule: BatchName? {
         switch mode {
-        case .number: .number(first.stringValue, start: Int(second.stringValue) ?? 1, digits: digits.indexOfSelectedItem + 1)
+        case .number:
+            Int(second.stringValue.trimmingCharacters(in: .whitespaces)).map {
+                .number(first.stringValue, start: $0, digits: digits.indexOfSelectedItem + 1)
+            }
         case .replace: .replace(first.stringValue, with: second.stringValue)
         case .add: .add(before: first.stringValue, after: second.stringValue)
         }
@@ -136,9 +139,16 @@ final class BatchRenameController: NSViewController, NSTextFieldDelegate, NSTabl
     }
 
     @objc func update() {
-        names = rule.names(for: entries)
         defer { table.reloadData() }
         accept.isEnabled = false
+        problems = [:]
+        guard let rule else {
+            names = entries.map(\.name)
+            message.stringValue = "시작 번호를 정수로 입력하십시오."
+            message.textColor = .systemRed
+            return
+        }
+        names = rule.names(for: entries)
         switch contents {
         case nil:
             message.stringValue = "기존 이름을 확인하는 중…"
@@ -153,7 +163,6 @@ final class BatchRenameController: NSViewController, NSTextFieldDelegate, NSTabl
     }
 
     private func checkNames(in folders: Contents) {
-        problems = [:]
         for (folder, contents) in folders {
             let rows = rowsByFolder[folder, default: []]
             let issues = BatchName.problems(rows.map { names[$0] }, for: rows.map { entries[$0] }, others: contents.names, exact: contents.exact)
@@ -194,7 +203,9 @@ extension BrowserWindowController {
         let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
         sheet.contentViewController = BatchRenameController(entries, ops: focused.session.ops) { [weak self, weak sheet] names in
             if let sheet { window.endSheet(sheet) }
-            if !names.isEmpty { self?.rename(items, to: names) }
+            // An unchanged item must not be unlocked just because it was in the preview.
+            let changes = zip(items, names).filter { $0.url.lastPathComponent != $1 }
+            if !changes.isEmpty { self?.rename(changes.map(\.0), to: changes.map(\.1)) }
         }
         window.beginSheet(sheet)
     }

@@ -43,9 +43,10 @@ extension BrowserWindowController: NSMenuDelegate {
     @objc func refreshPlaces() {
         guard isBuilt else { return }
         showPlaces()
-        let findServices = tree.ops.cloudServices
+        placesRevision += 1
+        let (revision, findServices) = (placesRevision, tree.ops.cloudServices)
         background({ (Self.findDisks(), Self.cloudPlaces(findServices())) }, then: { [weak self] result in
-            guard let self, case let .success((disks, services)) = result else { return }
+            guard let self, revision == placesRevision, case let .success((disks, services)) = result else { return }
             let isSame = { (old: [Place], new: [Place]) in old.map(\.url) == new.map(\.url) && old.map(\.title) == new.map(\.title) }
             guard !isSame(self.disks, disks) || !isSame(self.services, services) else { return }
             (self.disks, self.services) = (disks, services)
@@ -138,13 +139,15 @@ extension BrowserWindowController: NSMenuDelegate {
         tree.refresh()
     }
 
-    nonisolated private static func isOn(_ volume: URL, _ url: URL) -> Bool { (url.path + "/").hasPrefix(volume.path + "/") }
+    nonisolated private static func isOn(_ volume: URL, _ url: URL) -> Bool {
+        url.path == volume.path || url.path.pathBelow(volume.path) != nil
+    }
 
     /// The places before may be on a server that went away as well, which takes long to say so.
     private func leave(_ volume: URL, _ pane: FilePaneController) {
         let (ops, visits, behind) = (tree.ops, pane.session.visits, pane.session.placesBehind)
         background({ behind.firstIndex { !Self.isOn(volume, $0) && ops.isFolder($0) } }, then: { [weak self, weak pane] result in
-            guard let self, let pane, pane.session.visits == visits else { return }
+            guard let self, let pane, pane.session.visits == visits, Self.isOn(volume, pane.session.destination) else { return }
             if case .success(let earlier?) = result { pane.session.goBack(earlier + 1) } else { pane.navigate(to: home) }
         })
     }

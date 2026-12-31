@@ -35,9 +35,10 @@ extension BrowserWindowController {
         let folder = place(of: sender) ?? focused.session.url
         guard let contents = clipboard.read() else { return pastePicture(into: folder) }
         transfer(contents.urls, to: folder, move: contents.isCut, cut: contents.cut) { [clipboard] outcomes in
-            // Where the files are already, pasting only ends the cut. Nothing happens when they are locked and stay so.
-            if !outcomes.isEmpty, outcomes.allSatisfy({ $0.destination == $0.source }) { return clipboard.release(contents) }
-            clipboard.consume(outcomes.compactMap { $0.destination == nil ? nil : $0.source }, from: contents)
+            guard contents.isCut else { return }
+            let succeeded = outcomes.filter { $0.destination != nil }
+            let moved = succeeded.filter { $0.destination != $0.source }.map(\.source)
+            clipboard.consume(moved, from: contents, inPlace: succeeded.filter { $0.destination == $0.source }.map(\.source))
         }
     }
 
@@ -82,8 +83,11 @@ extension BrowserWindowController {
     /// Puts the selected items into a new folder next to them.
     @objc func groupSelection() {
         let (pane, parent, urls, moment) = (focused, focused.session.url, focused.selectedURLs, focused.moment)
+        let items = urls.map(Mark.init)
         let operation = FileOperation("\(FileOperation.name(urls)) 새 폴더에 넣기", undo: "새 폴더에 넣기") { ops, job, questions in
-            questions.changing(urls, ops, job: job) { ops.group(urls, in: parent, job: job) }
+            items.onOriginals { current in
+                questions.changing(current, ops, job: job) { ops.group(current, in: parent, job: job) }
+            }
         }
         (operation.items, operation.changesItems, operation.isQuick) = (urls, true, true)
         operation.finish = { outcomes in outcomes.first?.destination.map { pane.name($0, since: moment) } }
@@ -105,7 +109,8 @@ extension BrowserWindowController {
 
     @objc func makeLinks() {
         let urls = focused.selectedURLs
-        let operation = FileOperation("\(FileOperation.name(urls)) 바로가기 만들기", undo: "바로가기 만들기") { ops, _, _ in ops.link(urls) }
+        let items = urls.map(Mark.init)
+        let operation = FileOperation("\(FileOperation.name(urls)) 바로가기 만들기", undo: "바로가기 만들기") { ops, _, _ in items.onOriginals(ops.link) }
         (operation.items, operation.isQuick, operation.selectsResults) = (urls, true, true)
         run(operation)
     }

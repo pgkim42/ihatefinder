@@ -45,8 +45,9 @@ extension FileOps {
     /// A folder notes its new place inside itself, so a read-only one, as package managers make them, has to be writable while it moves.
     /// `move` says where the item went.
     func whileWritable(_ item: URL, _ move: () throws -> URL) throws -> URL {
-        guard let info = try? Stat(item.path), info.isDirectory, info.raw.st_mode & S_IWUSR == 0,
-              chmod(item.path, info.raw.st_mode & 0o7777 | S_IWUSR) == 0 else { return try move() }
+        guard let info = try? Stat(item.path), info.isDirectory else { return try move() }
+        try stages.checkMoving(item)
+        guard info.raw.st_mode & S_IWUSR == 0, chmod(item.path, info.raw.st_mode & 0o7777 | S_IWUSR) == 0 else { return try move() }
         var place = item
         defer { chmod(place.path, info.raw.st_mode & 0o7777) }
         place = try move()

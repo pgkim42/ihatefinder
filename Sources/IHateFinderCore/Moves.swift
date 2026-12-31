@@ -39,7 +39,8 @@ public struct Moves: Sendable {
         var (path, depth) = (whole[...], Self.depth(of: whole))
         while depth >= top {
             if let step = steps[String(path)]?.first(where: { $0.turn > turn }), step.turn < found?.turn ?? .max {
-                let inside = whole[path.endIndex...].dropFirst()
+                // A combining mark at the start of a name can share a Character with the slash.
+                let inside = whole[path.endIndex...].unicodeScalars.dropFirst()
                 found = (step.turn, inside.isEmpty ? step.place : step.place.appendingPathComponent(String(inside)))
             }
             path = path[..<(path.utf8.lastIndex(of: UInt8(ascii: "/")) ?? path.startIndex)]

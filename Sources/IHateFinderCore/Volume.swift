@@ -42,7 +42,7 @@ extension FileOps {
     /// The names in a folder, with those that begin with `._`. Foundation never mentions them, although they are items like any other,
     /// except where the system keeps something about another item in them.
     func names(in folder: URL) throws -> [String] {
-        try FolderWalk.read(folder.path).map(\.name).filter { !($0.hasPrefix("._") && isSidecar(folder.path + "/" + $0)) }
+        try FolderWalk.read(folder.path).map(\.name).filter { !($0.hasAppleDoublePrefix && isSidecar(folder.path + "/" + $0)) }
     }
 
     func userNames(in folder: URL) throws -> [String] {
@@ -55,7 +55,6 @@ extension FileOps {
             try FileManager.default.moveItem(at: source, to: target)
             return target
         }
-        trashOrigins.forget(source)
         compose(target)
     }
 
@@ -81,7 +80,7 @@ extension FileOps {
     func dropSidecars(in copy: URL, of original: URL? = nil) {
         let isProgram = Self.canRun((original ?? copy).path)
         let inside = (FileManager.default.enumerator(atPath: copy.path)?.compactMap { $0 as? String } ?? []).map { copy.path + "/" + $0 }
-        for path in [copy.path] + inside where !(path as NSString).lastPathComponent.hasPrefix("._") {
+        for path in [copy.path] + inside where !(path as NSString).lastPathComponent.hasAppleDoublePrefix {
             let sidecar = (path as NSString).deletingLastPathComponent + "/._" + (path as NSString).lastPathComponent
             guard isSidecar(sidecar) else { continue }
             guard let said = try? Self.attributes(of: path) else { continue }

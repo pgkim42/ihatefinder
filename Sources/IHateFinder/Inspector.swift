@@ -86,9 +86,9 @@ final class FileInspector: NSView {
 
     /// Shows the selection without discarding an unchanged preview.
     func update(_ entries: [FileEntry], revision: Int? = nil) {
-        // A new listing can have the same folder metadata. Focus and progress updates need no disk read.
+        // A folder's contents or a file's tags can change without changing its row.
+        guard entries != current || (entries.count == 1 && (revision == nil || revision != listingRevision)) else { return }
         let folder = entries.count == 1 && entries[0].isDirectory
-        guard entries != current || (folder && (revision == nil || revision != listingRevision)) else { return }
         listingRevision = revision
         // A changing date does not make this a different folder. Finish the read and use the latest listing for the next one.
         let sameFolder = folder && current.count == 1 && current[0].isDirectory && current[0].url == entries[0].url

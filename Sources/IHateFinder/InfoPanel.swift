@@ -7,7 +7,7 @@ extension BrowserWindowController {
         let urls = place(of: sender).map { [$0] } ?? (focused.selectedURLs.isEmpty ? [focused.session.url] : focused.selectedURLs)
         let ops = focused.session.ops
         background({ InfoSheet.Facts(urls, ops) }, then: { [weak self] result in
-            guard let self, let window, window.attachedSheet == nil, case .success(let facts) = result else { return }
+            guard let self, !isClosed, let window, window.attachedSheet == nil, case .success(let facts) = result else { return }
             InfoSheet(facts, ops).show(on: window)
         })
     }

@@ -47,7 +47,7 @@ extension BrowserWindowController {
         // Search results can be in the Trash even when their search root is not.
         let outsideTrash = !pane.isInTrash && !selection.contains { pane.session.ops.isInTrash($0.url) }
         let holding: [(Need, Bool)] = [
-            (.notEditing, !pane.isRenaming), (.listed, pane.session.state != nil), (.notNavigating, !pane.session.isNavigating),
+            (.notEditing, !pane.isRenaming), (.listed, pane.session.hasCurrentListing), (.notNavigating, !pane.session.isNavigating),
             (.folder, !pane.isSearching && !pane.isInTrash), (.outsideTrash, outsideTrash), (.trashed, count > 0 && pane.isTrashItself),
             (.searching, pane.isSearching), (.selection, count > 0), (.single, count == 1), (.dual, dual), (.rows, !pane.rows.isEmpty),
             (.back, pane.session.canGoBack), (.forward, pane.session.canGoForward), (.notRoot, pane.session.url.path != "/"),
@@ -70,7 +70,7 @@ extension BrowserWindowController {
     private func canPerform(_ action: Selector, state: Need) -> Bool {
         if action == #selector(toggleInspector) { return canShowInspector }
         if action == #selector(copyToOther) || action == #selector(moveToOther) {
-            guard other.session.state != nil, !other.session.isNavigating, !other.isRenaming else { return false }
+            guard other.session.hasCurrentListing, !other.session.isNavigating, !other.isRenaming else { return false }
             // Only a move into the Trash means something, and not for items already there.
             if other.isInTrash, action == #selector(copyToOther) || !state.contains(.outsideTrash) { return false }
         }

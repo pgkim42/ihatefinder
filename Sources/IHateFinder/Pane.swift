@@ -236,6 +236,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
             onShow?()
             return
         }
+        followSelection(moves)
         redraws = false
         var view = session.arrived ?? (newFolder ? BrowserSession.View() : currentView)
         let isAhead = (newFolder || session.arrived != nil) && way.arrive(at: view)
@@ -244,6 +245,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         shown = (session.url, session.revision, session.entries)
         if newFolder {
             dismissCompletions()
+            typing = TypeSelection()
             (anchor, lead, spared, selectedBeforeFilter) = (nil, nil, [], [])
             folderChanged()
         }
@@ -264,8 +266,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         pendingReveal = nil
         guard pending.isAskedFor, !session.includeHidden, pending.urls.contains(where: isHiddenHere) else { return }
         pendingReveal = Reveal(urls: pending.urls, act: pending.act)
-        session.includeHidden = true
-        session.reload()
+        browser?.toggleHidden()
     }
 
     private func isHiddenHere(_ url: URL) -> Bool {
@@ -317,6 +318,7 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
         }
         reloadLists()
         table.selectRowIndexes(indexes(of: selection), byExtendingSelection: false)
+        discardMissingSpots()
         showSelectionInGrid()
         view.layoutSubtreeIfNeeded()
         switch position {
@@ -364,9 +366,10 @@ final class FilePaneController: NSViewController, NSTextFieldDelegate, NSSearchF
 
     func updateStatus() {
         let (text, color) = summary()
-        count.stringValue = "\(rows.count)개 항목"
-        emptyMessage.isHidden = !rows.isEmpty
-        if rows.isEmpty { emptyMessage.stringValue = emptyDescription }
+        let emptyState = rows.isEmpty ? emptyDescription : nil
+        count.stringValue = emptyState?.confirmed == false ? "" : "\(rows.count)개 항목"
+        emptyMessage.isHidden = emptyState == nil
+        if let emptyState { emptyMessage.stringValue = emptyState.message }
         status.stringValue = text
         status.textColor = color
         status.toolTip = text

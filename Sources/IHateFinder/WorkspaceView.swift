@@ -110,7 +110,7 @@ extension BrowserWindowController {
     /// Keeps the width that someone drags the sidebar to.
     @objc func sidebarResized(_ notification: Notification) {
         guard notification.userInfo?["NSSplitViewUserResizeKey"] != nil, outer.splitViewItems.first?.isCollapsed == false else { return }
-        shared.settings.keep { $0.sidebarWidth = Double(tree.view.frame.width) }
+        shared.settings.change { $0.sidebarWidth = Double(tree.view.frame.width) }
     }
 
     // MARK: Full screen

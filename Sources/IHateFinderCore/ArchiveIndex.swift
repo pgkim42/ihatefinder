@@ -9,6 +9,7 @@ struct ZipIndex {
     /// bsdtar treats a literal Unix backslash as a Windows separator. ditto preserves it but logs no directory names.
     let literalPaths: [String]
     private let sums: [Int64]
+    private let utf8Flags: [(offset: UInt64, byte: UInt8)]
 
     func bytes(through count: Int) -> Int64 { sums.isEmpty || count <= 0 ? 0 : sums[min(count, sums.count) - 1] }
 
@@ -20,17 +21,7 @@ struct ZipIndex {
             guard offset <= end, (try? file.seek(toOffset: offset)) != nil else { return nil }
             return (try? file.read(upToCount: count)).map { Data($0) }
         }
-        // The end record can be followed by a comment of up to 64 KB.
-        let tailStart = end - min(end, 65_557)
-        guard let tail = read(tailStart, 65_557), let mark = tail.range(of: Data([0x50, 0x4B, 5, 6]), options: .backwards)?.lowerBound,
-              var size = tail.number(mark + 12, 4) else { return nil }
-        var place = tailStart + UInt64(mark)
-        // Large zips have a longer end record, and an extra one that says where that is.
-        if size == 0xFFFF_FFFF || tail.number(mark + 10, 2) == 0xFFFF, mark >= 20, tail.number(mark - 20, 4) == 0x0706_4B50,
-           let far = tail.number(mark - 12, 8), let record = read(UInt64(far), 56), record.number(0, 4) == 0x0606_4B50, let large = record.number(40, 8) {
-            (size, place) = (large, UInt64(far))
-        }
-        guard size >= 0, size <= 1 << 30, UInt64(size) <= place, let table = read(place - UInt64(size), size) else { return nil }
+        guard let table = Self.directory(end: end, read) else { return nil }
         var entries: [(offset: Int, size: Int64, name: Range<Int>)] = []
         var foreign: [Data] = []
         var needsLiteralPaths = false
@@ -47,25 +38,87 @@ struct ZipIndex {
             entries.append((offset, Int64(bytes), range))
             at += 46 + length + extra + comment
         }
-        guard !entries.isEmpty || size == 0 else { return nil }
+        guard !entries.isEmpty || table.isEmpty else { return nil }
         // The tool goes through the items in the order of their data.
         var sum: Int64 = 0
         sums = entries.sorted { $0.offset < $1.offset }.map { sum += $0.size; return sum }
         total = sum
-        charset = foreign.isEmpty ? nil : Self.charset(of: foreign)
+        let legacy = foreign.isEmpty ? nil : Self.charset(of: foreign)
+        charset = foreign.isEmpty ? nil : legacy?.name ?? "CP437"
+        utf8Flags = legacy.map { page in
+            entries.compactMap { Self.utf8Flag(at: UInt64($0.offset), for: table[$0.name], unless: page.encoding, read) }
+        } ?? []
         isEncrypted = encrypted
         // Only bsdtar can ask for a password through our pipe and decode legacy character sets.
         literalPaths = needsLiteralPaths && !encrypted && foreign.isEmpty
             ? entries.compactMap { String(bytes: table[$0.name], encoding: .utf8) } : []
     }
 
+    /// Keep ambiguous names in the archive's old encoding. Check the local header before marking an exception.
+    private static func utf8Flag(at offset: UInt64, for name: Data, unless legacy: String.Encoding, _ read: (UInt64, Int) -> Data?) -> (UInt64, UInt8)? {
+        guard String(data: name, encoding: legacy) == nil, String(data: name, encoding: .utf8) != nil,
+              let header = read(offset, 30 + name.count), header.number(0, 4) == 0x0403_4B50,
+              header.number(26, 2) == name.count, header.dropFirst(30).elementsEqual(name), header[7] & 8 == 0 else { return nil }
+        return (offset + 7, header[7] | 8)
+    }
+
+    /// bsdtar applies one charset to every unmarked name. Only a mixed zip needs a private copy with UTF-8 marked per entry.
+    func source(_ archive: URL, in stage: Stage, job: FileJob) throws -> URL {
+        guard !utf8Flags.isEmpty else { return archive }
+        try stage.checkHome()
+        let copy = stage.incoming
+        let input = try FileHandle(forReadingFrom: archive)
+        defer { try? input.close() }
+        let descriptor = open(copy.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        while let chunk = try input.read(upToCount: 1 << 20) {
+            try job.check()
+            try output.write(contentsOf: chunk)
+        }
+        for flag in utf8Flags {
+            try job.check()
+            try output.seek(toOffset: flag.offset)
+            try output.write(contentsOf: [flag.byte])
+        }
+        try output.close()
+        return copy
+    }
+
+    private static func directory(end: UInt64, _ read: (UInt64, Int) -> Data?) -> Data? {
+        // Allow for the ZIP64 locator (20 bytes), the end record (22) and a comment up to 65,535 bytes.
+        let tailStart = end - min(end, 65_577)
+        guard let tail = read(tailStart, 65_577), let mark = endRecord(in: tail), var size = tail.number(mark + 12, 4) else { return nil }
+        var place = tailStart + UInt64(mark)
+        if size == 0xFFFF_FFFF || tail.number(mark + 10, 2) == 0xFFFF, mark >= 20, tail.number(mark - 20, 4) == 0x0706_4B50,
+           let far = tail.number(mark - 12, 8), let record = read(UInt64(far), 56), record.number(0, 4) == 0x0606_4B50, let large = record.number(40, 8) {
+            (size, place) = (large, UInt64(far))
+        }
+        guard size <= 1 << 30, UInt64(size) <= place else { return nil }
+        return read(place - UInt64(size), size)
+    }
+
+    /// A comment can contain the signature itself. Prefer the record whose comment ends at EOF, but salvage zips with trailing junk.
+    private static func endRecord(in tail: Data) -> Int? {
+        var limit = tail.count
+        var candidate: Int?
+        while let mark = tail.range(of: Data([0x50, 0x4B, 5, 6]), options: .backwards, in: 0..<limit)?.lowerBound {
+            limit = mark
+            guard let comment = tail.number(mark + 20, 2) else { continue }
+            if mark + 22 + comment == tail.count { return mark }
+            candidate = candidate ?? mark
+        }
+        return candidate
+    }
+
     /// Windows used to write names in the encoding of its language. Korean first: many names would pass as more than one.
-    private static func charset(of names: [Data]) -> String {
+    private static func charset(of names: [Data]) -> (name: String, encoding: String.Encoding)? {
         let candidates: [(String, CFStringEncodings)] = [("CP949", .dosKorean), ("CP932", .dosJapanese), ("CP936", .dosChineseSimplif)]
-        return candidates.first { _, encoding in
+        for (name, encoding) in candidates {
             let known = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(encoding.rawValue)))
-            return names.allSatisfy { String(data: $0, encoding: known) != nil }
-        }?.0 ?? "CP437"
+            if names.allSatisfy({ String(data: $0, encoding: known) != nil }) { return (name, known) }
+        }
+        return nil
     }
 }
 

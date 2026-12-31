@@ -80,6 +80,7 @@ final class FileGridView: NSCollectionView, NSMenuItemValidation, FileListView {
     }
 
     override func resignFirstResponder() -> Bool {
+        pane?.typing = TypeSelection()
         redrawSelection()
         return super.resignFirstResponder()
     }

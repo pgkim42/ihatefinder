@@ -130,7 +130,7 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
         let folder: URL? = switch landing {
         case .inside(let folder): folder
         // Results of a search are not all in one folder.
-        case .beside: isSearching ? nil : session.url
+        case .beside: isSearching || !session.hasCurrentListing ? nil : session.url
         case .unknown: nil
         }
         guard let folder else { return nil }
@@ -155,6 +155,7 @@ extension FilePaneController: NSTableViewDataSource, NSTableViewDelegate, NSMenu
     func prepareMenu(at row: Int?) {
         // The keyboard follows the pointer, or the next key would still act on the other pane. A name being edited is taken first.
         view.window?.makeFirstResponder(list)
+        typing = TypeSelection()
         menuRow = row
         guard let row else { return table.deselectAll(nil) }
         if !table.selectedRowIndexes.contains(row) { pick(row) }
@@ -315,6 +316,7 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
     }
 
     override func resignFirstResponder() -> Bool {
+        pane?.typing = TypeSelection()
         redrawSelection()
         return super.resignFirstResponder()
     }
@@ -367,7 +369,8 @@ final class FileTableView: NSTableView, NSMenuItemValidation, FileListView {
             guard let self else { return }
             dragged = true
             let passed = rows(in: NSRect(x: 0, y: min(start.y, point.y), width: bounds.width, height: max(1, abs(start.y - point.y))))
-            pane?.pick(IndexSet(integersIn: passed.location..<(passed.location + passed.length)), besides: kept, from: first)
+            let picked = IndexSet(integersIn: passed.location..<(passed.location + passed.length))
+            pane?.pick(picked, besides: kept, from: first ?? picked.last)
         }
         guard !dragged else { return }
         if let first { pane?.choose(first, event.modifierFlags) } else { deselectAll(nil) }

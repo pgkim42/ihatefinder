@@ -79,7 +79,7 @@ public struct FileOps: Sendable {
     private func read(_ place: URL, includeHidden: Bool, inCloud: Bool) throws -> [FileEntry] {
         let (standard, keys) = (place.standardizedFileURL, Array(FileEntry.keys.union(inCloud ? CloudStatus.keys : [])))
         var unknown: [URL] = []
-        let unmentioned = includeHidden ? try names(in: place).filter { $0.hasPrefix("._") }.map(place.appendingPathComponent) : []
+        let unmentioned = includeHidden ? try names(in: place).filter(\.hasAppleDoublePrefix).map(place.appendingPathComponent) : []
         let items = try FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: keys) + unmentioned
         let entries = items.compactMap { item -> FileEntry? in
             if Stage.isStage(at: item.path) { return nil }
@@ -105,12 +105,12 @@ public struct FileOps: Sendable {
     /// A backup can have a .Trashes or CloudStorage folder of its own.
     public func isInTrash(_ url: URL) -> Bool {
         let path = url.path
-        if path == trashFolder.path || path.hasPrefix(trashFolder.path + "/") { return true }
+        if path == trashFolder.path || path.pathBelow(trashFolder.path) != nil { return true }
         guard path.contains("/.Trash"), url.pathComponents.contains(where: { $0 == ".Trashes" || $0 == ".Trash" }) else { return false }
         let standard = url.standardizedFileURL.path
         return ([trashFolder] + otherTrashFolders).contains { folder in
             let root = folder.standardizedFileURL.path
-            return standard == root || standard.hasPrefix(root + "/")
+            return standard == root || standard.pathBelow(root) != nil
         }
     }
 
@@ -161,9 +161,7 @@ public struct FileOps: Sendable {
         each(urls) { _, url in
             guard !Stage.protects(url) else { throw Stage.unavailable }
             guard exists(url) else { throw Problem("원본 항목이 없습니다.") }
-            let (name, type) = (url.lastPathComponent, isPlainFolder(url) ? "" : url.lastPathComponent.fileExtension)
-            let link = freeName(type.isEmpty ? "\(name) 바로가기" : "\((name as NSString).deletingPathExtension) 바로가기.\(type)",
-                                in: url.deletingLastPathComponent(), from: 2, isFolder: type.isEmpty)
+            let link = freeName(url.lastPathComponent, in: url.deletingLastPathComponent(), from: 2, isFolder: isPlainFolder(url), suffix: " 바로가기")
             try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: url.path)
             compose(link)
             return [.done(url, to: link, undo: [.trash(Mark(link))])]
@@ -298,11 +296,14 @@ public struct FileOps: Sendable {
     }
 
     /// `name`, else `stem (n).ext` for the first free n from `first`. A folder has no extension, whatever is after its last dot.
-    func freeName(_ name: String, in folder: URL, from first: Int, isFolder: Bool = false) -> URL {
-        var candidate = folder.appendingPathComponent(name)
+    func freeName(_ name: String, in folder: URL, from first: Int, isFolder: Bool = false, suffix: String = "") -> URL {
+        func target(_ tail: String) -> URL {
+            folder.appendingPathComponent(tail.isEmpty ? name : name.appendingNameSuffix(tail, in: folder, beforeExtension: !isFolder))
+        }
+        var candidate = target(suffix)
         var number = first
         while exists(candidate) {
-            candidate = folder.appendingPathComponent(name.appendingNameSuffix(" (\(number))", in: folder, beforeExtension: !isFolder))
+            candidate = target(suffix + " (\(number))")
             number += 1
         }
         return candidate

@@ -10,6 +10,7 @@ final class TrashOrigins: @unchecked Sendable {
         lock.withLock { records[url.path] = id.map { ($0, origin) } }
     }
 
+    /// Undo can return a moved item to the Trash. Only the same item at the same path gets its record back.
     func origin(of item: Mark) -> URL? {
         guard let record = lock.withLock({ records[item.url.path] }), record.id == item.id else { return nil }
         return record.origin

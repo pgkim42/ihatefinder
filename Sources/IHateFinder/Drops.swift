@@ -95,13 +95,11 @@ final class DragReader {
         return operation == .move && urls.allSatisfy { $0.deletingLastPathComponent().path == folder.path } ? [] : operation
     }
 
-    /// What is allowed with these keys. AppKit has already told a drag from another app what they mean, but Control is a link there and Shift nothing.
+    /// AppKit may already have narrowed an external drag to a copy, or to a link for Control. Some sources leave the choice to us.
     private static func mask(of info: NSDraggingInfo, keys: NSEvent.ModifierFlags) -> NSDragOperation {
         let mask = info.draggingSourceOperationMask
-        guard info.draggingSource == nil else { return Self.mask(mask, keys: keys) }
-        guard mask != .link else { return .copy }
-        let moving = Self.mask(mask, keys: keys.intersection(.shift))
-        return moving.isEmpty ? mask : moving
+        if info.draggingSource == nil, mask.isDisjoint(with: [.move, .generic]), mask.contains(.copy) || mask == .link { return .copy }
+        return Self.mask(mask, keys: keys)
     }
 
     /// Control or Option copies, Shift or Command moves.

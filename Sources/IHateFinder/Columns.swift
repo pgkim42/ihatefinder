@@ -129,8 +129,7 @@ extension FilePaneController {
         let base = session.url.path
         if parent == base { return "현재 폴더" }
         if case .search(.mac, _) = lens { return (parent as NSString).abbreviatingWithTildeInPath }
-        let prefix = base == "/" ? base : base + "/"
-        return parent.hasPrefix(prefix) ? String(parent.dropFirst(prefix.count)) : parent
+        return parent.pathBelow(base) ?? parent
     }
 
     func tableView(_ tableView: NSTableView, sizeToFitWidthOfColumn column: Int) -> CGFloat {
@@ -152,7 +151,6 @@ extension FilePaneController {
     /// Another folder is on screen. The Trash shows what was deleted last, and leaves the order of other folders alone.
     func folderChanged() {
         settings.keep { $0.visit(session.url) }
-        if settings.current.sidebarFollows, browser?.focused === self { browser?.tree.show(session.url) }
         let showsTrash = session.url.path == session.ops.trashFolder.path
         if showsTrash, orderOutsideTrash == nil {
             orderOutsideTrash = session.sort

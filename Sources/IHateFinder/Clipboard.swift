@@ -100,24 +100,25 @@ final class FileClipboard {
         return true
     }
 
-    /// Keeps the files as a copy when nothing was moved.
-    func release(_ contents: Contents) {
-        if contents.isCut, cut?.changeCount == contents.changeCount { _ = cancelCut() }
-    }
-
     /// Drops moved sources from the cut it was pasted from; a newer clipboard is left alone.
-    func consume(_ moved: [URL], from contents: Contents) {
+    func consume(_ moved: [URL], from contents: Contents, inPlace: [URL] = []) {
         guard contents.isCut, cut?.changeCount == contents.changeCount, pasteboard.changeCount == contents.changeCount else { return }
         let gone = Set(moved.map(\.standardizedFileURL.path))
         let remaining = contents.cut.filter { !FileOperation.isInside($0.url, gone) }
-        guard remaining.count != contents.cut.count else { return }
+        // A cut can span several folders. Once only items already here remain, keep them as a copy.
+        let here = Set(inPlace.map(\.standardizedFileURL.path))
+        let finished = !here.isEmpty && remaining.allSatisfy { FileOperation.isInside($0.url, here) }
+        guard remaining.count != contents.cut.count else {
+            if finished { _ = cancelCut() }
+            return
+        }
         if remaining.isEmpty {
             pasteboard.clearContents()
             cut = nil
             NotificationCenter.default.post(name: Self.changed, object: self)
         } else {
             // A retry must not adopt a replacement that caused the first move to fail.
-            _ = write(remaining.map(\.url), keeping: remaining)
+            _ = write(remaining.map(\.url), keeping: finished ? [] : remaining)
         }
     }
 }
@@ -125,7 +126,10 @@ final class FileClipboard {
 extension URL {
     /// A URL received from another app must name the local file, not merely have the same path.
     var isLocalFile: Bool {
-        isFileURL && path.hasPrefix("/") && query == nil && fragment == nil && user == nil
-            && password == nil && port == nil && ["", "localhost", nil].contains(host?.lowercased())
+        guard isFileURL, path.hasPrefix("/"), query == nil, fragment == nil, user == nil, password == nil, port == nil,
+              ["", "localhost", nil].contains(host(percentEncoded: true)?.lowercased()) else { return false }
+        // Foundation leaves escaped separators and NUL in the file name, which would address a different, literal "%2F" or "%00" file.
+        let decoded = path(percentEncoded: false)
+        return decoded == path || decoded == path + "/"
     }
 }

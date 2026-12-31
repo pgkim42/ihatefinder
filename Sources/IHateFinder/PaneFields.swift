@@ -66,6 +66,10 @@ extension FilePaneController {
         searchJob?.cancel()
         searchJob = nil
         waitingView = nil
+        // Even identical words can start a new search. No previous result change belongs to it.
+        sorting += 1
+        outcomesMeanwhile = []
+        updates = 0
         searchBar.isHidden = new == .all
         macBar.isHidden = true
         scope.selectedSegment = new.saved.isSearch ? 1 : 0
@@ -167,7 +171,6 @@ extension FilePaneController {
     }
 
     func runSearch(_ query: SearchQuery, restoring view: BrowserSession.View?) {
-        outcomesMeanwhile = []
         setLens(.search(query, query.isEmpty ? .found([], issues: []) : .running([])))
         waitingView = query.isEmpty ? nil : view
         showRows(selecting: [], scroll: .top)
@@ -189,9 +192,7 @@ extension FilePaneController {
             return (entries: order(found.entries), issues: found.issues)
         }, then: { [weak self] (result: Result<(entries: [FileEntry], issues: [String]), Error>) in
             guard let self, self.searchJob === job, self.session.url == root else { return }
-            let restored = self.waitingView
-            self.waitingView = nil
-            self.searchJob = nil
+            let (restored, outcomes) = (self.waitingView, self.outcomesMeanwhile)
             switch result {
             case .success(let found): self.setLens(.search(query, .found(found.entries, issues: found.issues)))
             case .failure(let error): self.setLens(.search(query, .failed(Problem(error).message)))
@@ -203,9 +204,12 @@ extension FilePaneController {
                 self.showRows(selecting: Set(self.selectedURLs), scroll: .keep)
             }
             // The search may have seen items before something was done to them, and does not know about another order.
-            self.updateResults(after: self.outcomesMeanwhile)
+            if !outcomes.isEmpty {
+                self.updateResults(after: outcomes)
+            } else if self.session.sort != sort || self.session.sums != sums || self.table.sortDescriptors != descriptors {
+                self.sortResults()
+            }
             self.endReveal()
-            if self.session.sort != sort || self.session.sums != sums || self.table.sortDescriptors != descriptors { self.sortResults() }
         })
     }
 
@@ -236,31 +240,37 @@ extension FilePaneController {
 
     /// Follows a file operation without restarting the whole search.
     func updateResults(after outcomes: [Outcome]) {
+        guard !outcomes.isEmpty else { return }
         if case .search(_, .running(let entries)) = lens, let searchJob {
             // The search may still find them where they were, so they are needed once more at its end.
             outcomesMeanwhile += outcomes
             return showSoFar(entries, of: searchJob)
         }
-        guard !outcomes.isEmpty, case let .search(query, .found(entries, _)) = lens else { return }
+        guard case .search(_, .found) = lens else { return }
+        // If a second rename comes before the first is shown, follow both moves from the displayed name.
+        outcomesMeanwhile += outcomes
+        sortResults()
+    }
+
+    private func applyChanges(to entries: [FileEntry], query: SearchQuery, issues: [String]) {
         let (ops, sort, root) = (session.ops, session.sort, session.url.path)
         let (pattern, sorting, order, hidden) = (NamePattern(query.text), sorting, resultOrder, session.includeHidden)
-        updates += 1
+        let outcomes = outcomesMeanwhile
+        updates = outcomes.count
         background(on: resultsQueue, {
             func inScope(_ url: URL) -> Bool {
                 guard case .subfolders = query, !query.isEmpty else { return false }
-                return url.path.hasPrefix(root == "/" ? root : root + "/")
+                return url.path.pathBelow(root) != nil
             }
             let updated = ops.update(entries, after: outcomes, sort: sort, includeHidden: hidden,
                                      queryForFolder: { inScope($0) ? query.text : nil },
                                      belongs: { inScope($0) && pattern.matches($0.lastPathComponent) })
             return (entries: order(updated.entries), moved: updated.moved, issues: updated.issues)
         }, then: { [weak self] (result: Result<(entries: [FileEntry], moved: [URL: URL], issues: [String]), Error>) in
-            guard let self else { return }
-            updates -= 1
-            guard case .success(let updated) = result, case let .search(now, .found(current, issues)) = lens,
-                  now == query, session.includeHidden == hidden, session.url.path == root else { return }
-            // Another operation or another order was quicker.
-            guard current == entries, sorting == self.sorting else { return updateResults(after: outcomes) }
+            guard let self, sorting == self.sorting else { return }
+            updates = 0
+            outcomesMeanwhile = []
+            guard case .success(let updated) = result, session.includeHidden == hidden, session.url.path == root else { return }
             lens = .search(query, .found(updated.entries, issues: issues + updated.issues))
             showResults(updated.entries, moved: updated.moved)
             // A new name does not have to be one the search would find.
@@ -279,7 +289,7 @@ extension FilePaneController {
 
     private var resultOrder: @Sendable ([FileEntry]) -> [FileEntry] {
         let (sort, sums, ascending) = (session.sort, session.sums, table.sortDescriptors.first?.ascending != false)
-        if sortsByFolder { return { entries in entries.sortedByFolder(ascending: ascending) } }
+        if sortsByFolder { return { entries in entries.sortedByFolder(ascending: ascending, foldersFirst: sort.foldersFirst) } }
         return { entries in entries.sorted(by: sort, sums: sums) }
     }
 
@@ -287,11 +297,10 @@ extension FilePaneController {
     func sortResults() {
         guard case let .search(query, .found(entries, issues)) = lens else { return }
         sorting += 1
+        if !outcomesMeanwhile.isEmpty { return applyChanges(to: entries, query: query, issues: issues) }
         let (sorting, order) = (sorting, resultOrder)
         background(on: resultsQueue, { order(entries) }, then: { [weak self] result in
-            guard let self, sorting == self.sorting, case .success(let sorted) = result,
-                  case let .search(now, .found(current, _)) = lens, now == query else { return }
-            guard current == entries else { return sortResults() }
+            guard let self, sorting == self.sorting, case .success(let sorted) = result else { return }
             lens = .search(query, .found(sorted, issues: issues))
             showRows(selecting: Set(selectedURLs), scroll: .keep)
             showSelection()

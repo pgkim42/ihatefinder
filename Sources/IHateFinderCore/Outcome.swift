@@ -171,9 +171,20 @@ public enum Outcome: Equatable, Sendable {
 public func report(_ outcomes: [Outcome]) -> (summary: String, details: String)? {
     let notes = outcomes.filter { !$0.isClean }.map { (["[\($0.label)] \($0.source.path)"] + $0.details).joined(separator: "\n") }
     guard !notes.isEmpty else { return nil }
+    // A name rotation moves one item twice. Keep both steps for undo, but count the item only once.
+    var moved: [String: FileID] = [:]
+    var totals: [String: Int] = [:]
+    for outcome in outcomes {
+        if case let .done(source, place, steps, _) = outcome, case let .move(mark, back)? = steps.last,
+           back == source, mark.url == place, let id = mark.id {
+            let previous = moved.removeValue(forKey: source.path)
+            moved[place.path] = id
+            if previous == id { continue }
+        }
+        totals[outcome.label, default: 0] += 1
+    }
     let counts = ["완료", "건너뜀", "실패", "취소", "미처리"].compactMap { label in
-        let count = outcomes.filter { $0.label == label }.count
-        return count == 0 ? nil : "\(label) \(count)"
+        totals[label].map { "\(label) \($0)" }
     }
     return (counts.joined(separator: " · "), notes.joined(separator: "\n\n"))
 }
@@ -253,11 +264,12 @@ public final class FileJob: @unchecked Sendable {
     }
 
     /// Byte samples for the same file are sent at most every 0.1 s, except the last one.
-    func phase(_ phase: Phase, file: URL? = nil) {
+    /// An archive counts bytes across entries even as the displayed file changes.
+    func phase(_ phase: Phase, file: URL? = nil, cumulative: Bool = false) {
         var next = Progress(file: file ?? current.file, item: current.item, total: current.total, phase: phase,
                             bytes: current.bytes, expected: current.expected)
         if case let .copying(bytes, _) = phase {
-            if next.file != current.file || bytes < counted { counted = 0 }
+            if bytes < counted || (!cumulative && next.file != current.file) { counted = 0 }
             next.bytes += bytes - counted
             counted = bytes
         }

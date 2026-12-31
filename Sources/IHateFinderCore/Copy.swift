@@ -86,6 +86,8 @@ struct Snapshot {
         let info = try Stat(url.path)
         stamps[key] = info
         guard info.isDirectory else { return }
+        // A copy omits stages. Moving their parent to the Trash would strand any displaced originals.
+        guard !Stage.isStage(at: url.path) else { throw Stage.unavailable }
         // Foundation omits ordinary ._ files that copyfile carries along.
         for child in try FolderWalk.read(url.path) {
             try visit(url.appendingPathComponent(child.name, isDirectory: child.isFolder), key: key + "/" + child.name, job: job)
@@ -253,21 +255,30 @@ private let copyCallback: copyfile_callback_t = { what, stage, state, source, co
 /// that is not a well-formed sidecar next to its owner on such a volume is copied as an ordinary file.
 func isSidecar(_ path: String) -> Bool { isAppleDouble(path) && Volume.hasSidecars(path) }
 
+extension String {
+    /// A combining mark on the first letter of the owner's name can join the underscore.
+    var hasAppleDoublePrefix: Bool { utf8.starts(with: "._".utf8) }
+}
+
+func isAppleDouble(_ path: String) -> Bool { appleDoubleOwner(path) != nil }
+
 /// ZIP archives can keep the sidecar in a separate tree instead of next to its owner.
-func isAppleDouble(_ path: String, ownerFolder: String? = nil) -> Bool {
+func appleDoubleOwner(_ path: String, in ownerFolder: String? = nil) -> String? {
     let name = (path as NSString).lastPathComponent
+    guard name.hasAppleDoublePrefix else { return nil }
+    let base = String(name.unicodeScalars.dropFirst(2))
+    guard !base.isEmpty, base != ".", base != ".." else { return nil }
     let folder = ownerFolder ?? (path as NSString).deletingLastPathComponent
-    let owner = (folder as NSString).appendingPathComponent(String(name.dropFirst(2)))
-    guard name.hasPrefix("._"), ![".", ".."].contains(name.dropFirst(2)), name.count > 2,
-          let ownerInfo = try? Stat(owner), ownerInfo.isDirectory || ownerInfo.isLink || ownerInfo.raw.st_mode & S_IFMT == S_IFREG else { return false }
+    let owner = (folder as NSString).appendingPathComponent(base)
+    guard let ownerInfo = try? Stat(owner), ownerInfo.isDirectory || ownerInfo.isLink || ownerInfo.raw.st_mode & S_IFMT == S_IFREG else { return nil }
     let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    guard descriptor >= 0 else { return false }
+    guard descriptor >= 0 else { return nil }
     defer { close(descriptor) }
     var info = stat()
-    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
     var header = [UInt8](repeating: 0, count: 50)
-    guard read(descriptor, &header, 50) == 50 else { return false }
-    return isAppleDoubleHeader(header, size: UInt64(info.st_size))
+    guard read(descriptor, &header, 50) == 50, isAppleDoubleHeader(header, size: UInt64(info.st_size)) else { return nil }
+    return owner
 }
 
 /// A version 2 AppleDouble header with FinderInfo/xattrs and an optional resource fork, all inside the file.

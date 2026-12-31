@@ -162,12 +162,18 @@ extension FilePaneController {
     }
 
     private func rename(_ entry: FileEntry, to name: String, _ edit: Renaming?) {
+        let started = moment
         browser?.rename(entry.url, to: name, original: edit?.item) { [weak self] outcomes in
-            guard let self, let edit, case .accepted(let step) = edit.ending, let renamed = outcomes.compactMap(\.destination).last else { return }
+            guard let self, let edit, case .accepted(let step) = edit.ending, step != 0 else { return }
             // Someone may be busy with another item or in another place by now.
-            guard view.window?.firstResponder === list, Set(selectedURLs.map(\.path)).isSubset(of: [entry.url.path]) else { return }
-            guard step != 0 else { return }
-            renameNext(Renaming(item: Mark(renamed), order: edit.order.map { $0.path == entry.url.path ? renamed : $0 }, isNew: false), step)
+            guard view.window?.firstResponder === list, session.destination == started.place, choices == started.choices,
+                  Set(selectedURLs.map(\.path)).isSubset(of: [entry.url.path]) else { return }
+            // In search results the next name can be inside the folder that just moved.
+            var moves = Moves()
+            moves.add(outcomes)
+            guard let renamed = moves.place(of: entry.url) else { return }
+            let order = edit.order.map { moves.place(of: $0) ?? $0 }
+            renameNext(Renaming(item: Mark(renamed), order: order, isNew: false), step)
         }
     }
 
