@@ -297,15 +297,16 @@ extension FileOps {
 
     /// Puts a finished item in its place. What it replaces steps aside first, and comes back when that does not work.
     private func commit(_ source: URL, at target: URL, isCopied: Bool, replace: Bool, stage: Stage) throws {
+        let move = moveAtCommit ?? moveItem
         var isAside = false
         do {
             if replace {
-                try moveItem(target, to: stage.old)
+                try move(target, stage.old)
                 isAside = true
             }
-            try moveItem(isCopied ? stage.incoming : source, to: target)
+            try move(isCopied ? stage.incoming : source, target)
         } catch {
-            let isStuck = isAside && (try? moveItem(stage.old, to: stage.original)) == nil
+            let isStuck = isAside && (try? move(stage.old, stage.original)) == nil
             let (old, name) = (stage.old, (isCopied || isAside != replace ? target : source).lastPathComponent)
             stage.discard()
             let reason = "‘\(name)’을(를) 옮기지 못했습니다. \(Problem.reason(error))"

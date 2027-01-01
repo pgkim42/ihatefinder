@@ -17,7 +17,8 @@ let package = Package(
             swiftSettings: strict,
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("Quartz")]
         ),
-        .testTarget(name: "IHateFinderCoreTests", dependencies: ["IHateFinderCore"], swiftSettings: strict),
-        .testTarget(name: "IHateFinderTests", dependencies: ["IHateFinder", "IHateFinderCore"], swiftSettings: strict),
+        .target(name: "SafetySupport", path: "Tests/SafetySupport", swiftSettings: strict),
+        .testTarget(name: "IHateFinderCoreTests", dependencies: ["IHateFinderCore", "SafetySupport"], swiftSettings: strict),
+        .testTarget(name: "IHateFinderTests", dependencies: ["IHateFinder", "IHateFinderCore", "SafetySupport"], swiftSettings: strict),
     ]
 )

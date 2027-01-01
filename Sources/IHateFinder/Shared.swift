@@ -95,6 +95,11 @@ extension FileOperation {
         if !held.isEmpty {
             let mine = Set(held.map(\.standardizedFileURL.path))
             if let taken = (other.reservedItems + other.folders).first(where: { Self.isInside($0, mine) }) { return taken }
+            // A concurrent reader of a folder also reads the entries being moved or replaced inside it.
+            if concurrent {
+                let reading = Set(other.reservedItems.map(\.standardizedFileURL.path))
+                if let taken = held.first(where: { Self.isInside($0, reading) }) { return taken }
+            }
         }
         guard concurrent, other.changesItems || other.canReplace else { return nil }
         let changing = (other.changesItems ? other.reservedItems : []) + other.transferTargets

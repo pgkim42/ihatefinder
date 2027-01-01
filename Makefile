@@ -11,10 +11,29 @@ VERSION ?= $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString
 BUILD ?= 1
 DMG = $(DIST)/IHateFinder-$(VERSION).dmg
 
-.PHONY: test lint check hooks build run release-app dmg release
+.PHONY: test safety-stress safety-replay lint check hooks build run release-app dmg release
 
 test:
-	swift test
+	unset IHF_SAFETY_REPLAY IHF_SAFETY_COUNT IHF_SAFETY_SEED; swift test
+
+safety-stress:
+	unset IHF_SAFETY_REPLAY; \
+	IHF_SAFETY_COUNT="$${COUNT-1000}" IHF_SAFETY_SEED="$${SEED-}" swift test --filter TransferPropertyTests
+
+safety-replay:
+	@set -eu; \
+	file="$${CASE-}"; \
+	case "$$file" in /*) ;; *) file="$$PWD/$$file" ;; esac; \
+	if [ ! -f "$$file" ] || [ "$$(stat -Lf %z "$$file")" -gt 2097152 ]; then \
+		echo 'Usage: make safety-replay CASE=path/to/case.json (max 2 MiB)' >&2; exit 2; \
+	fi; \
+	suite=$$(plutil -extract suite raw -expect string "$$file"); \
+	case "$$suite" in \
+		transfer) filter=TransferPropertyTests ;; \
+		actions) filter=testReplayFileActions ;; \
+		*) echo 'Unknown safety suite' >&2; exit 2 ;; \
+	esac; \
+	IHF_SAFETY_REPLAY="$$file" swift test --filter "$$filter"
 
 # Strict: warnings fail, and inline `swiftlint:disable` is itself an error.
 lint:

@@ -30,6 +30,7 @@ public struct FileOps: Sendable {
     public var stages = StageLog()
     let trashOrigins = TrashOrigins()
     var copy: @Sendable (URL, URL, Bool, FileJob) throws -> Void = { try nativeCopy($0, $1, clone: $2, job: $3) }
+    var moveAtCommit: (@Sendable (URL, URL) throws -> Void)?
 
     public init(trash: @escaping @Sendable (URL) throws -> URL = FileOps.systemTrash,
                 sameVolume: @escaping @Sendable (URL, URL) -> Bool = FileOps.volumesMatch,

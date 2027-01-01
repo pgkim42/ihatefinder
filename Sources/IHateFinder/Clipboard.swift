@@ -104,12 +104,13 @@ final class FileClipboard {
     func consume(_ moved: [URL], from contents: Contents, inPlace: [URL] = []) {
         guard contents.isCut, cut?.changeCount == contents.changeCount, pasteboard.changeCount == contents.changeCount else { return }
         let gone = Set(moved.map(\.standardizedFileURL.path))
-        let remaining = contents.cut.filter { !FileOperation.isInside($0.url, gone) }
-        // A cut can span several folders. Once only items already here remain, keep them as a copy.
+        let unmoved = contents.cut.filter { !FileOperation.isInside($0.url, gone) }
+        // Items already here become a copy only when there is nothing else to retry.
         let here = Set(inPlace.map(\.standardizedFileURL.path))
-        let finished = !here.isEmpty && remaining.allSatisfy { FileOperation.isInside($0.url, here) }
+        let retry = here.isEmpty ? unmoved : unmoved.filter { !FileOperation.isInside($0.url, here) }
+        let remaining = retry.isEmpty ? unmoved : retry
         guard remaining.count != contents.cut.count else {
-            if finished { _ = cancelCut() }
+            if retry.isEmpty { _ = cancelCut() }
             return
         }
         if remaining.isEmpty {
@@ -118,7 +119,7 @@ final class FileClipboard {
             NotificationCenter.default.post(name: Self.changed, object: self)
         } else {
             // A retry must not adopt a replacement that caused the first move to fail.
-            _ = write(remaining.map(\.url), keeping: finished ? [] : remaining)
+            _ = write(remaining.map(\.url), keeping: retry)
         }
     }
 }
