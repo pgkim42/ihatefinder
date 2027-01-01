@@ -113,18 +113,18 @@ extension FileOps {
         let index = ZipIndex(archive)
         let source = try index?.source(archive, in: stage, job: job) ?? archive
         // Nil when it takes another password. Each try starts in an empty folder.
-        let attempt = { (password: Data, isUnlocked: Bool) throws -> Unpacked? in
+        let attempt = { (password: Data) throws -> Unpacked? in
             try stage.checkHome()
             let box = stage.url.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: box, withIntermediateDirectories: false)
             let tool = Self.tool(for: source, into: box, as: stem, index: index, password: password)
-            var progress = Progress(index: index, canAsk: tool.input != nil, isUnlocked: isUnlocked)
+            var progress = Progress(index: index)
             do {
-                let result = try tool.run(log: stage.url.appendingPathComponent("log"), job: job) { try progress.follow($0, $1, job) }
+                let result = try tool.run(log: stage.url.appendingPathComponent("log"), job: job) { progress.follow($0, $1, job) }
                 let paths = index?.literalPaths ?? []
                 let names = paths.isEmpty ? result.said : paths.map { "x " + $0 }
                 return (box, result.succeeded ? nil : Self.complaint(result.said), Self.sharedNames(names, in: box, of: archive))
-            } catch is PasswordNeeded {
+            } catch is Tool.InputNeeded {
                 return nil
             }
         }
@@ -133,7 +133,7 @@ extension FileOps {
             // A zip takes one wrong password in 256 for the right one and fails later, so a failure only counts when no other way fits.
             var failure: Unpacked?
             for bytes in tries {
-                guard let end = try attempt(bytes, wasAsked) else { continue }
+                guard let end = try attempt(bytes) else { continue }
                 guard end.1 != nil else { return end }
                 failure = failure ?? end
             }
@@ -167,42 +167,21 @@ extension FileOps {
         return Tool(command: ["/usr/bin/bsdtar"] + options + ["-xvf", archive.path, "-C", box.path], input: canAsk ? password : nil)
     }
 
-    private struct PasswordNeeded: Error {}
-
     /// Reads progress off what the tool says: a line for each finished item, and then the name of the one it is at.
     private struct Progress {
         let index: ZipIndex?
-        let canAsk: Bool
-        /// An empty answer waits when no password is known, so the first question already means one is needed.
-        let isUnlocked: Bool
         private var finished = 0
-        private var questions = 0
 
-        init(index: ZipIndex?, canAsk: Bool, isUnlocked: Bool) {
-            (self.index, self.canAsk, self.isUnlocked) = (index, canAsk, isUnlocked)
+        init(index: ZipIndex?) {
+            self.index = index
         }
 
-        mutating func follow(_ lines: [String], _ rest: String, _ job: FileJob) throws {
+        mutating func follow(_ lines: [String], _ rest: String, _ job: FileJob) {
             finished += lines.count
-            if canAsk {
-                questions += lines.map(Self.prompts).reduce(0, +)
-                guard questions + Self.prompts(rest) < (isUnlocked ? 2 : 1) else { throw PasswordNeeded() }
-            }
             let bytes = index?.bytes(through: finished) ?? 0
             let name = rest.hasPrefix("x ") ? rest : lines.last { $0.hasPrefix("x ") } ?? ""
             let file = name.isEmpty ? nil : URL(fileURLWithPath: "/" + name.dropFirst(2))
             job.phase(.copying(bytes, of: bytes == 0 ? nil : index?.total), file: file, cumulative: true)
-        }
-
-        /// bsdtar appends the prompt to the current progress line, without a newline between retries.
-        private static func prompts(_ line: String) -> Int {
-            let prompt = "Enter passphrase:"
-            var (tail, count) = (line[...], 0)
-            while tail.hasSuffix(prompt) {
-                tail = tail.dropLast(prompt.count)
-                count += 1
-            }
-            return count
         }
     }
 

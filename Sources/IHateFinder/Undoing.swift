@@ -26,7 +26,7 @@ extension BrowserWindowController {
             steps.allSatisfy { step in
                 switch step {
                 case .trash: true
-                case let .move(mark, back): ops.sameVolume(mark.url, back.deletingLastPathComponent())
+                case let .move(mark, back): ops.sameVolume(mark.url, back.url.deletingLastPathComponent())
                 case .restore: false
                 }
             }

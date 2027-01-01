@@ -76,34 +76,6 @@ public struct Mark: Equatable, Sendable {
     package var isCurrent: Bool { id != nil && id == FileID(url) }
 }
 
-/// One inverse action. A record's steps are undone last to first, and only into empty places.
-public enum UndoStep: Equatable, Sendable {
-    /// Send a created or copied item to the Trash. A new folder only while there is nothing in it that would go along,
-    /// and the copy of a move that went wrong only while the original is there.
-    case trash(Mark, ifEmpty: Bool = false, whileThere: URL? = nil)
-    /// Move an item back where it came from, including out of the Trash.
-    case move(Mark, back: URL)
-    /// Take back a move to another disk. Its original is in the Trash and comes out again, unless the copy was changed since.
-    case restore(Mark, original: Mark, back: URL)
-
-    var mark: Mark {
-        switch self {
-        case let .trash(mark, _, _), let .move(mark, _), let .restore(mark, _, _): mark
-        }
-    }
-
-    /// The item this step would change.
-    public var item: URL { mark.url }
-
-    /// Where the item was before.
-    public var origin: URL? {
-        switch self {
-        case .trash: nil
-        case let .move(_, back), let .restore(_, _, back): back
-        }
-    }
-}
-
 /// What happened to one item of an operation.
 public enum Outcome: Equatable, Sendable {
     case done(URL, to: URL, undo: [UndoStep], warning: Problem? = nil)
@@ -176,7 +148,7 @@ public func report(_ outcomes: [Outcome]) -> (summary: String, details: String)?
     var totals: [String: Int] = [:]
     for outcome in outcomes {
         if case let .done(source, place, steps, _) = outcome, case let .move(mark, back)? = steps.last,
-           back == source, mark.url == place, let id = mark.id {
+           back.url == source, mark.url == place, let id = mark.id {
             let previous = moved.removeValue(forKey: source.path)
             moved[place.path] = id
             if previous == id { continue }

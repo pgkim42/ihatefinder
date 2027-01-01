@@ -73,8 +73,8 @@ struct Stage {
         url = folder.appendingPathComponent(Self.current + UUID().uuidString, isDirectory: true)
         name = target.lastPathComponent
         self.log = log
-        home = try Stat(folder.real.path)
-        log.open(url)
+        let parent = try Stat(folder.real.path)
+        home = parent
         do {
             // One by one, so that a folder that has been renamed or thrown away in the meantime does not come back.
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
@@ -86,18 +86,17 @@ struct Stage {
                 throw error
             }
             handle = FolderHandle(url)
+            log.open(url, location: StageLocation(url, stage: identity, parent: parent))
         } catch {
             // A failed mkdir did not give us ownership of what was at that path.
-            log.close(url)
             throw Problem("‘\(folder.lastPathComponent)’ 폴더에 쓰지 못했습니다. \(Problem.reason(error))", endsAll: Problem(error).endsAll)
         }
     }
 
     /// One that an earlier run left behind.
-    fileprivate init?(leftover path: String) {
-        guard Self.hasStageName((path as NSString).lastPathComponent), let info = try? Stat(path), info.isDirectory else { return nil }
+    fileprivate init(leftover place: URL, identity info: Stat) {
         identity = info
-        (url, name, log, home) = (URL(fileURLWithPath: path, isDirectory: true), "", nil, nil)
+        (url, name, log, home) = (place, "", nil, nil)
     }
 
     private static func closet(in place: URL) -> URL { place.appendingPathComponent(closetName(place.lastPathComponent), isDirectory: true) }
@@ -122,14 +121,17 @@ struct Stage {
     @discardableResult
     func discard() -> Bool {
         let place = self.place
-        guard canClean(place), (try? FolderWalk.read(Self.closet(in: place).path).isEmpty) == true else {
-            log?.release(url, at: place)
-            return Self.isGone(place)
+        if removeIfEmpty(place) {
+            log?.close(url.path)
+            return true
         }
-        Self.remove(place)
-        let removed = Self.isGone(place)
-        if removed { log?.close(url) } else { log?.release(url, at: place) }
-        return removed
+        log?.release(url, at: place)
+        return Self.isGone(place)
+    }
+
+    fileprivate func removeIfEmpty(_ place: URL) -> Bool {
+        guard canClean(place), (try? FolderWalk.read(Self.closet(in: place).path).isEmpty) == true else { return false }
+        return Self.remove(place)
     }
 
     /// Losing read permission on a parent is not proof that a recovery record can be forgotten.
@@ -165,10 +167,11 @@ struct Stage {
     }
 
     /// Deletes something that was only made for an operation.
-    static func remove(_ stage: URL) {
-        guard (try? FileManager.default.removeItem(at: stage)) == nil else { return }
+    @discardableResult
+    static func remove(_ stage: URL) -> Bool {
+        if (try? FileManager.default.removeItem(at: stage)) != nil { return true }
         loosen(stage)
-        try? FileManager.default.removeItem(at: stage)
+        return (try? FileManager.default.removeItem(at: stage)) != nil
     }
 }
 
@@ -181,29 +184,32 @@ func isDiskGone(_ url: URL) -> Bool {
 /// The stages of copies under way, written down where they outlive a crash, a pulled disk or a dead battery.
 public final class StageLog: @unchecked Sendable {
     private let lock = NSLock()
-    private let save: @Sendable ([String: Int32]) -> Void
-    /// The process each one belongs to.
-    private var owners: [String: Int32]
+    private let save: @Sendable ([String: StageRecord]) -> Void
+    private var records: [String: StageRecord]
     private var active = Set<String>()
 
-    public init(_ saved: [String: Int32] = [:], save: @escaping @Sendable ([String: Int32]) -> Void = { _ in }) {
-        owners = saved
+    public convenience init(_ saved: [String: Int32] = [:], save: @escaping @Sendable ([String: Int32]) -> Void = { _ in }) {
+        self.init(records: saved.mapValues { StageRecord(owner: $0) }) { save($0.mapValues(\.owner)) }
+    }
+
+    init(records: [String: StageRecord], save: @escaping @Sendable ([String: StageRecord]) -> Void) {
+        self.records = records
         self.save = save
     }
 
-    func open(_ stage: URL) {
+    func open(_ stage: URL, location: StageLocation) {
         lock.withLock {
             active.insert(stage.path)
-            owners[stage.path] = getpid()
-            save(owners)
+            records[stage.path] = StageRecord(owner: getpid(), location: location)
+            save(records)
         }
     }
 
-    func close(_ stage: URL) {
+    func close(_ path: String) {
         lock.withLock {
-            active.remove(stage.path)
-            guard owners.removeValue(forKey: stage.path) != nil else { return }
-            save(owners)
+            active.remove(path)
+            guard records.removeValue(forKey: path) != nil else { return }
+            save(records)
         }
     }
 
@@ -211,19 +217,24 @@ public final class StageLog: @unchecked Sendable {
     func release(_ stage: URL, at place: URL) {
         lock.withLock {
             active.remove(stage.path)
-            guard place.path != stage.path, let owner = owners.removeValue(forKey: stage.path) else { return }
-            owners[place.path] = owner
-            save(owners)
+            guard place.path != stage.path, let record = records.removeValue(forKey: stage.path) else { return }
+            records[place.path] = record
+            save(records)
         }
     }
 
-    /// Recovery needs the recorded path even after the operation that made the stage has ended.
+    /// Moving a folder with an unfinished stage can strand the displaced original on another disk.
     func checkMoving(_ folder: URL) throws {
-        let paths = lock.withLock { Array(owners.keys) }
-        guard !paths.isEmpty else { return }
+        let records = lock.withLock { self.records }
+        guard !records.isEmpty else { return }
         let parent = folder.real.path
-        for path in paths {
-            let stage = URL(fileURLWithPath: path, isDirectory: true)
+        for (path, record) in records {
+            let stage: URL
+            if record.location == nil {
+                stage = URL(fileURLWithPath: path, isDirectory: true)
+            } else if let found = record.find(at: path) {
+                stage = found.url
+            } else { continue }
             guard Stage.hasStageName(stage.lastPathComponent), stage.real.path.pathBelow(parent) != nil, !Stage.isGone(stage) else { continue }
             throw Problem("‘\(folder.lastPathComponent)’ 안에 끝나지 않은 파일 작업이 있어 폴더를 남겨 두었습니다.")
         }
@@ -241,33 +252,34 @@ public final class StageLog: @unchecked Sendable {
     }
 
     /// Those whose copy cannot be going on any more.
-    fileprivate var leftovers: [String] {
-        lock.withLock { owners.filter { path, owner in !active.contains(path) && (owner == getpid() || !Self.isThisApp(owner)) }.keys.sorted() }
+    fileprivate var leftovers: [(path: String, record: StageRecord)] {
+        lock.withLock {
+            records.filter { path, record in !active.contains(path) && (record.owner == getpid() || !Self.isThisApp(record.owner)) }
+                .map { (path: $0.key, record: $0.value) }.sorted { $0.path < $1.path }
+        }
     }
 }
 
 extension FileOps {
     /// Cleans up after copies that were cut off, on the disks that are connected now.
     public func cleanUp() {
-        for path in stages.leftovers {
-            let url = URL(fileURLWithPath: path, isDirectory: true)
-            guard Stage.hasStageName(url.lastPathComponent), !isDiskGone(url) else { continue }
-            // Another disk can have the same name, so not finding it there says nothing.
-            if let stage = Stage(leftover: path) { recover(stage) } else if url.pathComponents[1] == "Volumes" { continue }
-            if Stage.isGone(url) { stages.close(url) }
+        for (path, record) in stages.leftovers {
+            // A missing path does not tell us whether the stage was removed or a parent moved.
+            guard let found = record.find(at: path), recover(Stage(leftover: found.url, identity: found.info)) else { continue }
+            stages.close(path)
         }
     }
 
     /// An item that was about to be replaced goes back to its place, or to the Trash when that is taken. The unfinished copy goes.
-    private func recover(_ stage: Stage) {
+    private func recover(_ stage: Stage) -> Bool {
         let folder = stage.url.deletingLastPathComponent()
         // What cannot be read now stays for another time.
-        guard stage.canClean(stage.url), let held = try? names(in: stage.closet) else { return }
+        guard stage.canClean(stage.url), let held = try? names(in: stage.closet) else { return false }
         for name in held {
             let (old, place) = (stage.closet.appendingPathComponent(name), folder.appendingPathComponent(name))
             if !exists(place) { try? moveItem(old, to: place) } else if (try? putInTrash(old, from: place)) == nil { _ = keep(old, in: folder) }
-            guard !exists(old) else { return }
+            guard Stage.isGone(old) else { return false }
         }
-        stage.discard()
+        return stage.removeIfEmpty(stage.url)
     }
 }

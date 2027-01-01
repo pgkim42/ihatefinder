@@ -195,8 +195,8 @@ final class FileOpsTests: TempTestCase {
         let source = try file("src/a.txt", "A")
         let dest = try folder("dest")
         let outcome = ops(sameVolume: false).transfer([source], to: dest, move: true, job: FileJob(), resolve: Answer(.skip).resolve)
-        guard case let .restore(copy, original, back)? = outcome.first?.undo.first else { return XCTFail("expected the way back") }
-        XCTAssertEqual([copy, Mark(back)], [Mark(dest.appendingPathComponent("a.txt")), Mark(source)])
+        guard case let .restore(copy, original, back, _)? = outcome.first?.undo.first else { return XCTFail("expected the way back") }
+        XCTAssertEqual([copy, Mark(back.url)], [Mark(dest.appendingPathComponent("a.txt")), Mark(source)])
         XCTAssertEqual(text(original.url), "A")
         XCTAssertFalse(fm.fileExists(atPath: source.path))
         XCTAssertEqual(text(dest.appendingPathComponent("a.txt")), "A")

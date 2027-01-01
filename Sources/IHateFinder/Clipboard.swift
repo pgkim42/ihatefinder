@@ -100,11 +100,12 @@ final class FileClipboard {
         return true
     }
 
-    /// Drops moved sources from the cut it was pasted from; a newer clipboard is left alone.
-    func consume(_ moved: [URL], from contents: Contents, inPlace: [URL] = []) {
+    /// Drops moved sources and explicitly excluded entries from the cut; a newer clipboard is left alone.
+    func consume(_ moved: [URL], from contents: Contents, inPlace: [URL] = [], excluding: [URL] = []) {
         guard contents.isCut, cut?.changeCount == contents.changeCount, pasteboard.changeCount == contents.changeCount else { return }
         let gone = Set(moved.map(\.standardizedFileURL.path))
-        let unmoved = contents.cut.filter { !FileOperation.isInside($0.url, gone) }
+        let excluded = Set(excluding.map(\.standardizedFileURL.path))
+        let unmoved = contents.cut.filter { !excluded.contains($0.url.path) && !FileOperation.isInside($0.url, gone) }
         // Items already here become a copy only when there is nothing else to retry.
         let here = Set(inPlace.map(\.standardizedFileURL.path))
         let retry = here.isEmpty ? unmoved : unmoved.filter { !FileOperation.isInside($0.url, here) }

@@ -31,7 +31,7 @@ final class ReplacementCrashTests: XCTestCase {
         var ops = FileOps(trash: binTrash(bin))
         ops.trashFolder = bin
         ops.otherTrashes = { [] }
-        ops.stages = StageLog(store.unfinishedCopies) { store.unfinishedCopies = $0 }
+        ops.stages = store.stageLog()
         return ops
     }
 

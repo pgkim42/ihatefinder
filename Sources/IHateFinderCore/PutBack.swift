@@ -54,8 +54,8 @@ extension FileOps {
         for step in steps.reversed() {
             switch step {
             case .trash: continue
-            case let .move(mark, back), let .restore(_, mark, back):
-                if mark.url.path == item.url.path, mark.id == id { return back }
+            case let .move(mark, back), let .restore(_, mark, back, _):
+                if mark.url.path == item.url.path, mark.id == id { return back.url }
             }
         }
         return nil

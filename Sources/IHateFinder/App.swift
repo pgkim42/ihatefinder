@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.store = store
         var ops = ops
         // A copy that is cut off by a crash or a pulled disk is cleaned up later.
-        ops.stages = StageLog(store.unfinishedCopies) { store.unfinishedCopies = $0 }
+        ops.stages = store.stageLog()
         self.ops = ops
         shared = Shared(store)
     }

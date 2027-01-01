@@ -1,14 +1,26 @@
 import AppKit
 import IHateFinderCore
+import os
 
 /// Commands that change files. Each acts on the focused pane; the changes all go through `run(_:)`.
 extension BrowserWindowController {
     /// The folder a menu item was made for, such as the one under the pointer; without one a command acts on the pane.
     func place(of sender: Any?) -> URL? { (sender as? NSMenuItem)?.representedObject as? URL }
 
-    func transfer(_ urls: [URL], to folder: URL, move: Bool, cut: [Mark] = [], then finish: @escaping ([Outcome]) -> Void = { _ in }) {
-        let items = cut.isEmpty ? urls.map(Mark.init) : cut
-        if move, focused.session.ops.isInTrash(folder) { return moveToTrash(urls, cut: items, then: finish) }
+    func transfer(_ urls: [URL], to folder: URL, move: Bool, pasting contents: FileClipboard.Contents? = nil,
+                  then finish: @escaping ([Outcome]) -> Void = { _ in }) {
+        let items = contents?.cut ?? urls.map(Mark.init)
+        let excluded = contents.map { _ in OSAllocatedUnfairLock(initialState: [URL]()) }
+        let complete: ([Outcome]) -> Void = { [clipboard] outcomes in
+            if let contents, let excluded {
+                let succeeded = outcomes.filter { $0.destination != nil }
+                let moved = succeeded.filter { $0.destination != $0.source }.map(\.source)
+                let inPlace = succeeded.filter { $0.destination == $0.source }.map(\.source)
+                clipboard.consume(moved, from: contents, inPlace: inPlace, excluding: excluded.withLock { $0 })
+            }
+            finish(outcomes)
+        }
+        if move, focused.session.ops.isInTrash(folder) { return moveToTrash(urls, cut: items, then: complete) }
         let destination = TransferFolder(folder)
         let verb = move ? "이동" : "복사"
         let title = "\(FileOperation.name(urls)) \(verb) → \(focused.session.ops.name(of: folder))"
@@ -18,13 +30,15 @@ extension BrowserWindowController {
             }
             return items.onOriginals { current in
                 questions.changing(move ? current : [], ops, job: job, into: destination) {
-                    ops.transfer(current, to: folder, move: move, job: job, resolve: questions.resolve)
+                    let result = ops.transferReportingExclusions(current, to: folder, move: move, job: job, resolve: questions.resolve)
+                    excluded?.withLock { $0 = result.excluded }
+                    return result.outcomes
                 }
             }
         }
         (operation.items, operation.destination, operation.changesItems) = (urls, folder, move)
         operation.canReplace = true
-        (operation.selectsResults, operation.finish) = (true, finish)
+        (operation.selectsResults, operation.finish) = (true, complete)
         // Moving within a disk only changes names, so it does not have to wait until a long copy is done.
         let (ops, sources) = (focused.session.ops, Set(urls.map { $0.deletingLastPathComponent() }))
         if move { operation.isFast = { sources.allSatisfy { ops.sameVolume($0, folder) } } }
@@ -34,12 +48,7 @@ extension BrowserWindowController {
     @objc func paste(_ sender: Any?) {
         let folder = place(of: sender) ?? focused.session.url
         guard let contents = clipboard.read() else { return pastePicture(into: folder) }
-        transfer(contents.urls, to: folder, move: contents.isCut, cut: contents.cut) { [clipboard] outcomes in
-            guard contents.isCut else { return }
-            let succeeded = outcomes.filter { $0.destination != nil }
-            let moved = succeeded.filter { $0.destination != $0.source }.map(\.source)
-            clipboard.consume(moved, from: contents, inPlace: succeeded.filter { $0.destination == $0.source }.map(\.source))
-        }
+        transfer(contents.urls, to: folder, move: contents.isCut, pasting: contents.isCut ? contents : nil)
     }
 
     /// A screenshot or a picture copied in another app becomes a file.

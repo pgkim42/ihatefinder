@@ -2,17 +2,37 @@ import Foundation
 
 /// A command-line tool of the system, watched while it runs.
 struct Tool {
+    struct InputNeeded: Error {}
+
     /// Writes a line. Nobody may be reading any more, and then the system would end this app as well.
-    static func type(_ line: Data, into keyboard: Pipe) {
+    @discardableResult
+    static func type(_ line: Data, into keyboard: Pipe, ending: [UInt8] = [10]) -> Bool {
         let writer = keyboard.fileHandleForWriting
-        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return }
-        try? writer.write(contentsOf: line + [10])
+        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return false }
+        return (try? writer.write(contentsOf: line + ending)) != nil
     }
 
     let command: [String]
-    /// Typed into the tool; the line stays open, so a tool that asks again waits instead of running wild.
+    /// A passphrase for bsdtar's byte-at-a-time reader, or empty when waiting for its first request.
     var input: Data?
     var output: URL?
+
+    private func keyboard() throws -> Pipe? {
+        guard let input else { return nil }
+        let keyboard = Pipe()
+        // A non-newline byte remains after the answer. If bsdtar consumes it, it is reading another
+        // answer (or its first one, if we had none). Keep the write end open so that read waits.
+        // bsdtar stores at most 1023 passphrase bytes; the framed input fits in the pipe before launch.
+        guard Self.type(Data(input.prefix(1023)), into: keyboard, ending: input.isEmpty ? [1] : [10, 1]) else {
+            throw POSIXError(.EIO)
+        }
+        return keyboard
+    }
+
+    private static func checkInput(_ reader: FileHandle) throws {
+        var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        if poll(&descriptor, 1, 0) == 0 { throw InputNeeded() }
+    }
 
     /// Runs to completion and returns the lines the tool said. `watch` gets the new ones and the unfinished last one from time to time,
     /// and may throw to stop the tool. `log` is a file for the text; a pipe could fill up and block.
@@ -30,10 +50,10 @@ struct Tool {
             FileManager.default.createFile(atPath: url.path, contents: nil)
             return try FileHandle(forWritingTo: url)
         } ?? FileHandle.nullDevice
-        let keyboard = Pipe()
-        process.standardInput = input == nil ? FileHandle.nullDevice : keyboard
+        let keyboard = try keyboard()
+        // Passing a FileHandle keeps our read end available for polling; passing Pipe would close it.
+        process.standardInput = keyboard?.fileHandleForReading ?? FileHandle.nullDevice
         try process.run()
-        input.map { Self.type($0, into: keyboard) }
         var (said, rest) = ([String](), Data())
         while true {
             let isRunning = process.isRunning
@@ -43,6 +63,7 @@ struct Tool {
             said += new
             do {
                 try job.check()
+                if isRunning, let keyboard { try Self.checkInput(keyboard.fileHandleForReading) }
                 try watch(new, String(bytes: rest, encoding: .utf8) ?? "")
                 try job.check()
             } catch {

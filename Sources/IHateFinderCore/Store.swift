@@ -162,9 +162,19 @@ public struct Store: @unchecked Sendable {
     }
 
     /// Hidden folders of copies that have not ended, with the process each one belongs to.
-    public var unfinishedCopies: [String: Int32] {
-        get { decode([String: Int32].self, "unfinished-copies.v1") ?? [:] }
-        nonmutating set { encode(newValue, "unfinished-copies.v1") }
+    var unfinishedCopies: [String: Int32] { copyRecords.mapValues(\.owner) }
+
+    /// The app uses both the old path and the verified location of each unfinished copy.
+    public func stageLog() -> StageLog {
+        StageLog(records: copyRecords) { copyRecords = $0 }
+    }
+
+    private var copyRecords: [String: StageRecord] {
+        get {
+            decode([String: StageRecord].self, "unfinished-copies.v2")
+                ?? (decode([String: Int32].self, "unfinished-copies.v1") ?? [:]).mapValues { StageRecord(owner: $0) }
+        }
+        nonmutating set { encode(newValue, "unfinished-copies.v2") }
     }
 
     private static func isAbsolute(_ path: String) -> Bool {

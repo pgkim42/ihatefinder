@@ -16,7 +16,9 @@ extension FileOps {
         }
         // A later step may need a folder, or a temporary name in a rotation, that an earlier one puts back.
         var missing: [String: MissingItem] = [:]
-        return steps.reversed().enumerated().map { index, step in
+        var restored: [String: (before: FileID, after: FileID)] = [:]
+        return steps.reversed().enumerated().map { index, recorded in
+            let step = recorded.following(restored)
             guard !job.isCancelled else { return .blocked(step.item, reason: "취소해서 그대로 두었습니다.", retry: step) }
             job.start(step.item, item: index, of: steps.count)
             let result: Outcome
@@ -26,7 +28,12 @@ extension FileOps {
             } else {
                 result = undo(step, job: job)
             }
-            if result.destination == nil, let place = step.origin { missing[place.path] = result.retry == nil ? .gone : .blocked }
+            if result.destination == nil, let place = step.origin {
+                missing[place.path] = result.retry == nil ? .gone : .blocked
+            } else if let place = result.destination, let before = step.mark.id, let after = result.undo.last?.mark.id,
+                      before != after, place == step.origin, isPlainFolder(place) {
+                restored[place.path] = (before, after)
+            }
             return result
         }
     }
@@ -57,7 +64,7 @@ extension FileOps {
             return isDiskGone(original) ? .blocked(mark.url, reason: "원본이 있던 디스크가 연결되어 있지 않습니다.", retry: step)
                 : .skipped(mark.url, reason: "‘\(mark.url.lastPathComponent)’: 원본에 같은 내용이 있는지 확인할 수 없어 사본을 남겼습니다.")
         }
-        if let place = step.origin, let reason = taken(place, by: mark) { return .blocked(mark.url, reason: reason, retry: step) }
+        if let home = step.home, let reason = taken(home, by: mark) { return .blocked(mark.url, reason: reason, retry: step) }
         let outcome = attempt(mark.url) { try carryOut(step, job) }
         switch outcome {
         case .cancelled: return .blocked(mark.url, reason: "취소해서 그대로 두었습니다.", retry: step)
@@ -73,7 +80,9 @@ extension FileOps {
         case let .trash(mark, _, _):
             let trashed = try putInTrash(mark.url)
             return .done(mark.url, to: trashed, undo: [.move(Mark(trashed), back: mark.url)])
-        case let .restore(copy, original, back) where changed(original) == nil && matches(copy.url, original.url, partial: false, job: job):
+        case let .restore(copy, original, home, dates)
+            where changed(original) == nil && matches(copy.url, original.url, partial: false, job: job, dates: dates):
+            let back = home.url
             // The original comes back with its identity, so whatever was done to it before can be undone as well.
             try moveItem(original.url, to: back)
             do { _ = try putInTrash(copy.url) } catch {
@@ -81,7 +90,8 @@ extension FileOps {
                 return .done(copy.url, to: back, undo: [], warning: warning)
             }
             return .done(copy.url, to: back, undo: [.move(Mark(back), back: copy.url)])
-        case let .move(mark, back), let .restore(mark, _, back):
+        case let .move(mark, home), let .restore(mark, _, home, _):
+            let back = home.url
             if !sameVolume(mark.url, back.deletingLastPathComponent()), let size = try? measure([mark.url], job: job).bytes { job.expect(size) }
             let parent = mark.url.deletingLastPathComponent()
             let fromTrash = trashOrigins.origin(of: mark) != nil || (isInTrash(parent) && !isInTrash(parent.deletingLastPathComponent()))
@@ -98,11 +108,12 @@ extension FileOps {
     }
 
     /// A failed move may have copied only part of the original. Every copied item must still have a counterpart.
-    private func matches(_ copy: URL, _ original: URL, partial: Bool, job: FileJob) -> Bool {
+    private func matches(_ copy: URL, _ original: URL, partial: Bool, job: FileJob, dates: UndoStep.CopyDates? = nil) -> Bool {
         guard !job.isCancelled, let one = try? Stat(copy.path), let other = try? Stat(original.path) else { return false }
         let (new, old) = (one.raw.st_mtimespec, other.raw.st_mtimespec)
         if !one.isDirectory && !one.isLink {
-            guard partial || abs(new.tv_sec - old.tv_sec) <= 2 else { return false }
+            let unchanged = dates?.matches(old, new) ?? (new.tv_sec == old.tv_sec && new.tv_nsec == old.tv_nsec)
+            guard partial || unchanged else { return false }
             return (try? sameFile(copy, original, job: job)) != nil
         }
         guard sameAttributes(copy.path, one, original.path, other) else { return false }
@@ -158,9 +169,11 @@ extension FileOps {
     }
 
     /// Why `place` cannot take an item back. The item itself does not block it (a case-only rename).
-    private func taken(_ place: URL, by mark: Mark) -> String? {
+    private func taken(_ home: UndoStep.Home, by mark: Mark) -> String? {
+        let place = home.url
         let name = "‘\(place.lastPathComponent)’"
         if exists(place), mark.id == nil || FileID(place) != mark.id { return "\(name): 되돌릴 자리에 다른 항목이 있어 건너뛰었습니다." }
-        return isFolder(place.deletingLastPathComponent()) ? nil : "\(name): 되돌릴 폴더가 없어 건너뛰었습니다."
+        guard isFolder(place.deletingLastPathComponent()) else { return "\(name): 되돌릴 폴더가 없어 건너뛰었습니다." }
+        return home.isCurrent ? nil : "\(name): 원래 폴더와 같은 폴더인지 확인할 수 없어 건너뛰었습니다."
     }
 }

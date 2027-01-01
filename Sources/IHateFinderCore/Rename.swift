@@ -156,7 +156,7 @@ extension FileOps {
     private func interrupted(_ plan: [Rename], _ failure: Outcome, after done: [Outcome], rotation: Int) -> [Outcome] {
         var kept = done
         while kept.count > rotation, case let .move(mark, back)? = kept.last?.undo.first, mark.isCurrent,
-              !exists(back), (try? moveItem(mark.url, to: back)) != nil {
+              back.isCurrent, !exists(back.url), (try? moveItem(mark.url, to: back.url)) != nil {
             kept.removeLast()
         }
         if kept.count > rotation, let place = kept[rotation].destination {
