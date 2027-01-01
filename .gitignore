@@ -10,3 +10,7 @@ xcuserdata/
 # Local agent sessions
 .gjc/
 .omp/
+/doc/ulw-loop/
+/doc/ulw-research/
+/doc/super-loop/
+/doc/super-research/
